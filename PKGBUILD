@@ -4,11 +4,11 @@
 
 pkgname=devtools
 epoch=1
-pkgver=1.0.4
+pkgver=1.1.0
 pkgrel=1
 pkgdesc='Tools for Arch Linux package maintainers'
 arch=('any')
-license=('GPL')
+license=('GPL-3.0-or-later')
 url='https://gitlab.archlinux.org/archlinux/devtools'
 depends=(
   arch-install-scripts
@@ -16,6 +16,7 @@ depends=(
   bash
   binutils
   coreutils
+  curl
   diffutils
   fakeroot
   findutils
@@ -36,21 +37,20 @@ makedepends=(
   asciidoc
   shellcheck
 )
-optdepends=('btrfs-progs: btrfs support')
+optdepends=(
+  'btrfs-progs: btrfs support'
+  'bat: pretty printing for pkgctl search'
+  'nvchecker: pkgctl version subcommand'
+)
 replaces=(devtools-git-poc)
 source=(https://gitlab.archlinux.org/archlinux/devtools/-/releases/v${pkgver}/downloads/devtools-${pkgver}.tar.gz{,.sig})
 validpgpkeys=(
-  '4AA4767BBC9C4B1D18AE28B77F2D434B9741E8AC' # Pierre Schmitz <pierre@archlinux.org>
-  '86CFFCA918CF3AF47147588051E8B148A9999C34' # Evangelos Foutras <foutrelis@archlinux.org>
-  '8FC15A064950A99DD1BD14DD39E4B877E62EB915' # Sven-Hendrik Haase <svenstaro@archlinux.org>
-  'A2FF3A36AAA56654109064AB19802F8B0D70FC30' # Jan Alexander Steffens (heftig) <heftig@archlinux.org>
-  'B81B051F2D7FC867AAFF35A58DBD63B82072D77A' # Sébastien Luttringer <seblu@archlinux.org>
-  '6645B0A8C7005E78DB1D7864F99FFE0FEAE999BD' # Allan McRae (Developer) <allan@archlinux.org>
   'E240B57E2C4630BA768E2F26FC1B547C8D8172C8' # Levente Polyak <anthraxx@archlinux.org>
+  'F00B96D15228013FFC9C9D0393B11DAA4C197E3D' # Christian Heusel (gromit packager key) <gromit@archlinux.org>
 )
-sha256sums=('dded4b47f669751cf86367284c9adabbec92321f5fb0fc684d4fcc0e039c6719'
+sha256sums=('1d11a2859250c388ae39ff7b9d0e5bdfe1e92a4b79d33ce1cca84da6c1c03aaa'
             'SKIP')
-b2sums=('bfc3727fe70dbae1333d491a48342955230072830ab9cb7a308992eaba7127202ed6a3489398f86540ebc213b2d530d92ae7485fb02241a67f7d71c496088123'
+b2sums=('1bc7674bddd936371a5f809955ea5fb7a7c97dfc4fa396c7331330b475b5a7303305479f4528f9ec74dd3140fb3c124f4384254ed7c33c91d742a11293735faa'
         'SKIP')
 
 build() {
