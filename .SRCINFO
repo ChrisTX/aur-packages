@@ -27,6 +27,7 @@ pkgbase = devtools
 	depends = parallel
 	depends = rsync
 	depends = sed
+	depends = sudo
 	depends = util-linux
 	depends = breezy
 	depends = git

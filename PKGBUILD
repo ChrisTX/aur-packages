@@ -30,7 +30,7 @@ depends=(
   rsync
   sed
   util-linux
-
+  sudo
   breezy
   git
   mercurial
