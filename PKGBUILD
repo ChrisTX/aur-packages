@@ -7,14 +7,13 @@
 
 pkgname=valkey
 pkgver=8.1.0
-pkgrel=2
+pkgrel=3
 pkgdesc='An in-memory database that persists on disk'
 arch=('x86_64')
 url='https://valkey.io/'
 license=('BSD')
 depends=(
   'grep'
-  'jemalloc'
   'shadow'
   'systemd-libs'
 )
@@ -56,7 +55,9 @@ sha512sums=('54559ad697992611245aa92e33f976a609c44d7e3f97f4773a09a53cb55226367ac
 prepare() {
   cd $pkgname-$pkgver
   patch -Np1 < ../valkey.conf-sane-defaults.patch
-  patch -Np1 < ../valkey-5.0-use-system-jemalloc.patch
+# Until this is fixed, use bundled jemalloc:
+# https://github.com/valkey-io/valkey/issues/1882
+#  patch -Np1 < ../valkey-5.0-use-system-jemalloc.patch
   patch -Np1 < ../remove-deprecated-use-of-je_calloc.patch
 }
 
