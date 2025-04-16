@@ -36,13 +36,17 @@ checkdepends=(
   python-gobject
   python-notify2
   python-psutil
+  sqlite
   tk
 )
 optdepends=(
   'perl: for perl bindings'
+  'python-gobject: for aa-notify'
   'python-notify2: for aa-notify'
   'python-psutil: for aa-notify'
   'ruby: for ruby bindings'
+  'sqlite: for aa-notify'
+  'tk: for aa-notify'
 )
 provides=(libapparmor.so)
 backup=(
