@@ -16,14 +16,13 @@ license=(
   BSD-3-Clause
 )
 depends=(
-  'grep'
-  'shadow'
+  glibc
+  openssl
   'systemd-libs'
 )
 # pkg-config fails to detect systemd libraries if systemd is not installed
 makedepends=(
   'systemd'
-  'openssl'
 )
 conflicts=(
   'redis'
