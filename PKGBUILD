@@ -11,7 +11,10 @@ pkgrel=3
 pkgdesc='An in-memory database that persists on disk'
 arch=('x86_64')
 url='https://valkey.io/'
-license=('BSD')
+license=(
+  BSD-2-Clause
+  BSD-3-Clause
+)
 depends=(
   'grep'
   'shadow'
@@ -53,6 +56,10 @@ sha512sums=('54559ad697992611245aa92e33f976a609c44d7e3f97f4773a09a53cb55226367ac
             'c656904ade64b2498766a420dab8e72795bb96bf23cb04e408e011197c755648a3c155e699821347f4ca9e207031493df50b4474c41534e50ec4fb0d4817c45c')
 
 prepare() {
+  # extract licenses
+  sed -n '7,16p' $pkgname-$pkgver/COPYING > BSD-3-Clause.txt
+  sed -n '22,31p' $pkgname-$pkgver/COPYING > BSD-2-Clause.txt
+
   cd $pkgname-$pkgver
   patch -Np1 < ../valkey.conf-sane-defaults.patch
 # Until this is fixed, use bundled jemalloc:
@@ -71,7 +78,7 @@ package() {
   cd $pkgname-$pkgver
   make PREFIX="$pkgdir"/usr install
 
-  install -Dm644 COPYING "$pkgdir"/usr/share/licenses/valkey/LICENSE
+  install -vDm 644 ../BSD-{2,3}-Clause.txt -t "$pkgdir"/usr/share/licenses/$pkgname/
   install -Dm644 -t "$pkgdir"/etc/valkey valkey.conf sentinel.conf
   install -Dm644 -t "$pkgdir"/usr/lib/systemd/system/ ../valkey.service ../valkey-sentinel.service
   install -Dm644 "$srcdir"/valkey.sysusers "$pkgdir"/usr/lib/sysusers.d/valkey.conf
