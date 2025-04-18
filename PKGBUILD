@@ -18,21 +18,21 @@ license=(
 depends=(
   glibc
   openssl
-  'systemd-libs'
+  systemd-libs
 )
 # pkg-config fails to detect systemd libraries if systemd is not installed
 makedepends=(
-  'systemd'
+  systemd
 )
 conflicts=(
-  'redis'
+  redis
 )
 provides=(
-  'redis'
+  redis
 )
 backup=(
-  'etc/valkey/valkey.conf'
-  'etc/valkey/sentinel.conf'
+  etc/valkey/valkey.conf
+  etc/valkey/sentinel.conf
 )
 install=valkey.install
 source=(
