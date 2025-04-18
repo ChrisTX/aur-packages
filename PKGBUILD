@@ -24,6 +24,10 @@ depends=(
 makedepends=(
   systemd
 )
+checkdepends=(
+  procps-ng
+  tcl
+)
 conflicts=(
   redis
 )
@@ -71,6 +75,10 @@ build() {
   make BUILD_TLS=yes \
        USE_SYSTEMD=yes \
        -C $pkgname-$pkgver
+}
+
+check() {
+  make test -C $pkgname-$pkgver
 }
 
 package() {
