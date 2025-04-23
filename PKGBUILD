@@ -6,8 +6,8 @@
 # Contributor: nofxx <x@<nick>.com>
 
 pkgname=valkey
-pkgver=8.1.0
-pkgrel=3
+pkgver=8.1.1
+pkgrel=1
 pkgdesc='An in-memory database that persists on disk'
 arch=('x86_64')
 url='https://valkey.io/'
@@ -17,6 +17,7 @@ license=(
 )
 depends=(
   glibc
+  jemalloc
   openssl
   systemd-libs
 )
@@ -49,7 +50,7 @@ source=(
   valkey-5.0-use-system-jemalloc.patch
   remove-deprecated-use-of-je_calloc.patch
 )
-sha512sums=('54559ad697992611245aa92e33f976a609c44d7e3f97f4773a09a53cb55226367ac5a47a68c49f1d824b0327850f66ce3ff32e5fe42321c896ed3e33c5bcfe70'
+sha512sums=('1f84b24839856c8d6cdbe1bca5f571fc41cda2b08f495ee80e9a0a03a8ba737f0effeedcb0508195f8d30570443cbccd3c0cf8f4d93980e57f9f8ac656379327'
             '286ce5be525166814f8ffce64fdb8ddc3abbaefe75bfc3044e8a4ee2111359fda3b35b3e548538bc05e4393bb4f5c716f549a23d069e5c1f4327b9a60594fbb9'
             'f1f8265106604c068e1d1ef4bb5755ff85af7965b40b2515adcbe65780a4b45ca9fcdda3c4e6cab52bf9483e0a1d95d11c18a15eb6e504c22591c88c71fd3039'
             'd47185f700293304b5c23caf59999fecda2d1485a28a5eeff3a2922906f0184794d3eeeeeaac2ca415b865d7c4b5d74f88e694d34eeb6d1ee3a6bedbcd6edfdd'
@@ -64,10 +65,12 @@ prepare() {
   sed -n '22,31p' $pkgname-$pkgver/COPYING > BSD-2-Clause.txt
 
   cd $pkgname-$pkgver
+  # disable defrag test since defrag is currently disabled as long as the bundled jmalloc is not used
+  sed -i '/defragtest.so/d' tests/modules/Makefile
+  rm tests/unit/memefficiency.tcl
+
   patch -Np1 < ../valkey.conf-sane-defaults.patch
-# Until this is fixed, use bundled jemalloc:
-# https://github.com/valkey-io/valkey/issues/1882
-#  patch -Np1 < ../valkey-5.0-use-system-jemalloc.patch
+  patch -Np1 < ../valkey-5.0-use-system-jemalloc.patch
   patch -Np1 < ../remove-deprecated-use-of-je_calloc.patch
 }
 
