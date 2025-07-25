@@ -4,7 +4,7 @@
 
 pkgname=devtools
 epoch=1
-pkgver=1.3.2
+pkgver=1.4.0
 pkgrel=1
 pkgdesc='Tools for Arch Linux package maintainers'
 arch=('any')
@@ -47,16 +47,16 @@ optdepends=(
   'btrfs-progs: btrfs support'
   'bat: pretty printing for pkgctl search'
   'nvchecker: pkgctl version subcommand'
+  'reuse: pkgctl license subcommand'
 )
-replaces=(devtools-git-poc)
 source=(https://gitlab.archlinux.org/archlinux/devtools/-/releases/v${pkgver}/downloads/devtools-${pkgver}.tar.gz{,.sig})
 validpgpkeys=(
   'E240B57E2C4630BA768E2F26FC1B547C8D8172C8' # Levente Polyak <anthraxx@archlinux.org>
   'F00B96D15228013FFC9C9D0393B11DAA4C197E3D' # Christian Heusel (gromit packager key) <gromit@archlinux.org>
 )
-sha256sums=('9dc7cd3743c5669494e344ec99b1cd2a5b55cfadcbdbe97bd9f5761e72905964'
+sha256sums=('8ea6c752ec6dc2823a271b94a73ab5dd22acb16218d644783d515f7d8b03e19a'
             'SKIP')
-b2sums=('e649eccb4242d568dd4659e7ad7d3c88ac6e34913bd9df82776012031e54d62ad76223bdd9bdfb4df694df968ff49fc558109855678d99edac4203ddd4cda4fc'
+b2sums=('9850382d2f6329e7fb958ef01178b7cd8bfcc148aad00ed07578382744b64b049e1c907febea5fb27381a270a742e4149e9995ef724ce222ee1afe9a939fb5ca'
         'SKIP')
 
 build() {
