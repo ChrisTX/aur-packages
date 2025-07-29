@@ -26,4 +26,4 @@ path = [
     "fix_dovecot_2.4_profile.patch",
 ]
 SPDX-FileCopyrightText = "apparmor contributors"
-SPDX-License-Identifier = "TODO-Choose-a-license"
+SPDX-License-Identifier = "GPL-2.0-or-later"
