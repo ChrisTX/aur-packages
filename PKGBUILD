@@ -27,6 +27,7 @@ depends=(
   jq
   openssh
   parallel
+  reuse
   rsync
   sed
   util-linux
@@ -47,7 +48,6 @@ optdepends=(
   'btrfs-progs: btrfs support'
   'bat: pretty printing for pkgctl search'
   'nvchecker: pkgctl version subcommand'
-  'reuse: pkgctl license subcommand'
 )
 source=(https://gitlab.archlinux.org/archlinux/devtools/-/releases/v${pkgver}/downloads/devtools-${pkgver}.tar.gz{,.sig})
 validpgpkeys=(
