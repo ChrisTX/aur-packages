@@ -17,15 +17,9 @@ path = [
     "*.timer",
     "*.desktop",
     "*.hook",
+    "remove-deprecated-use-of-je_calloc.patch",
+    "valkey-5.0-use-system-jemalloc.patch",
+    "valkey.conf-sane-defaults.patch"
 ]
 SPDX-FileCopyrightText = "Arch Linux contributors"
 SPDX-License-Identifier = "0BSD"
-
-[[annotations]]
-path = [
-    "remove-deprecated-use-of-je_calloc.patch",
-    "valkey-5.0-use-system-jemalloc.patch",
-    "valkey.conf-sane-defaults.patch",
-]
-SPDX-FileCopyrightText = "valkey contributors"
-SPDX-License-Identifier = "TODO-Choose-a-license"
