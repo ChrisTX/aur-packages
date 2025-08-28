@@ -8,7 +8,6 @@ pkgbase = devtools
 	license = GPL-3.0-or-later
 	checkdepends = bats
 	makedepends = asciidoctor
-	makedepends = shellcheck
 	depends = arch-install-scripts
 	depends = awk
 	depends = bash

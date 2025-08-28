@@ -39,7 +39,6 @@ depends=(
 )
 makedepends=(
   asciidoctor
-  shellcheck
 )
 checkdepends=(
   bats
