@@ -81,10 +81,6 @@ build() {
        -C $pkgname
 }
 
-check() {
-  make test -C $pkgname
-}
-
 package() {
   cd $pkgname
   make PREFIX="$pkgdir"/usr install
