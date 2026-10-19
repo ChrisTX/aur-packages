@@ -68,7 +68,7 @@ _core_perl="/usr/bin/core_perl"
 prepare() {
   cd $pkgname/libraries/libapparmor/
 
-# Fix build with SWIG 4.5
+  # Fix build with SWIG 4.5
   git cherry-pick 6b80489953728aab8aeb4f9075283feb26e2e262
   autoreconf -fiv
 }
