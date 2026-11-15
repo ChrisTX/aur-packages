@@ -2,24 +2,32 @@ version = 1
 
 [[annotations]]
 path = [
-  "README.md",
-  "CONTRIBUTING.md",
-  "SECURITY.md",
-  "CODE_OF_CONDUCT.md",
-  "CLAUDE.md",
-  "aur-packages",
-  "aur-packages-tray",
-  "aur-packages-maintainers",
-  "maintainers.toml",
-  "systemd/**",
-  "completions/**",
-  ".gitignore",
-  ".gitattributes",
-  ".github/**",
-  ".editorconfig",
-  ".pre-commit-config.yaml",
-  ".typos.toml",
-  "templates/**",
+    "PKGBUILD",
+    "README.md",
+    "keys/**",
+    ".SRCINFO",
+    ".nvchecker.toml",
+    "*.install",
+    "*.sysusers",
+    "*.tmpfiles",
+    "*.logrotate",
+    "*.pam",
+    "*.service",
+    "*.socket",
+    "*.timer",
+    "*.desktop",
+    "*.hook",
+    "fwupd-refresh.rules",
 ]
 SPDX-FileCopyrightText = "Arch Linux contributors"
 SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+path = ".gitignore"
+SPDX-FileCopyrightText = "Arch Linux contributors"
+SPDX-License-Identifier = "0BSD"
+
+[[annotations]]
+path = "fwupd-linux-swap-btrfs.patch"
+SPDX-FileCopyrightText = "fwupd contributors"
+SPDX-License-Identifier = "LGPL-2.1-or-later"

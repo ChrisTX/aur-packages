@@ -1,7 +1,22 @@
-# The packages have their own .gitignore files, this covers the top level
-# Caches of the linters and formatters of ./aur-packages check
-.ruff_cache/
-.rumdl_cache/
-# Local files of Claude Code
-.claude/settings.local.json
-.claude/worktrees/
+# Created by https://www.toptal.com/developers/gitignore/api/archlinuxpackages
+# Edit at https://www.toptal.com/developers/gitignore?templates=archlinuxpackages
+
+### ArchLinuxPackages ###
+*.tar
+*.tar.*
+*.jar
+*.exe
+*.msi
+*.zip
+*.tgz
+*.log
+*.log.*
+*.sig
+
+pkg/
+src/
+
+# End of https://www.toptal.com/developers/gitignore/api/archlinuxpackages
+
+# Git sources
+fwupd/
