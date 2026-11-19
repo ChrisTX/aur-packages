@@ -6,7 +6,7 @@
 # Contributor: nofxx <x@<nick>.com>
 
 pkgname=valkey
-pkgver=9.1.4
+pkgver=9.2.0
 pkgrel=1
 pkgdesc='An in-memory database that persists on disk'
 arch=('x86_64')
@@ -50,7 +50,7 @@ source=(
   valkey.conf-sane-defaults.patch
   valkey-5.0-use-system-jemalloc.patch
 )
-sha512sums=('9d257766967b9472a2ae0af7fbe875199ee909560308e77b945309e1499668f1d22601e6494529613c80ddd5ce109b16a761322e7e18a3ef5afa45f87a622154'
+sha512sums=('2fc748e52dde5e1d222236984d5992390825380c6107f3873c01af65bc9e35be1e7d1fbaeb3f61beb41581426921a943c2985cf661e954ac84169a3928634507'
             '8bfd088935615ee5fc192dea2d9efac970eb4d6b0147182da2ab59bfaca13a6109705db3941cb5c6fc071d093e33728f7a91680c3bc13d5a9242d6ce479f87e7'
             'e8064a16aa65e313583bc45389d53a546c367e7b74c23ad7754dd7d92e58474d64759f1cbc0d5b6a169bf215346c1eadc71e71c8a4b6e9601f2d01dcde632bb8'
             'd47185f700293304b5c23caf59999fecda2d1485a28a5eeff3a2922906f0184794d3eeeeeaac2ca415b865d7c4b5d74f88e694d34eeb6d1ee3a6bedbcd6edfdd'
