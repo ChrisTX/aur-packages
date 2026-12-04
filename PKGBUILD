@@ -65,6 +65,19 @@ check() {
       %n = (8080 => $p[0], 8081 => $p[1], 12345 => $p[2]) }
       s/(:|tcp_listen: |port = |, *)(8080|8081|12345)\b/$1$n{$2}/g' "$_file"
   done
+  # Without the tests that request www.google.com over the internet, which the build may not have,
+  # and whose connect timeout of 300 ms fails now and then. 21-traceparent-header.t only looks at the
+  # headers a request sends: to a server of the tests' nginx that answers 200, on a free port, instead.
+  # 14-host-header.t's TEST 1 and 2 need a server on the default ports 80 and 443, which only root can
+  # listen on: left out
+  _ports=$(perl -MIO::Socket::INET -e 'print IO::Socket::INET->new(Listen => 1)->sockport')
+  PORT=$_ports perl -pi -e 's{"http://www\.google\.com"}{"http://127.0.0.1:$ENV{PORT}/"}g;
+    s{^(\s*)(resolver 8\.8\.8\.8 ipv6=off;)$}{$1$2\n$1server { listen 127.0.0.1:$ENV{PORT}; return 200; }}' \
+    t/21-traceparent-header.t
+  ! grep -q google t/21-traceparent-header.t || exit
+  perl -pi -e '$_ .= "--- SKIP\n" if /^=== TEST [12]: Default HTTPS? port is not added to Host header$/' \
+    t/14-host-header.t
+  (($(grep -c '^--- SKIP$' t/14-host-header.t) == 2)) || exit
   # The installed modules, in random ports and server roots, for parallel tests
   local _modules=/usr/lib/nginx/modules
   local _load=(
