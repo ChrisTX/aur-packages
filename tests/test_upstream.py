@@ -129,6 +129,76 @@ def test_released_in_another_source(monkeypatch: pytest.MonkeyPatch) -> None:
     assert asked == [("other/lib", "abc", "v2.0")]
 
 
+# SourceMod's releases of two lines, newest first, as the releases of GitHub's API list them
+SOURCEMOD_RELEASES = (
+    ("1.12.0.7264", "2026-12-03T10:00:00Z"),
+    ("1.13.0.7498", "2026-12-02T10:00:00Z"),
+    ("1.13.0.7496", "2026-11-24T10:00:00Z"),
+    ("1.12.0.7263", "2026-11-24T09:00:00Z"),
+)
+
+
+def released_with(
+    monkeypatch: pytest.MonkeyPatch, committed: str, has: set[str], submodules: dict[str, str] | None = None
+) -> list[str]:
+    """released's lookups stubbed: SourceMod's releases, a commit of the time committed, which the
+    refs of has contain, and submodules (tag: commit). The refs it asked about."""
+    asked: list[str] = []
+
+    def contains(repository: str, commit: str, ref: str) -> bool:
+        asked.append(ref)
+        return ref in has
+
+    monkeypatch.setattr(upstream, "releases", lambda repository: SOURCEMOD_RELEASES)
+    monkeypatch.setattr(upstream, "since", lambda repository, commit: committed)
+    monkeypatch.setattr(upstream, "contains", contains)
+    monkeypatch.setattr(upstream, "submodule", lambda own, tag, other: (submodules or {}).get(tag, ""))
+    return asked
+
+
+def test_released_in_another_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Merged for 1.13: the newest release is 1.12's, which doesn't have it
+    asked = released_with(monkeypatch, "2026-11-08T00:00:00Z", {"1.13.0.7496", "1.13.0.7498"})
+    reference = Reference("alliedmodders/sourcemod", number=2607)
+    assert upstream.released(reference, "abc", "alliedmodders/sourcemod", "1.12.0.7264") == (
+        "not in the packaged 1.12.0.7264, in 1.13.0.7498",
+        False,
+    )
+    assert asked == ["1.12.0.7264", "1.12.0.7264", "1.13.0.7498"]
+
+
+def test_released_not_before_the_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Committed after two of the releases: those can't have it, and aren't asked about
+    asked = released_with(monkeypatch, "2026-11-30T00:00:00Z", set())
+    reference = Reference("zyantific/zydis", number=661)
+    assert upstream.released(reference, "abc", "", "") == ("not released yet", False)
+    assert asked == ["1.12.0.7264", "1.13.0.7498"]
+
+
+def test_released_in_a_submodule_of_another_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    # SourcePawn's fix in the submodule of 1.13.0.7498 only, not of the packaged 1.12.0.7264
+    submodules = {"1.12.0.7264": "sp112", "1.13.0.7498": "sp113new", "1.13.0.7496": "sp113old"}
+    asked = released_with(monkeypatch, "2026-11-08T00:00:00Z", {"sp113new"}, submodules)
+    reference = Reference("alliedmodders/sourcepawn", number=1214)
+    assert upstream.released(reference, "abc", "alliedmodders/sourcemod", "1.12.0.7264") == (
+        "not in the packaged 1.12.0.7264, in 1.13.0.7498",
+        False,
+    )
+    # The packaged version's submodule once, not again as a release
+    assert asked == ["sp112", "sp113new"]
+
+
+def test_final_keeps_a_commits_date() -> None:
+    commit = {"sha": "0" * 40, "commit": {"committer": {"date": "2026-11-08T00:00:00Z"}}, "files": []}
+    assert upstream.final(f"{upstream.API}/owner/repo/commits/{'0' * 40}", commit) == {
+        "commit": {"committer": {"date": "2026-11-08T00:00:00Z"}}
+    }
+    assert upstream.committed(upstream.final(f"{upstream.API}/owner/repo/commits/0e3f7dbc", commit)) == (
+        "2026-11-08T00:00:00Z"
+    )
+    assert upstream.committed({}) == ""
+
+
 def test_sources() -> None:
     srcinfo = Srcinfo.parse(
         "pkgbase = x\n"

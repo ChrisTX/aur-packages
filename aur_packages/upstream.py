@@ -25,6 +25,9 @@ API = "https://api.github.com/repos"
 # The references looked up at once: each one's requests follow each other, the references don't.
 # GitHub allows 100 concurrent requests, and 5000 an hour with a token.
 WORKERS = 16
+# The newest releases of a repository looked through for the one that has a merged fix: the releases
+# of several lines alternate (SourceMod's 1.12 and 1.13), so the newest needn't be of the line with it
+RELEASES = 10
 NAME = r"[A-Za-z0-9_.-]+"
 # https://github.com/owner/repo/pull/1 or /issues/1, owner/repo#1, a bare #1 (the package's own
 # repository), and commits as owner/repo@0e3f7dbc
@@ -200,8 +203,8 @@ def forget() -> None:
 def final(url: str, data: Any) -> dict[str, Any] | None:
     """What of an answer of GitHub's API can't change anymore, to keep; None if it can.
 
-    Whether a number is an issue or a pull request, a closed pull request (merged or not), and that a
-    tag or commit contains a commit (the packaged versions are tags or commits).
+    Whether a number is an issue or a pull request, a closed pull request (merged or not), that a
+    tag or commit contains a commit (the packaged versions are tags or commits), and a commit's date.
     """
     if not isinstance(data, dict):
         return None
@@ -209,6 +212,8 @@ def final(url: str, data: Any) -> dict[str, Any] | None:
         return {"pull_request": data["pull_request"]} if "pull_request" in data else {}
     if re.search(r"/pulls/[0-9]+$", url) and data.get("state") == "closed":
         return {key: data.get(key) for key in ("state", "merged", "merge_commit_sha", "draft")}
+    if re.search(r"/commits/[0-9a-f]{7,40}$", url):
+        return {"commit": {"committer": {"date": committed(data)}}}
     if "/compare/" in url and data.get("status") in ("ahead", "identical"):
         return {"status": data["status"]}
     return None
@@ -255,13 +260,39 @@ def submodule(repository: str, ref: str, other: str) -> str:
 
 
 @once
-def latest_release(repository: str) -> str:
-    """The tag of a repository's newest release, prereleases included, else of its newest tag."""
-    releases = json(f"{API}/{repository}/releases?per_page=1")
-    if isinstance(releases, list) and releases:
-        return str(releases[0].get("tag_name", ""))
-    tags = json(f"{API}/{repository}/tags?per_page=1")
-    return str(tags[0].get("name", "")) if isinstance(tags, list) and tags else ""
+def releases(repository: str) -> tuple[tuple[str, str], ...]:
+    """A repository's newest releases, prereleases included, newest first: their tags and when they
+    were published. Else its newest tags, without a time."""
+    found = json(f"{API}/{repository}/releases?per_page={RELEASES}")
+    if isinstance(found, list) and found:
+        return tuple(
+            (str(release["tag_name"]), str(release.get("published_at") or ""))
+            for release in found
+            if release.get("tag_name")
+        )
+    tags = json(f"{API}/{repository}/tags?per_page={RELEASES}")
+    return tuple((str(tag["name"]), "") for tag in tags if tag.get("name")) if isinstance(tags, list) else ()
+
+
+def committed(data: Any) -> str:
+    """When a commit of GitHub's API was committed, empty if it doesn't say."""
+    try:
+        return str(data["commit"]["committer"]["date"] or "")
+    except KeyError, TypeError:
+        return ""
+
+
+def first_release(repository: str, since: str, has: Callable[[str], bool | None]) -> str:
+    """The newest of a repository's newest releases that has something, empty if none.
+
+    Only the releases published since a commit was (since, a time of GitHub's API) can have it.
+    """
+    for tag, published in releases(repository):
+        if since and published and published < since:
+            break
+        if has(tag):
+            return tag
+    return ""
 
 
 def short(version: str) -> str:
@@ -290,23 +321,31 @@ def released(
             if inside:
                 return f"in the packaged {shown}", True
             if inside is False and reference.repository.lower() != own.lower():
-                # The submodule of a newer release of the package
-                newest = latest_release(own)
-                if (
-                    newest
-                    and newest != version
-                    and (pinned := submodule(own, newest, reference.repository))
-                    and contains(reference.repository, commit, pinned)
-                ):
-                    return f"not in the packaged {shown}, in {newest}", False
-                return f"not in the packaged {shown}", False
-    newest = latest_release(reference.repository)
-    if newest and contains(reference.repository, commit, newest):
+                # The submodule of another release of the package
+                def has(tag: str) -> bool | None:
+                    if tag == version:
+                        return False
+                    theirs = submodule(own, tag, reference.repository)
+                    return bool(theirs) and contains(reference.repository, commit, theirs)
+
+                newer = first_release(own, since(reference.repository, commit), has)
+                return f"not in the packaged {shown}" + (f", in {newer}" if newer else ""), False
+    newest = first_release(
+        reference.repository,
+        since(reference.repository, commit),
+        lambda tag: contains(reference.repository, commit, tag),
+    )
+    if newest:
         prefix = (
             f"not in the packaged {shown}, " if reference.repository.lower() == (own or "").lower() else ""
         )
         return f"{prefix}in {newest}", False
     return "not released yet", False
+
+
+def since(repository: str, commit: str) -> str:
+    """When a commit was committed, which no release published before can have; empty if unknown."""
+    return committed(json(f"{API}/{repository}/commits/{commit}"))
 
 
 def state(
