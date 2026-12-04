@@ -20,3 +20,6 @@ src/
 
 # Maven's repository of the build
 m2/
+
+# The release's detached signature
+*-src.zip.asc
