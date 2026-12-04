@@ -7,9 +7,10 @@ pkgbase=fwupd
 pkgname=(
   fwupd
   fwupd-docs
+  fwupd-modemmanager
 )
 pkgver=2.1.10
-pkgrel=1
+pkgrel=2
 pkgdesc="Simple daemon to allow session software to update firmware"
 arch=(x86_64)
 url='https://github.com/fwupd/fwupd'
@@ -25,10 +26,7 @@ depends=(
   libdrm
   libgcc
   libusb
-  libmbim
-  libmm-glib
   libmnl
-  libqmi
   libxmlb
   passim
   polkit
@@ -46,7 +44,11 @@ makedepends=(
   git
   gnu-efi-libs
   gobject-introspection
-  libdrm
+  libcurl.so
+  libmbim libmbim-glib.so
+  libmm-glib libmm-glib.so
+  libpassim.so
+  libqmi libqmi-glib.so
   meson
   noto-fonts
   noto-fonts-cjk
@@ -110,11 +112,10 @@ _pick() {
 package_fwupd() {
   depends+=(
     curl libcurl.so
-    libmm-glib libmm-glib.so
     passim libpassim.so
-    libqmi libqmi-glib.so
   )
   optdepends=(
+    'fwupd-modemmanager: Update modem firmware'
     'python-dbus: Firmware packaging tools'
     'python-gobject: Firmware packaging tools'
   )
@@ -143,10 +144,27 @@ package_fwupd() {
   install -Dm644 -t "${pkgdir}"/usr/share/polkit-1/rules.d fwupd-refresh.rules
 
   _pick docs "${pkgdir}"/usr/share/doc/{,fwupd/}{libfwupdplugin,libfwupd}
+  _pick modemmanager "${pkgdir}"/usr/lib/fwupd-${pkgver}/libfu_plugin_modem_manager.so
 }
 
 package_fwupd-docs() {
   pkgdesc="Simple daemon to allow session software to update firmware - documentation"
   depends=()
   mv docs/* "${pkgdir}"
+}
+
+package_fwupd-modemmanager() {
+  pkgdesc="ModemManager plugin for fwupd"
+  depends=(
+    "fwupd=${pkgver}-${pkgrel}"
+    glib2
+    glibc
+    libgcc
+    libmbim libmbim-glib.so
+    libmm-glib libmm-glib.so
+    libqmi libqmi-glib.so
+    libxmlb
+  )
+  optdepends=()
+  mv modemmanager/* "${pkgdir}"
 }
