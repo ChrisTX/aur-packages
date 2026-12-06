@@ -446,6 +446,34 @@ def notes(checkout: Checkout, cache_file: Path) -> list[dict[str, str]] | None:
     return None if failed else found
 
 
+def mentions(pkgbuild: str, own: str) -> dict[Reference, str]:
+    """The verbs of the references the comments only mention, in their prose rather than in a
+    directive: the verb of the directive of their comment block, "" without one."""
+    found: dict[Reference, str] = {}
+    block: list[Reference] = []
+    verb = ""
+
+    def close() -> None:
+        for reference in block:
+            found.setdefault(reference, verb)
+        block.clear()
+
+    for line in pkgbuild.splitlines():
+        if line.lstrip().startswith("#"):
+            if match := DIRECTIVE.match(line):
+                verb = match[1].split(None, 1)[0].rstrip(",:") if match[1].strip() else ""
+            else:
+                block.extend(text_references(line.split("#", 1)[1], own))
+            continue
+        close()
+        verb = ""
+        if " # " in line:
+            block.extend(text_references(line.split(" # ", 1)[1], own))
+            close()
+    close()
+    return found
+
+
 def run_check(checkout: Checkout, paths: Sequence[str]) -> int:
     """That every patch a PKGBUILD applies has a well-formed directive right above it (the hook)."""
     status = 0
@@ -463,7 +491,9 @@ def run_check(checkout: Checkout, paths: Sequence[str]) -> int:
 
 def run_upstream(checkout: Checkout, packages: Sequence[str], check: bool = False) -> int:
     """Show the upstream references of the packages, with the verb of their directive, and what the
-    directives' references want done; with check, only check the directives, offline."""
+    directives' references want done; with check, only check the directives, offline. A reference
+    the comments only mention has the verb of its comment's directive in parentheses, as context
+    that wants nothing done, and "-" in a comment without one."""
     if check:
         return run_check(checkout, packages)
     wanted = []
@@ -471,13 +501,21 @@ def run_upstream(checkout: Checkout, packages: Sequence[str], check: bool = Fals
     lookups: list[Lookup] = []
     for name in checkout.select(packages):
         parsed, own, version, others = package_directives(checkout, name)
+        pkgbuild = (checkout.root / name / "PKGBUILD").read_text()
         verbs = {reference: entry.verb for entry in parsed for reference in entry.references}
-        for reference in references((checkout.root / name / "PKGBUILD").read_text(), own):
-            rows.append((name, reference, verbs.get(reference, "")))
+        mentioned = mentions(pkgbuild, own)
+        for reference in references(pkgbuild, own):
+            if reference in verbs:
+                verb = verbs[reference]
+            elif mentioned.get(reference):
+                verb = f"({mentioned[reference]})"
+            else:
+                verb = "-"
+            rows.append((name, reference, verb))
             lookups.append((reference, own, version, others))
     for (name, reference, verb), (text, packaged) in zip(rows, states(lookups), strict=True):
-        print(f"{name:<38} {reference!s:<44} {verb:<10} {text}")
-        if verb and (message := note(text, packaged)):
+        print(f"{name:<38} {reference!s:<44} {verb:<12} {text}")
+        if verb in VERBS and (message := note(text, packaged)):
             wanted.append(f"{name}: {reference} ({verb}): {message}")
     if wanted:
         sys.stdout.flush()

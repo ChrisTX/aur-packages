@@ -101,6 +101,32 @@ def test_directives() -> None:
     assert "verb is one of" in problems[3][1]
 
 
+MENTIONS = """\
+makedepends=(lib)  # since owner/lib#3
+prepare() {
+  # Reverts owner/project@0e3f7dbc, which turned it off
+  # upstream: none, ours only
+  patch -Np1 -i "$srcdir/revert.patch"
+  # Merged as owner/project@abcdef1, see also other/lib#7
+  # upstream: pending owner/project#12
+  patch -Np1 -i "$srcdir/fix.patch"
+  # Unrelated to other/lib#7 here
+  sed -i 's/a/b/' file
+}
+"""
+
+
+def test_mentions() -> None:
+    # The verb of the directive of their comment, the first comment's for a reference in several,
+    # none for a comment without a directive; not the directives' own references
+    assert upstream.mentions(MENTIONS, "owner/project") == {
+        Reference("owner/lib", number=3): "",
+        Reference("owner/project", commit="0e3f7dbc"): "none",
+        Reference("owner/project", commit="abcdef1"): "pending",
+        Reference("other/lib", number=7): "pending",
+    }
+
+
 def test_note() -> None:
     assert upstream.note("merged, in the packaged 1.0", True)
     assert upstream.note("commit, in the packaged 1.0", True)
