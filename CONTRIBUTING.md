@@ -120,6 +120,7 @@ Comments, documentation, package descriptions and commit messages are in British
 ## PKGBUILD conventions
 
 - Maintainer line: `# Maintainer: Christian Pfeiffer <cpfeiffer at rev-crew dot info>`. As the [AUR submission guidelines](https://wiki.archlinux.org/title/AUR_submission_guidelines#Rules_of_submission) ask, the other maintainers and co-maintainers of a package on the AUR get a `# Maintainer:` line as well, and its previous maintainers and original submitter a `# Contributor:` line, after the Maintainer lines; so do others who changed it, the author of a commit always (the commit-msg hook checks it). Addresses are obscured one way, `name at domain dot tld` (`first dot last at example dot org`). The maintainers hook (`./aur-packages maintainers`) checks these lines; `./aur-packages maintainers --aur` compares the Maintainer lines with the AUR, whose usernames `maintainers.toml` maps to names, and says when a package of `local/` was handed to us there, which the daily update check shows in the tray as well. `./aur-packages adopt` rewrites the lines of an adopted package from the AUR's maintainers and its PKGBUILD there.
+
 - Right after the Maintainer/Contributor lines, every PKGBUILD has exactly this header, so `shellcheck PKGBUILD` works without extra options:
 
   ```bash
@@ -128,6 +129,7 @@ Comments, documentation, package descriptions and commit messages are in British
   ```
 
 - Never disable SC2164. Write `cd … || exit` instead, even where makepkg's errexit makes it redundant.
+
 - Every patch a PKGBUILD applies (`patch`, `git apply`, `git am`) has an `# upstream:` directive in the comment right above it, which says what it is to upstream. The upstream hook (`./aur-packages upstream --check`) checks it; other changes, like a `sed`, can carry one as well. The prose of the comment explains the change, the directive only names it:
 
   ```bash
@@ -138,22 +140,29 @@ Comments, documentation, package descriptions and commit messages are in British
   ```
 
   A reference is a pull request or issue (`owner/repo#1`, its URL, `#1` of the package's own repository) or a commit (`owner/repo@0e3f7dbc`), several separated by spaces. The daily update check turns them into notes (see [Update check in the tray](#update-check-in-the-tray)) once the packaged version contains the merged pull request or commit, the pull request is closed without being merged, or the issue is closed. The packaged version of the reference's repository is the package's source of it at its tag or commit, or a git submodule of the package's own repository. References in the prose don't become notes; `./aur-packages upstream` lists them all, with their directives' verbs.
+
 - Architectures: `arch` lists the values of `CARCH` the package builds and works on; makepkg knows no list of them, it only refuses a `CARCH` that isn't in the array. Only an Arch Linux port's `CARCH` means anything: `x86_64` (Arch Linux), `aarch64` and `armv7h` (Arch Linux ARM), `i686` and `pentium4` (Arch Linux 32). `arm` and `armv6h` are gone, Arch Linux ARM ended ARMv5 and ARMv6 in 2022.
   - `any` is for packages without native code (scripts, Java, Python, .NET libraries without native assets): the same package installs on every architecture.
   - Native code gets `aarch64` next to `x86_64` wherever it builds and its `check()` passes there: `./aur-packages build --target aarch64-native` builds it in Arch Linux ARM under QEMU. The faster cross build, `--target aarch64`, only sets `CARCH`: a PKGBUILD that compiles has to build for it itself, following `$CARCH` (a .NET RID) or compiling against the Arch Linux ARM root in `$ROOTFS_DIR` (see powershell), else its compilers build for x86_64. It refuses packages that compile without either, and fails a cross-built package that has programs or libraries for x86.
   - Toolchains that build for every port without changes, like Go, list all the living ones: `arch=(i686 pentium4 x86_64 armv7h aarch64)`.
   - `./aur-packages build --target i686` builds the packages for `i686` (and `any`) in Arch Linux 32, natively: an x86_64 kernel runs its programs, under `setarch i686`, so no QEMU is needed. It catches what only 32-bit code shows, like a struct field that is `int` there (`-Wsign-compare` on `statfs`'s `f_type`), before upstream's CI for 32-bit does. Its dependencies come from Arch Linux 32's repositories and this one; .NET has no build for 32-bit x86, so it refuses packages that need it.
   - What only exists for x86 stays `x86_64`: the game servers' libraries and plugins, `lib32-*`, vendor binaries, and the packages of `overrides/`, which keep Arch Linux's.
+
 - Quoting in the metadata arrays (`arch`, `license`, `depends`, `optdepends`, `options`, `backup`, …): plain words stay bare (`arch=(x86_64 aarch64)`, `options=(!debug)`), literal text that needs quotes gets single quotes (`'powershell>=7.6.9-3'`, `'git: for git sources'`), double quotes only where something expands or the text has an apostrophe (`"dotnet-runtime-$_dotnetsdkver"`), around the whole word. Scalars like `pkgdesc` and `url` are left as they are. The quoting hook checks it (`./aur-packages quoting`).
+
 - Checksums: always both `sha512sums` and `b2sums` (per-arch variants too), never sha256-only or b2-only. Before running `updpkgsums`, seed both arrays (e.g. `'SKIP'`); with empty arrays it falls back to sha256.
+
 - PGP signatures: verify upstream's signatures wherever upstream signs what the package builds, and check for them with every new package and new source:
   - A signed git tag: `?signed` on the source (`git+$url#tag=v$pkgver?signed`).
   - A detached signature (`.asc`, `.sig`, `.sign`): its own source, `'SKIP'` in both checksum arrays.
   - `validpgpkeys` holds the fingerprint of the *primary* key, also when a subkey signs, as makepkg compares it with the primary key's; a comment above it names whose key it is and, where upstream documents it, where.
   - Each key is shipped in the package as `keys/pgp/<fingerprint>.asc` (see [Per-package files](#per-package-files)): `./aur-packages keys --fetch <package>` adds it, the keys hook checks it. The hook also checks that `validpgpkeys` and a signed source come together: without a signed source makepkg ignores `validpgpkeys` and verifies nothing, and without `validpgpkeys` it accepts only the keys of the builder's keyring that it trusts, so the package builds for its maintainer and fails for everyone else; makepkg says neither.
   - Not usable: SSH signatures, which makepkg can't verify, and commits signed only by GitHub's web-flow key (a merge in its web interface), which say nothing about who wrote them. A pinned commit signed by a developer's own key only stays verifiable while every pin lands on such a commit, so it isn't worth `?signed` either.
+
 - Bump pkgrel when the built package changes (files, depends, licence, other metadata). Style-only or packaging-only changes don't get a bump.
+
 - Go packages keep `GOPATH` inside `$srcdir`.
+
 - PowerShell code goes into `.ps1`/`.psm1` files shipped as sources (annotated 0BSD in REUSE.toml), not inline `pwsh -Command '…'` blocks, so editors can support it. Pass values from the PKGBUILD as script parameters (`pwsh -NoProfile -NonInteractive -File "$srcdir/script.ps1" -Param "$value"`) instead of splicing shell variables into the code.
 
 ## Building from source
@@ -187,6 +196,7 @@ Besides `PKGBUILD` and `.SRCINFO`, every package has:
 Two folders hold packages that are built and checked here, but never published to the AUR (`./aur-packages pull`, `push` and `adopt` refuse them):
 
 - `local/<package>/`: packages of ours that aren't ours to publish, e.g. a rework of someone else's AUR package. They follow all the conventions of this file, like the packages at the top level. `git mv` moves one there; `./aur-packages publish <package>` moves one back to publish it, with `--section` for its table in README.md (default: Other). A plain `git mv` back would break the history `push` pushes: it would start at the move, and for a package that was at the top level before, `git subtree split` would take the whole repository's history. `publish` instead joins the package's earlier history at the top level, the AUR's included, and its commits in `local/`, then moves its row in README.md and commits; `push` publishes it. A package the AUR has another history of, e.g. one taken over, needs `--adopt` once it's ours there, which merges that history as `adopt` does.
+
 - `overrides/<package>/`: Arch Linux's packages with changes of ours, e.g. fixes that aren't released yet. Each one is a subtree of Arch's packaging repository, with our changes as commits on top, and keeps Arch's style, so that Arch's updates merge cleanly and a fix can go back to Arch as it is. `./aur-packages overrides` manages them:
 
   - `overrides add <package>` imports Arch's packaging of a package, under its pkgbase (`fwupd` for `fwupd-docs`), as a subtree with the merge commit `overrides: add Arch Linux's <pkgbase> packaging`, and prepares the first commit of our changes without committing it: its row in README.md, a `.gitignore` for its downloads with its REUSE annotation, and a `pkgrel` below Arch's next release (`2.1.9-1.1` after Arch's `2.1.9-1`), so that pacman replaces it with Arch's package then. Fill in the row and the pkgrel's comment, add the changes, and commit them as `upgpkg: <pkgbase> <version>`.
