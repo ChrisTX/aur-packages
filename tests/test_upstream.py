@@ -267,3 +267,25 @@ def test_once_passes_errors_on() -> None:
     with pytest.raises(ValueError, match="x"):
         broken("x")
     upstream.forget()
+
+
+def test_released_in_a_pinned_source(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Test::Nginx pinned at a commit of its master for its fix: what counts is a release that has it
+    pin = "ee25abdaa38f8506309aafb8a1949aec92873488"
+    others = {"ledgetech/lua-resty-http": "v0.18.0", "openresty/test-nginx": pin}
+    reference = Reference("openresty/test-nginx", commit="58cf0d5")
+    released_with(monkeypatch, "2026-11-08T00:00:00Z", {pin})
+    assert upstream.released(reference, "58cf0d5", "ledgetech/lua-resty-http", "v0.18.0", others) == (
+        "in the pinned ee25abdaa38f, not released yet",
+        False,
+    )
+    released_with(monkeypatch, "2026-11-08T00:00:00Z", {pin, "1.13.0.7498"})
+    assert upstream.released(reference, "58cf0d5", "ledgetech/lua-resty-http", "v0.18.0", others) == (
+        "in the pinned ee25abdaa38f, in 1.13.0.7498",
+        True,
+    )
+    released_with(monkeypatch, "2026-11-08T00:00:00Z", {"1.13.0.7498"})
+    assert upstream.released(reference, "58cf0d5", "ledgetech/lua-resty-http", "v0.18.0", others) == (
+        "not in the pinned ee25abdaa38f, in 1.13.0.7498",
+        False,
+    )

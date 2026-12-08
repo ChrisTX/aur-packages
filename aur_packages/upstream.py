@@ -306,9 +306,12 @@ def released(
 
     The packaged version of the reference's repository: the package's own (its first source), another
     of its sources (others, owner/repository and its tag or commit), or a git submodule of its own.
+    Another source pinned at a commit is where it's released instead, see pinned_release.
     """
     pinned = {name.lower(): ref for name, ref in (others or {}).items()}.get(reference.repository.lower())
     if pinned and reference.repository.lower() != own.lower():
+        if PINNED.fullmatch(pinned):
+            return pinned_release(reference, commit, pinned)
         own, version = reference.repository, pinned
     shown = short(version)
     if own and version:
@@ -341,6 +344,26 @@ def released(
         )
         return f"{prefix}in {newest}", False
     return "not released yet", False
+
+
+# A source's commit rather than a tag
+PINNED = re.compile(r"[0-9a-f]{7,40}")
+
+
+def pinned_release(reference: Reference, commit: str, pinned: str) -> tuple[str, bool]:
+    """Where a commit is, for another source pinned at a commit: whether the pin has it, and the
+    release that has it. A pin past a release is a backport itself, of what it's pinned for, so what
+    we carry can go once a release has it, back to a release."""
+    inside = contains(reference.repository, commit, pinned)
+    newest = first_release(
+        reference.repository,
+        since(reference.repository, commit),
+        lambda tag: contains(reference.repository, commit, tag),
+    )
+    where = f"in {newest}" if newest else "not released yet"
+    if inside:
+        return f"in the pinned {short(pinned)}, {where}", bool(newest)
+    return f"not in the pinned {short(pinned)}, {where}", False
 
 
 def since(repository: str, commit: str) -> str:
