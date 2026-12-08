@@ -36,8 +36,9 @@ checkdepends=(
 )
 # Test::Nginx, upstream's test scaffold, for check(): a commit of its master after its release
 # 0.32, whose random ports collide between the test files prove runs in parallel (a port is free
-# between a file's blocks, when another file can take it), which master fixes with lock files
-# (openresty/test-nginx@58cf0d5); back to a release once there's one after 0.32
+# between a file's blocks, when another file can take it), which master fixes with lock files;
+# back to a release once there's one after 0.32
+# upstream: backport openresty/test-nginx@58cf0d5
 _testnginxcommit=ee25abdaa38f8506309aafb8a1949aec92873488
 source=(
   "$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
