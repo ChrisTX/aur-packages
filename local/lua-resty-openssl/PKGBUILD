@@ -3,7 +3,7 @@
 # shellcheck shell=bash
 
 pkgname=lua-resty-openssl
-pkgver=1.10.0
+pkgver=1.10.1
 pkgrel=1
 pkgdesc="OpenSSL bindings for LuaJIT and OpenResty's ngx_http_lua module, with LuaJIT's FFI"
 arch=(any)
@@ -33,16 +33,17 @@ checkdepends=(
 )
 # Test::Nginx, upstream's test scaffold, for check(): a commit of its master after its release
 # 0.32, whose random ports collide between the test files prove runs in parallel (a port is free
-# between a file's blocks, when another file can take it), which master fixes with lock files
-# (openresty/test-nginx@58cf0d5); back to a release once there's one after 0.32
+# between a file's blocks, when another file can take it), which master fixes with lock files;
+# back to a release once there's one after 0.32
+# upstream: backport openresty/test-nginx@58cf0d5
 _testnginxcommit=ee25abdaa38f8506309aafb8a1949aec92873488
 source=(
   "$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/$pkgver.tar.gz"
   "test-nginx-$_testnginxcommit.tar.gz::https://github.com/openresty/test-nginx/archive/$_testnginxcommit.tar.gz"
 )
-sha512sums=('ce2971276fa5daa9a88d8b38b717277e7df1798fc8b49b778e8f5d99acf405286688377671e18cc66959d33c6fe63c5a056838b7d3b347ec88343b24eb3a929b'
+sha512sums=('7f1261e86c22bea9383822ebcb34cf6166fb70c8e34ea7d0e24395981a80bac90803cd32da18a1e73c0ea7cff4364f2e2f61be0743659ee8fb7a47a68f4e813e'
   'dd56f713f519d054bc18363144c28ceda5ccb126713928538d2e638da57f20549efe33f7837c1ac014060a1290add12fa63e320d1117b7d429c15263c3827abb')
-b2sums=('9c6a365a5784afe7797081953f8b647be832a59c1d44bbfeb85b1775606c9a2c192a8d9d55c0560320168a091f4e5d69c8dcf9eb67c2aedcc701e2459b151f4e'
+b2sums=('a8b84ea3474ec3d414fb0b6e66ee0e59aa57246b9956acc8f70148673195425e93025bfe09afd84edcc32fa12feb5d40cca5228b292e618d06045206483d064a'
   '318d73950a599fa4b4f31d9a03b5f5c2828c5fdf9680a9ec197779e4a30b44cef1772be6a938737ba911a1414e4a5cfb4c9bd4bd349efa10cea11bb90215fa04')
 
 # Leaves out tests of upstream's suite in DIR: a file (NAME) or blocks of it (NAME:N,N,…). A file
