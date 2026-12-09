@@ -29,7 +29,7 @@ b2sums=('c5d40c9de77d70440c80e3f0803168d90a33e86150ccf37a03647dbaf1e74c6eef9e0d1
 package() {
   # In /opt/steamworks-sdk, like the AUR's steamworks-sdk, which this replaces with the latest SDK
   install -d "$pkgdir/opt/steamworks-sdk"
-  cp -r --no-preserve=ownership sdk/. "$pkgdir/opt/steamworks-sdk/"
+  cp -R --no-preserve=ownership sdk/. "$pkgdir/opt/steamworks-sdk/"
   chmod -R u=rwX,go=rX "$pkgdir/opt/steamworks-sdk"
   # The archive has no Unix permissions: the scripts and programs executable again (steamcmd and
   # its shell script, the example's), and the libraries like those of the system
