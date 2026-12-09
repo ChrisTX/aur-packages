@@ -2,8 +2,10 @@
 # more than what their version says. The others need no entry: a _commit with a pkgver like git
 # describe's (….r84.g5b0aa72) is the commit it names, on GitHub (the repository of the first source
 # there); any other _commit is the repository commit of the NuGet package of the version (by
-# _nugetid, else the first of _packages, else the packageid of .nvchecker.toml). By the package's
-# folder name.
+# _nugetid, else the first of _packages, else the packageid of .nvchecker.toml), and an
+# _officialbuildid is the build the file version of that package's assembly of the same name encodes
+# (Arcade's yy and (mm * 50 + dd) * 100 + revision). The pins that follow from the commit, like a
+# submodule's, need an entry as well. By the package's folder name.
 
 [dotnet-source-build-reference-packages]
 # Not on NuGet: the commit of the VMR's (dotnet/dotnet) release of the version
@@ -21,3 +23,14 @@ branches = "alliedmodders/hl2sdk"
 [sourcemod-steamworks]
 # The SDK the release's CI builds with
 file = { pin = "_sdkcommit", url = "https://raw.githubusercontent.com/alliedmodders/SM-SteamWorks/v{pkgver}/.github/workflows/ci.yml", pattern = "^ *STEAMWORKS_SDK_COMMIT: *([0-9a-f]{40})" }
+
+[dotnet-azure-core]
+# The commit of the recordings the tests play back: the Tag that assets.json names at _commit
+assets = { pin = "_assetscommit", path = "sdk/core/Azure.Core/assets.json" }
+
+[dotnet-azure-identity]
+assets = { pin = "_assetscommit", path = "sdk/identity/Azure.Identity/assets.json" }
+
+[dotnet-nerdbank-streams]
+# The commit of the MessagePack submodule at _commit
+submodules = { _messagepackcommit = "ext/MessagePack" }

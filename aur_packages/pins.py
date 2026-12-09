@@ -6,6 +6,7 @@ pins --online looks up what every pin should be, and --update rewrites the stale
 
 import io
 import re
+import struct
 import subprocess
 import sys
 import tomllib
@@ -72,10 +73,9 @@ def github_repository(srcinfo: Srcinfo) -> str:
     return ""
 
 
-def nuget_commit(package: Path, pkgbuild: str, version: str) -> str:
-    """The upstream commit a version was published from, best effort: the repository commit of the
-    NuGet package's nuspec, by the package's NuGet id (_nugetid, else the first of _packages, else the
-    .nvchecker.toml's packageid)."""
+def nuget_id(package: Path, pkgbuild: str) -> str:
+    """The package's NuGet id: _nugetid, else the first of _packages, else the .nvchecker.toml's
+    packageid."""
     nuget_id = pin_value(package / "PKGBUILD", "_nugetid") or array_first(pkgbuild, "_packages")
     nvchecker = package / ".nvchecker.toml"
     if (
@@ -84,21 +84,107 @@ def nuget_commit(package: Path, pkgbuild: str, version: str) -> str:
         and (match := re.search(r"packageid:([^&\"]+)", nvchecker.read_text()))
     ):
         nuget_id = match[1]
-    if not nuget_id:
-        return ""
+    return nuget_id
+
+
+def nupkg(nuget_id: str, version: str) -> bytes | None:
+    """A NuGet package from nuget.org, None if it can't be fetched."""
     lower = nuget_id.lower()
-    base = f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}"
+    return request(f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}/{lower}.{version}.nupkg")
+
+
+def nuget_commit(package: Path, pkgbuild: str, version: str) -> str:
+    """The upstream commit a version was published from, best effort: the repository commit of the
+    NuGet package's nuspec, by the package's NuGet id (nuget_id)."""
+    if not (nuget := nuget_id(package, pkgbuild)):
+        return ""
+    lower = nuget.lower()
     # The flat container serves the nuspec on its own; else from the whole package
-    nuspec = request(f"{base}/{lower}.nuspec")
-    if nuspec is None and (nupkg := request(f"{base}/{lower}.{version}.nupkg")) is not None:
+    nuspec = request(f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}/{lower}.nuspec")
+    if nuspec is None and (package_bytes := nupkg(nuget, version)) is not None:
         try:
-            with zipfile.ZipFile(io.BytesIO(nupkg)) as archive:
+            with zipfile.ZipFile(io.BytesIO(package_bytes)) as archive:
                 name = next((n for n in archive.namelist() if n.endswith(".nuspec")), None)
                 nuspec = archive.read(name) if name else None
         except zipfile.BadZipFile:
             nuspec = None
     match = re.search(r'commit="([0-9a-f]{40})"', (nuspec or b"").decode(errors="replace"), re.IGNORECASE)
     return match[1] if match else ""
+
+
+def file_version(assembly: bytes) -> tuple[int, int, int, int] | None:
+    """The file version of a PE file, from the VS_FIXEDFILEINFO of its version resource, which starts
+    with the signature 0xFEEF04BD, followed by the structure's version and the file version."""
+    start = assembly.find(b"\xbd\x04\xef\xfe")
+    if start < 0 or len(assembly) < start + 16:
+        return None
+    high, low = struct.unpack_from("<II", assembly, start + 8)
+    return high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF
+
+
+def arcade_build_id(version: tuple[int, int, int, int]) -> str:
+    """The official build id (yyyymmdd.revision) that Arcade encodes in the last two parts of a file
+    version: yy, and (mm * 50 + dd) * 100 + revision."""
+    _, _, year, encoded = version
+    # Some (older) Arcade versions write the year with a hundred added, 126 for 2026
+    year %= 100
+    date, revision = divmod(encoded, 100)
+    month, day = divmod(date, 50)
+    if not (1 <= month <= 12 and 1 <= day <= 31 and revision):
+        return ""
+    return f"20{year:02}{month:02}{day:02}.{revision}"
+
+
+def official_build_id(package: Path, pkgbuild: str, version: str) -> str:
+    """The official build a version was published from: the build id the file version of the NuGet
+    package's assembly of the same name encodes."""
+    if not (nuget := nuget_id(package, pkgbuild)) or (package_bytes := nupkg(nuget, version)) is None:
+        return ""
+    try:
+        with zipfile.ZipFile(io.BytesIO(package_bytes)) as archive:
+            name = next(
+                (
+                    n
+                    for n in sorted(archive.namelist())
+                    if re.fullmatch(rf"lib/[^/]+/{re.escape(nuget)}\.dll", n, re.IGNORECASE)
+                ),
+                None,
+            )
+            assembly = archive.read(name) if name else b""
+    except zipfile.BadZipFile:
+        return ""
+    found = file_version(assembly)
+    return arcade_build_id(found) if found else ""
+
+
+def submodule_commit(repository: str, commit: str, path: str) -> str:
+    """The commit of a git submodule at a commit of a repository on GitHub."""
+    content = request_json(f"https://api.github.com/repos/{repository}/contents/{path}?ref={commit}")
+    if isinstance(content, dict) and content.get("type") == "submodule":
+        return str(content.get("sha", ""))
+    return ""
+
+
+def assets_commit(repository: str, commit: str, path: str) -> str:
+    """The commit of the recordings an Azure SDK's assets.json names at a commit: its Tag, in the
+    AssetsRepo (Azure/azure-sdk-assets)."""
+    assets = request_json(f"https://raw.githubusercontent.com/{repository}/{commit}/{path}")
+    if (
+        not isinstance(assets, dict)
+        or not (tag := assets.get("Tag"))
+        or not (repo := assets.get("AssetsRepo"))
+    ):
+        return ""
+    remote = subprocess.run(
+        ["git", "ls-remote", f"https://github.com/{repo}.git", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"],
+        capture_output=True, text=True, check=False,
+    ).stdout  # fmt: skip
+    refs: dict[str, str] = {}
+    for line in remote.splitlines():
+        sha, ref = line.split("\t")
+        refs[ref] = sha
+    # An annotated tag's commit is its peeled ref (^{})
+    return refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}", "")
 
 
 def described_commit(srcinfo: Srcinfo, version: str) -> str:
@@ -171,12 +257,19 @@ def resolve_pins(checkout: Checkout, name: str) -> list[tuple[str, str]]:
     """The values a package's pins should have, empty where they can't be determined; none without pins.
 
     As pins.toml says for the package, else the _commit a pkgver like git describe's names, else the
-    commit of the NuGet package of the version.
+    commit of the NuGet package of the version; then the pins that follow from those (secondary_pins).
     """
     package = checkout.root / name
     srcinfo = Srcinfo.load(package)
-    version = srcinfo.first("pkgver")
     setting = settings(checkout).get(package.name, {})
+    pins = primary_pins(package, srcinfo, setting)
+    commit = dict(pins).get("_commit", pin_value(package / "PKGBUILD", "_commit"))
+    return pins + secondary_pins(package, srcinfo, setting, commit)
+
+
+def primary_pins(package: Path, srcinfo: Srcinfo, setting: dict[str, Any]) -> list[tuple[str, str]]:
+    """The pins a version names: the commit it was published from, or as pins.toml says."""
+    version = srcinfo.first("pkgver")
     if "branches" in setting:
         return branch_pins(package, srcinfo, setting["branches"])
     if "file" in setting:
@@ -189,6 +282,26 @@ def resolve_pins(checkout: Checkout, name: str) -> list[tuple[str, str]]:
     if re.search(r"\.g[0-9a-f]{7,40}$", version):
         return [("_commit", described_commit(srcinfo, version))]
     return [("_commit", nuget_commit(package, (package / "PKGBUILD").read_text(), version))]
+
+
+def secondary_pins(
+    package: Path, srcinfo: Srcinfo, setting: dict[str, Any], commit: str
+) -> list[tuple[str, str]]:
+    """The pins that follow from the version and its commit: _officialbuildid wherever a PKGBUILD has
+    one, the build of the NuGet package's assembly; and as pins.toml says, the commits of submodules
+    (submodules) and of an Azure SDK's recordings (assets), at the commit, empty without one."""
+    pkgbuild = (package / "PKGBUILD").read_text()
+    pins = []
+    if pin_value(package / "PKGBUILD", "_officialbuildid"):
+        version = srcinfo.first("pkgver")
+        pins.append(("_officialbuildid", official_build_id(package, pkgbuild, version)))
+    repository = github_repository(srcinfo)
+    for pin, path in setting.get("submodules", {}).items():
+        pins.append((pin, submodule_commit(repository, commit, path) if commit else ""))
+    if "assets" in setting:
+        assets = setting["assets"]
+        pins.append((assets["pin"], assets_commit(repository, commit, assets["path"]) if commit else ""))
+    return pins
 
 
 def update_checksums(package: Path) -> None:

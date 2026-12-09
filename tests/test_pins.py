@@ -1,6 +1,7 @@
 """The lookups of the pins: which one a package gets, and what they read from it."""
 
 import re
+import struct
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,9 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Checkout:
     monkeypatch.setattr(pins, "nuget_commit", lambda package, pkgbuild, version: f"nuget {version}")
     monkeypatch.setattr(pins, "vmr_commit", lambda version, path: f"vmr {version} {path}")
     monkeypatch.setattr(pins, "file_value", lambda url, pattern: f"file {url}")
+    monkeypatch.setattr(pins, "official_build_id", lambda package, pkgbuild, version: f"build {version}")
+    monkeypatch.setattr(pins, "submodule_commit", lambda repository, commit, path: f"sub {commit} {path}")
+    monkeypatch.setattr(pins, "assets_commit", lambda repository, commit, path: f"assets {commit} {path}")
     return Checkout(tmp_path, tmp_path)
 
 
@@ -113,11 +117,48 @@ def test_upgrade_moves_the_pins_to_the_new_version(
         ],
     )
     (checkout.root / "nuget" / "PKGBUILD").write_text(
-        f"pkgver=1.0.0\npkgrel=2\n_nugetid=Some.Package\n_commit={COMMIT}\n"
+        f"pkgver=1.0.0\npkgrel=2\n_nugetid=Some.Package\n_commit={COMMIT}\n_officialbuildid=20260101.1\n"
     )
     assert pins.run_upgrade(checkout, ["nuget"]) == 0
     pkgbuild = checkout.root / "nuget" / "PKGBUILD"
     assert pins.pin_value(pkgbuild, "pkgver") == "1.1.0"
     assert pins.pin_value(pkgbuild, "pkgrel") == "1"
     assert pins.pin_value(pkgbuild, "_commit") == "nuget 1.1.0"
+    # The official build moves with the version (dotnet-roslyn 5.12.0-1 kept 5.9.0's)
+    assert pins.pin_value(pkgbuild, "_officialbuildid") == "build 1.1.0"
     assert f"_commit {COMMIT[:12]} -> nuget 1.1.0" in capsys.readouterr().out
+
+
+def test_secondary_pins_follow_the_commit(checkout: Checkout) -> None:
+    """_officialbuildid wherever there's one, submodules and assets as pins.toml says, at the commit the
+    primary pins resolve to rather than the one the PKGBUILD has."""
+    with (checkout.root / "pins.toml").open("a") as toml:
+        toml.write(
+            '\n[secondary]\nsubmodules = { _subcommit = "ext/Sub" }\n'
+            'assets = { pin = "_assetscommit", path = "sdk/assets.json" }\n'
+        )
+    package(
+        checkout.root,
+        "secondary",
+        "2.0.0",
+        f"_nugetid=Some.Package\n_commit={COMMIT}\n_officialbuildid=20260101.1\n_subcommit=a\n_assetscommit=b\n",
+    )
+    assert pins.resolve_pins(checkout, "secondary") == [
+        ("_commit", "nuget 2.0.0"),
+        ("_officialbuildid", "build 2.0.0"),
+        ("_subcommit", "sub nuget 2.0.0 ext/Sub"),
+        ("_assetscommit", "assets nuget 2.0.0 sdk/assets.json"),
+    ]
+
+
+def test_official_build_id_from_a_file_version() -> None:
+    # VS_FIXEDFILEINFO: signature, structure version, then the file version's high and low halves
+    version = struct.pack("<IIII", 0xFEEF04BD, 0x10000, (1 << 16) | 6500, (26 << 16) | 55904)
+    assert pins.file_version(b"PE\0\0 resources " + version + b" more") == (1, 6500, 26, 55904)
+    assert pins.file_version(b"no version resource") is None
+    # Arcade: yy, and (mm * 50 + dd) * 100 + revision; older versions write the year as 126
+    assert pins.arcade_build_id((1, 6500, 26, 55904)) == "20261109.4"
+    assert pins.arcade_build_id((1, 1700, 26, 55411)) == "20261104.11"
+    assert pins.arcade_build_id((4, 900, 126, 11103)) == "20260211.3"
+    # Not a build id: a file version without Arcade's encoding
+    assert pins.arcade_build_id((1, 0, 0, 0)) == ""
