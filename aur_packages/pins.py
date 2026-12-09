@@ -313,8 +313,8 @@ def run_upgrade(checkout: Checkout, packages: Sequence[str]) -> int:
     """Upgrade the outdated packages to their latest upstream version, with their pins.
 
     Which ones are outdated comes from the update check (one nvchecker run, see updates.versions); each
-    then gets the new pkgver and pkgrel 1 (or 0.1, next_pkgrel), as pkgctl version upgrade would, its
-    pins moved to the new version's, its checksums taken, and its .SRCINFO. Fails if a pin couldn't be
+    then gets the new pkgver and pkgrel 1 (or 0.1, next_pkgrel), as pkgctl version upgrade would, and
+    its .SRCINFO, its pins moved to the new version's, and its checksums. Fails if a pin couldn't be
     moved, as the package would build the old sources under the new version.
     """
     require(
@@ -355,6 +355,17 @@ def run_upgrade(checkout: Checkout, packages: Sequence[str]) -> int:
         print(f"{name} {current}-{pkgrel} -> {new}-{new_pkgrel}")
         if new_pkgrel != "1":
             print(f"  pkgrel {new_pkgrel}, below the next release of what it replaces: check its comment")
+        # The lookups read the version from .SRCINFO: with the old one there, they'd find the pins of the
+        # old version, the ones the PKGBUILD has, and leave them as they are
+        try:
+            refresh(package)
+        except subprocess.CalledProcessError as error:
+            print(
+                f"{name}: {error.cmd[0]} failed: its version is set, but not its pins, checksums or .SRCINFO",
+                file=sys.stderr,
+            )
+            failed = True
+            continue
         for pin, value in resolve_pins(checkout, name):
             old = pin_value(package / "PKGBUILD", pin)
             if not value:

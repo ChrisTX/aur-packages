@@ -1,5 +1,6 @@
 """The lookups of the pins: which one a package gets, and what they read from it."""
 
+import re
 from pathlib import Path
 
 import pytest
@@ -84,3 +85,39 @@ def test_set_version(tmp_path: Path) -> None:
     pkgbuild.write_text("pkgver=1.2\npkgrel=1\npkgver() {\n  echo 1.2\n}\n")
     assert "pkgver() function" in pins.set_version(pkgbuild, "1.2", "1.3", "1")
     assert pkgbuild.read_text().startswith("pkgver=1.2\n")
+
+
+def test_upgrade_moves_the_pins_to_the_new_version(
+    checkout: Checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The lookups read the version from .SRCINFO: upgrade regenerates it before them, else they'd look up
+    the old version's pins and leave them (4.93.0-1 of dotnet-microsoft-identity-client)."""
+    from aur_packages import updates, upstream
+
+    def refresh(path: Path) -> None:
+        """makepkg --printsrcinfo, as far as the lookups read it: pkgver."""
+        pkgver = pins.pin_value(path / "PKGBUILD", "pkgver")
+        srcinfo = (path / ".SRCINFO").read_text()
+        (path / ".SRCINFO").write_text(re.sub(r"(?m)^\tpkgver = .*$", f"\tpkgver = {pkgver}", srcinfo))
+
+    monkeypatch.setattr(pins, "require", lambda command, tools: None)
+    monkeypatch.setattr(pins, "refresh", refresh)
+    monkeypatch.setattr(pins, "update_checksums", lambda path: None)
+    monkeypatch.setattr(upstream, "run_upstream", lambda checkout, packages: 0)
+    monkeypatch.setattr(updates, "checked_packages", lambda checkout, packages: ["nuget"])
+    monkeypatch.setattr(
+        updates,
+        "versions",
+        lambda checkout, packages: [
+            {"pkgbase": "nuget", "status": "success", "out_of_date": True, "upstream_version": "1.1.0"}
+        ],
+    )
+    (checkout.root / "nuget" / "PKGBUILD").write_text(
+        f"pkgver=1.0.0\npkgrel=2\n_nugetid=Some.Package\n_commit={COMMIT}\n"
+    )
+    assert pins.run_upgrade(checkout, ["nuget"]) == 0
+    pkgbuild = checkout.root / "nuget" / "PKGBUILD"
+    assert pins.pin_value(pkgbuild, "pkgver") == "1.1.0"
+    assert pins.pin_value(pkgbuild, "pkgrel") == "1"
+    assert pins.pin_value(pkgbuild, "_commit") == "nuget 1.1.0"
+    assert f"_commit {COMMIT[:12]} -> nuget 1.1.0" in capsys.readouterr().out
