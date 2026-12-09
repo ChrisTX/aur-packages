@@ -59,7 +59,7 @@ package() {
   cd "pmd-src-$pkgver/pmd-dist/target" || exit
   unzip -q "pmd-dist-$pkgver-bin.zip"
   install -d "$pkgdir/usr/share/java/pmd" "$pkgdir/usr/bin"
-  cp -r --no-preserve=ownership "pmd-bin-$pkgver/." "$pkgdir/usr/share/java/pmd/"
+  cp -R --no-preserve=ownership "pmd-bin-$pkgver/." "$pkgdir/usr/share/java/pmd/"
   # The script finds PMD's folder through its link
   ln -s /usr/share/java/pmd/bin/pmd "$pkgdir/usr/bin/pmd"
   install -Dm644 "pmd-bin-$pkgver/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
