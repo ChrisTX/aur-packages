@@ -139,6 +139,38 @@ def test_push(checkout: Checkout, aurpublish: Path, capsys: pytest.CaptureFixtur
         aur.run_push(checkout, [], ["gamma", "nope"], no_check=True, force=False, dry_run=False)
 
 
+def test_push_refuses_a_history_without_the_package(
+    checkout: Checkout, aurpublish: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = checkout.root
+    # The package was at the top level, then in local/, and a branch moves it back while master
+    # moves on: git subtree split takes master's side of the merge, without the package, as it is
+    add_package(root, "gamma")
+    commit(root, "gamma: add it")
+    added = git(root, "rev-parse", "HEAD")
+    git(root, "mv", "gamma", "local/gamma")
+    commit(root, "gamma: move it to local/")
+    git(root, "switch", "-q", "-c", "side")
+    git(root, "mv", "local/gamma", "gamma")
+    commit(root, "gamma: move it back")
+    git(root, "switch", "-q", "master")
+    (root / "README.md").write_text(README + "\nchanged\n")
+    commit(root, "README.md: change it")
+    git(root, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
+    assert aur.run_push(checkout, ["gamma"], [], no_check=True, force=False, dry_run=True) == 1
+    assert "gamma: its history for the AUR has a commit without" in capsys.readouterr().err
+    assert not aurpublish.exists()
+    # A join commit on top says where the package's history is, as publish's does
+    split = git(root, "subtree", "split", "-q", "-P", "gamma", added)
+    message = f"join\n\ngit-subtree-dir: gamma\ngit-subtree-mainline: {git(root, 'rev-parse', 'HEAD')}\n"
+    message += f"git-subtree-split: {split}\n"
+    joined = git(root, "commit-tree", "-p", "HEAD", "-p", split, "-m", message, "HEAD^{tree}")
+    git(root, "merge", "-q", "--ff-only", joined)
+    assert aur.split_problem("gamma") is None
+    assert aur.run_push(checkout, ["gamma"], [], no_check=True, force=False, dry_run=False) == 0
+    assert aurpublish.read_text() == "gamma\n"
+
+
 def test_adopt(
     checkout: Checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

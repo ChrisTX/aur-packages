@@ -178,7 +178,9 @@ for _command in (
         "push (refs/aur-packages/pushed/PACKAGE), which --force pushes anyway. --exclude PACKAGE "
         "leaves a package out (repeatable), e.g. one whose AUR request is still pending. A pushed "
         "package leaves the tray's list of outdated packages once its version is at least the new "
-        "one",
+        "one. Refuses, --dry-run included, a package whose history for the AUR has a commit without "
+        "a PKGBUILD or .SRCINFO, which the AUR would refuse: e.g. after a merge with a side without "
+        "the package, which needs a join commit",
         options=(
             Option(("--no-check",), "push without running the checks", aliases=("--nocheck",)),
             Option(("--force",), "also push packages without commits since their last push"),

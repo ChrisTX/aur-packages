@@ -50,6 +50,33 @@ def push_needed(package: str) -> bool:
     return bool(joined)
 
 
+def split_problem(package: str) -> str | None:
+    """What the AUR would refuse in the history push pushes, HEAD's subtree of the package.
+
+    The AUR takes no commit without a PKGBUILD and a .SRCINFO. git subtree split takes a commit
+    without the package's folder as it is, with the whole repository's history: one side of a merge
+    without the package, e.g. of a branch that published it, if no join commit (git-subtree-split:)
+    says where the package's history is.
+    """
+    split = git("subtree", "split", "-q", "-P", package)
+    commits = git("rev-list", split).splitlines()
+    files = (".SRCINFO", "PKGBUILD")
+    objects = "".join(f"{commit}:{name}\n" for commit in commits for name in files)
+    result = subprocess.run(
+        ["git", "cat-file", "--batch-check"], input=objects, capture_output=True, text=True, check=True
+    )
+    for line in result.stdout.splitlines():
+        if line.endswith(" missing"):
+            commit, name = line.removesuffix(" missing").split(":", 1)
+            return (
+                f"{package}: its history for the AUR has a commit without {name}, which the AUR refuses: "
+                f"{git('log', '-1', '--format=%h %s', commit)}. A merge with a side without the package "
+                "brings the whole repository's history into it; a join commit (git-subtree-dir:, "
+                "git-subtree-mainline:, git-subtree-split:) on top says where the package's history is"
+            )
+    return None
+
+
 def run_push(
     checkout: Checkout,
     packages: Sequence[str],
@@ -79,6 +106,9 @@ def run_push(
         )
     if not pushing:
         return 0
+    if problems := [problem for package in pushing if (problem := split_problem(package))]:
+        print("\n".join(problems), file=sys.stderr)
+        return 1
     if dry_run:
         print("Would check and push: " + " ".join(pushing))
         return 0
