@@ -154,8 +154,12 @@ def test_secondary_pins_follow_the_commit(checkout: Checkout) -> None:
 def test_official_build_id_from_a_file_version() -> None:
     # VS_FIXEDFILEINFO: signature, structure version, then the file version's high and low halves
     version = struct.pack("<IIII", 0xFEEF04BD, 0x10000, (1 << 16) | 6500, (26 << 16) | 55904)
-    assert pins.file_version(b"PE\0\0 resources " + version + b" more") == (1, 6500, 26, 55904)
-    assert pins.file_version(b"no version resource") is None
+    key = "VS_VERSION_INFO".encode("utf-16-le") + b"\0\0\0\0"
+    assert pins.file_version(b"PE\0\0 resources " + key + version + b" more") == (1, 6500, 26, 55904)
+    # The signature's bytes elsewhere, e.g. in code (Microsoft.CodeAnalysis.dll), don't count
+    stray = struct.pack("<IIII", 0xFEEF04BD, 0, (32 << 16) | 778, 28416 << 16)
+    assert pins.file_version(b"code " + stray + key + version) == (1, 6500, 26, 55904)
+    assert pins.file_version(b"code " + stray) is None
     # Arcade: yy, and (mm * 50 + dd) * 100 + revision; older versions write the year as 126
     assert pins.arcade_build_id((1, 6500, 26, 55904)) == "20261109.4"
     assert pins.arcade_build_id((1, 1700, 26, 55411)) == "20261104.11"

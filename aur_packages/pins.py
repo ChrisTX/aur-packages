@@ -113,13 +113,18 @@ def nuget_commit(package: Path, pkgbuild: str, version: str) -> str:
 
 
 def file_version(assembly: bytes) -> tuple[int, int, int, int] | None:
-    """The file version of a PE file, from the VS_FIXEDFILEINFO of its version resource, which starts
-    with the signature 0xFEEF04BD, followed by the structure's version and the file version."""
-    start = assembly.find(b"\xbd\x04\xef\xfe")
-    if start < 0 or len(assembly) < start + 16:
-        return None
-    high, low = struct.unpack_from("<II", assembly, start + 8)
-    return high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF
+    """The file version of a PE file, from the VS_FIXEDFILEINFO of its version resource: the key
+    VS_VERSION_INFO (UTF-16), then, aligned, the signature 0xFEEF04BD, the structure's version and the
+    file version. Only after the key, as the signature's bytes can occur anywhere in code or data."""
+    key = "VS_VERSION_INFO".encode("utf-16-le")
+    at = assembly.find(key)
+    while at >= 0:
+        signature = assembly.find(b"\xbd\x04\xef\xfe", at + len(key), at + len(key) + 8)
+        if signature >= 0 and len(assembly) >= signature + 16:
+            high, low = struct.unpack_from("<II", assembly, signature + 8)
+            return high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF
+        at = assembly.find(key, at + 1)
+    return None
 
 
 def arcade_build_id(version: tuple[int, int, int, int]) -> str:
