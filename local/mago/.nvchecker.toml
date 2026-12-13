@@ -1,0 +1,5 @@
+# Upstream's latest release
+[mago]
+source = "github"
+github = "carthage-software/mago"
+use_latest_release = true
