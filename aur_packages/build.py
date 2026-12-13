@@ -14,7 +14,9 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Callable, Sequence
+import time
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -298,6 +300,18 @@ def repo_filename(database: Path, name: str) -> str:
                 if match := re.search(r"^%FILENAME%\n(.+)$", desc, re.MULTILINE):
                     return match[1]
     raise BuildError(f"{name} isn't in {database}")
+
+
+def repo_filenames(database: Path) -> set[str]:
+    """The file names of all packages in a repository's database (their descs' %FILENAME%)."""
+    names = set()
+    with tarfile.open(database) as archive:
+        for member in archive:
+            content = archive.extractfile(member) if member.name.endswith("/desc") else None
+            desc = content.read().decode() if content else ""
+            if match := re.search(r"^%FILENAME%\n(.+)$", desc, re.MULTILINE):
+                names.add(match[1])
+    return names
 
 
 def cross_makepkg_conf(alarm: Path) -> str:
@@ -635,6 +649,59 @@ class SystemRepo:
             f"Added {len(added)} files to {self.name} ({self.root}), pacman -Syu installs them",
             file=sys.stderr,
         )
+
+    @contextmanager
+    def locked(self, wait: float = 3, attempts: int = 200) -> Iterator[None]:
+        """repo-add's lock of the database (its file with .lck), as repo-add takes it: the file is
+        created exclusively with the process's id; an existing one is waited for, as repo-add
+        --wait-for-lock does, for up to ten minutes."""
+        lock = Path(f"{self.db}.lck")
+        for attempt in range(attempts):
+            try:
+                descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
+                break
+            except FileExistsError:
+                if attempt == 0:
+                    print(f"Waiting for the lock of {self.name}, {lock}", file=sys.stderr)
+                time.sleep(wait)
+        else:
+            raise BuildError(f"{lock} is still there: remove it if no repo-add holds it")
+        try:
+            os.write(descriptor, f"{os.getpid()}\n".encode())
+            os.close(descriptor)
+            yield
+        finally:
+            lock.unlink(missing_ok=True)
+
+    def remove_unlisted(self) -> list[Path]:
+        """Delete the package files and signatures the database doesn't list: those of versions an
+        earlier add replaced without repo-add -R, or before its file could go (two builds of a package
+        between two runs). repo-add -R only deletes the file of the entry an add replaces.
+
+        Under repo-add's lock, and only files older than the database: an add copies a package into
+        the folder before repo-add lists it, which a build running meanwhile may be about to do.
+        """
+        removed = []
+        with self.locked():
+            listed = repo_filenames(self.db)
+            database_time = self.db.stat().st_mtime
+            signatures = [file.with_suffix("") for file in self.root.glob("*.pkg.tar*.sig")]
+            for file in sorted(
+                {*package_files(self.root), *(s for s in signatures if PACKAGE_FILE.match(s.name))}
+            ):
+                if file.name in listed:
+                    continue
+                for path in (file, Path(f"{file}.sig")):
+                    if path.exists() and path.stat().st_mtime < database_time:
+                        path.unlink()
+                        removed.append(path)
+        if removed:
+            print(
+                f"Removed {len(removed)} files of {self.name} that its database doesn't list: "
+                + " ".join(path.name for path in removed),
+                file=sys.stderr,
+            )
+        return removed
 
 
 def makepkg_signs() -> bool:
@@ -1300,7 +1367,7 @@ def run_sysupgrade(
     and overrides newer than the installed package they replace, are built and added (build --add),
     then aur sync -u updates the rest, leaving all of ours out, which it would replace with the AUR's;
     both sign as build --add decides, and with remove delete the files of the versions they
-    replace (repo-add -R, aur sync -R).
+    replace (repo-add -R, aur sync -R), and then all package files the database doesn't list.
     """
     require("sysupgrade", [("aur", "aurutils")])
     system = SystemRepo.find()
@@ -1345,4 +1412,7 @@ def run_sysupgrade(
             return 1
     command += ["--sign"] if signing else []
     command += ["--remove"] if remove else []
-    return subprocess.run([*command, *sync_options], check=False).returncode
+    status = subprocess.run([*command, *sync_options], check=False).returncode
+    if remove and not status:
+        system.remove_unlisted()
+    return status

@@ -1,6 +1,8 @@
 """The build order, the multilib containers and the configurations of the builds."""
 
 import io
+import os
+import shutil
 import tarfile
 from pathlib import Path
 
@@ -215,6 +217,43 @@ def test_system_repo_add(tmp_path: Path, remove: bool) -> None:
     system.add([package(built, "1.0-1")], signing=False, remove=remove)
     with tarfile.open(system.db) as database:
         assert [name for name in database.getnames() if "/" not in name] == ["libx-1.0-1.1"]
+
+
+def test_system_repo_remove_unlisted(tmp_path: Path) -> None:
+    """The files the database doesn't list go, older than it, with their signatures; the listed ones,
+    and an unlisted one newer than the database (a package being added), stay."""
+    built, root = tmp_path / "built", tmp_path / "repo"
+    built.mkdir()
+    root.mkdir()
+    system = build.SystemRepo("custom", root, root / "custom.db.tar.gz")
+    system.add([package(built, "1.0-1")], signing=False)
+    system.add([package(built, "1.0-1.1")], signing=False)
+    old = root / "libx-1.0-1-x86_64.pkg.tar.gz"
+    Path(f"{old}.sig").touch()
+    orphan = root / "libx-0.9-1-x86_64.pkg.tar.gz.sig"
+    orphan.touch()
+    other = root / "notes.txt"
+    other.touch()
+    database_time = system.db.stat().st_mtime
+    for path in (old, Path(f"{old}.sig"), orphan, other):
+        os.utime(path, (database_time - 60, database_time - 60))
+    adding = shutil.copy(package(built, "1.1-1"), root)
+    os.utime(adding, (database_time + 60, database_time + 60))
+    removed = system.remove_unlisted()
+    assert sorted(path.name for path in removed) == sorted([old.name, f"{old.name}.sig", orphan.name])
+    assert (root / "libx-1.0-1.1-x86_64.pkg.tar.gz").exists()
+    assert Path(adding).exists() and other.exists()
+    assert not Path(f"{system.db}.lck").exists()
+
+
+def test_system_repo_lock_waits_for_repo_add(tmp_path: Path) -> None:
+    system = build.SystemRepo("custom", tmp_path, tmp_path / "custom.db.tar.gz")
+    lock = Path(f"{system.db}.lck")
+    lock.write_text("1\n")
+    with pytest.raises(build.BuildError, match="is still there"), system.locked(wait=0, attempts=2):
+        pass
+    # repo-add's lock stays, it isn't ours
+    assert lock.exists()
 
 
 def test_validate_refuses() -> None:

@@ -359,12 +359,15 @@ for _command in (
         "the aurutils repository with a newer version here, and those of overrides/ and local/ newer "
         "than the installed package they replace (Arch Linux's, the AUR's), are built and added (build --add), then "
         "aur sync -u updates the rest, leaving all of ours out; both sign as build --add does, and "
-        "with -R delete the files of the versions they replace (repo-add -R, aur sync -R)",
+        "with -R delete the files of the versions they replace (repo-add -R, aur sync -R), and then "
+        "every package file the database doesn't list, older than it",
         options=(
             Option(("-S", "--sign"), "sign the packages added"),
             Option(("--no-sign",), "don't sign the packages added"),
             Option(
-                ("-R", "--remove"), "delete the files of the versions replaced (repo-add -R, aur sync -R)"
+                ("-R", "--remove"),
+                "delete the files of the versions replaced (repo-add -R, aur sync -R), and those the "
+                "database doesn't list",
             ),
             Option(("-K", "--auto-key-retrieve"), "fetch the PGP keys the packages need, like aur sync -K"),
             Option(("--system-repo",), "take dependencies from the system's aurutils repository"),
