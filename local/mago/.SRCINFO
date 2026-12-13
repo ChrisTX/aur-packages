@@ -1,7 +1,7 @@
 pkgbase = mago
 	pkgdesc = An extremely fast PHP linter, formatter, and static analyzer, written in Rust.
-	pkgver = 1.65.1
-	pkgrel = 1.1
+	pkgver = 1.66.2
+	pkgrel = 0.1
 	url = https://mago.carthage.software/
 	arch = x86_64
 	arch = aarch64
@@ -11,9 +11,9 @@ pkgbase = mago
 	makedepends = openssl
 	depends = glibc
 	depends = libgcc
-	source = git+https://github.com/carthage-software/mago.git#tag=1.65.1?signed
+	source = git+https://github.com/carthage-software/mago.git#tag=1.66.2?signed
 	validpgpkeys = 39ACCCA4FD300D04C8406EB3B00E0A46B3F1C157
-	sha512sums = 884bd439bdcc86aecb672fca4d61dd64ab6ee88d3ec4c7dc90b0c05ff9bd7255e7336e984e3c1ebe4be0d5db21f2a227861262a6bb2d8064ad3ed8c166bd0a87
-	b2sums = 7b22f9002321677049da6ee06dba9c2a563c223534851c662223e113ee0977a5426765f1328c8b8c3cb9797f288de90724d9afb598ed36fa49eaf1c70f399463
+	sha512sums = b8a95d63cbae68266eb07d7b21144a10554c593a3e6d81309c9870243a26c50a789e5e39358331d1153006f4160307968bbf69edf483e54b88f5e5228ab6780c
+	b2sums = 258562096db5d5f6e7a09d3c5e51e9b00d4f8a5f2a835d514e117a5bef3125c6c43a0401b0cf94d3046948444844465979c740f72d0486e97bc5d12dc499f23c
 
 pkgname = mago
