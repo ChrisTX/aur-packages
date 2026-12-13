@@ -211,6 +211,21 @@ def vmr_commit(version: str, path: str) -> str:
     return next((str(r.get("commitSha", "")) for r in repositories if r.get("path") == path), "")
 
 
+def vmr_release(selector_version: str) -> str:
+    """The VMR's release (its tag, without the v) of a selector's version: the SDK of 10.0.16.sdk116 is
+    10.0.116, the major and minor version and the SDK's feature band and patch."""
+    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.[0-9]+\.sdk([0-9]+)", selector_version)
+    return f"{match[1]}.{match[2]}.{match[3]}" if match else ""
+
+
+def vmr_global_json(release: str, keys: list[str]) -> str:
+    """A value of global.json of .NET's VMR (dotnet/dotnet) at a release's tag, by its keys."""
+    value: object = request_json(f"https://raw.githubusercontent.com/dotnet/dotnet/v{release}/global.json")
+    for key in keys:
+        value = value.get(key) if isinstance(value, dict) else None
+    return value if isinstance(value, str) else ""
+
+
 def file_value(url: str, pattern: str) -> str:
     """The first group of a pattern in a file, e.g. a commit in the CI workflow of a release."""
     body = request(url)
@@ -262,14 +277,15 @@ def resolve_pins(checkout: Checkout, name: str) -> list[tuple[str, str]]:
     """The values a package's pins should have, empty where they can't be determined; none without pins.
 
     As pins.toml says for the package, else the _commit a pkgver like git describe's names, else the
-    commit of the NuGet package of the version; then the pins that follow from those (secondary_pins).
+    commit of the NuGet package of the version; then the pins that follow from those (secondary_pins),
+    and those that follow another package's version (release_pins).
     """
     package = checkout.root / name
     srcinfo = Srcinfo.load(package)
     setting = settings(checkout).get(package.name, {})
     pins = primary_pins(package, srcinfo, setting)
     commit = dict(pins).get("_commit", pin_value(package / "PKGBUILD", "_commit"))
-    return pins + secondary_pins(package, srcinfo, setting, commit)
+    return pins + secondary_pins(package, srcinfo, setting, commit) + release_pins(checkout, setting)
 
 
 def primary_pins(package: Path, srcinfo: Srcinfo, setting: dict[str, Any]) -> list[tuple[str, str]]:
@@ -307,6 +323,19 @@ def secondary_pins(
         assets = setting["assets"]
         pins.append((assets["pin"], assets_commit(repository, commit, assets["path"]) if commit else ""))
     return pins
+
+
+def release_pins(checkout: Checkout, setting: dict[str, Any]) -> list[tuple[str, str]]:
+    """The pins that follow another package's version rather than the package's own, as pins.toml
+    says: a value of the VMR's global.json at the release of a .NET selector (vmr_global_json), e.g.
+    the Arcade the VMR builds that .NET with. Stale when the selector is upgraded, which upgrade
+    doesn't change in the packages that follow it."""
+    if "vmr_global_json" not in setting:
+        return []
+    entry = setting["vmr_global_json"]
+    folder = checkout.package_dir(entry["selector"])
+    release = vmr_release(Srcinfo.load(checkout.root / folder).first("pkgver")) if folder else ""
+    return [(entry["pin"], vmr_global_json(release, entry["keys"]) if release else "")]
 
 
 def update_checksums(package: Path) -> None:

@@ -39,6 +39,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Checkout:
     monkeypatch.setattr(pins, "official_build_id", lambda package, pkgbuild, version: f"build {version}")
     monkeypatch.setattr(pins, "submodule_commit", lambda repository, commit, path: f"sub {commit} {path}")
     monkeypatch.setattr(pins, "assets_commit", lambda repository, commit, path: f"assets {commit} {path}")
+    monkeypatch.setattr(pins, "vmr_global_json", lambda release, keys: f"global {release} {'/'.join(keys)}")
     return Checkout(tmp_path, tmp_path)
 
 
@@ -149,6 +150,27 @@ def test_secondary_pins_follow_the_commit(checkout: Checkout) -> None:
         ("_subcommit", "sub nuget 2.0.0 ext/Sub"),
         ("_assetscommit", "assets nuget 2.0.0 sdk/assets.json"),
     ]
+
+
+def test_release_pins_follow_the_selector(checkout: Checkout) -> None:
+    """A value of the VMR's global.json at the release of the selector's version, not the package's."""
+    with (checkout.root / "pins.toml").open("a") as toml:
+        toml.write(
+            '\n[follower]\nvmr_global_json = { pin = "_arcadever", selector = "selector", '
+            'keys = ["msbuild-sdks", "Arcade"] }\n'
+        )
+    package(checkout.root, "selector", "10.0.16.sdk116", "")
+    package(checkout.root, "follower", "3.0.0", f"_nugetid=Some.Package\n_commit={COMMIT}\n_arcadever=1\n")
+    assert pins.resolve_pins(checkout, "follower") == [
+        ("_commit", "nuget 3.0.0"),
+        ("_arcadever", "global 10.0.116 msbuild-sdks/Arcade"),
+    ]
+
+
+def test_vmr_release() -> None:
+    assert pins.vmr_release("10.0.16.sdk116") == "10.0.116"
+    assert pins.vmr_release("11.0.0.sdk100") == "11.0.100"
+    assert pins.vmr_release("10.0.16") == ""
 
 
 def test_official_build_id_from_a_file_version() -> None:

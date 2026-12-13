@@ -5,7 +5,9 @@
 # _nugetid, else the first of _packages, else the packageid of .nvchecker.toml), and an
 # _officialbuildid is the build the file version of that package's assembly of the same name encodes
 # (Arcade's yy and (mm * 50 + dd) * 100 + revision). The pins that follow from the commit, like a
-# submodule's, need an entry as well. By the package's folder name.
+# submodule's, need an entry as well, and so do pins that follow another package's version, like a
+# .NET selector's release (vmr_global_json), which upgrade doesn't change when that package is upgraded.
+# By the package's folder name.
 
 [dotnet-source-build-reference-packages]
 # Not on NuGet: the commit of the VMR's (dotnet/dotnet) release of the version
@@ -34,3 +36,8 @@ assets = { pin = "_assetscommit", path = "sdk/identity/Azure.Identity/assets.jso
 [dotnet-nerdbank-streams]
 # The commit of the MessagePack submodule at _commit
 submodules = { _messagepackcommit = "ext/MessagePack" }
+
+[dotnet-wcf]
+# The Arcade of the -bin selector: the one the VMR builds the release of dotnet-build-deps-10.0 with,
+# Microsoft.DotNet.Arcade.Sdk of global.json at its tag
+vmr_global_json = { pin = "_servicingarcadever", selector = "dotnet-build-deps-10.0", keys = ["msbuild-sdks", "Microsoft.DotNet.Arcade.Sdk"] }
