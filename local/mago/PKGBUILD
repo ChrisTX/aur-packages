@@ -4,7 +4,7 @@
 # shellcheck shell=bash
 
 pkgname=mago
-pkgver=1.66.2
+pkgver=1.66.3
 # Below the AUR's release of this version, which replaces it, and above any earlier one: without the
 # dhat heap profiler in the binary, which the AUR's check() builds into it (matt-h/aur-pkgbuilds#4)
 pkgrel=0.1
@@ -15,8 +15,8 @@ license=('MIT OR Apache-2.0')
 depends=(glibc libgcc)
 makedepends=(cargo git openssl)
 source=("git+https://github.com/carthage-software/mago.git#tag=$pkgver?signed")
-sha512sums=('b8a95d63cbae68266eb07d7b21144a10554c593a3e6d81309c9870243a26c50a789e5e39358331d1153006f4160307968bbf69edf483e54b88f5e5228ab6780c')
-b2sums=('258562096db5d5f6e7a09d3c5e51e9b00d4f8a5f2a835d514e117a5bef3125c6c43a0401b0cf94d3046948444844465979c740f72d0486e97bc5d12dc499f23c')
+sha512sums=('881c6bbb1516124ec83e084a1aed6ee6392ffd7b9e8f1f4b9e20a624375df4ffcd40f735bac23807ac3b4eb6eab5d94b67094141b6390957b8422ea012921a3f')
+b2sums=('f734a7b4a6f63f36f91786992b741ae7f682c6e44ca62c76786330329ca1ce2c95f9b1179e3e8dfbe9533ce6a66a832dd165a907ed1b0f6a8e4a972df63aa195')
 # Saif Eddin Gmati's (azjezz), mago's author, who signs its tags; on GitHub (github.com/azjezz.gpg)
 validpgpkeys=(39ACCCA4FD300D04C8406EB3B00E0A46B3F1C157)
 
