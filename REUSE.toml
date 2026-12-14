@@ -13,6 +13,7 @@ path = [
   "pyproject.toml",
   "maintainers.toml",
   "pins.toml",
+  "watches.toml",
   "systemd/**",
   "completions/**",
   ".gitignore",

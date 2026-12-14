@@ -1,0 +1,12 @@
+# Notes for the tray once something the packages wait for exists (see aur_packages/watches.py): a
+# package of Arch Linux's repositories (archpkg), looked up daily by the update check, the testing
+# repositories included; the package of ours it concerns (folder) and what to do then (note). The
+# note stays until it's dismissed in the tray's menu. Keep notes short: the menu shows a line of up to
+# 100 characters, the package's versions at its end. Remove a watch once it's done.
+
+[powershell-dotnet-11]
+# powershell follows the 7.6 line (its .nvchecker.toml), as 7.7 needs .NET 11; dotnet-build-deps-11.0
+# comes with it, the selector of the source-built .NET 11
+archpkg = "dotnet-sdk-11.0"
+folder = "powershell"
+note = "Arch Linux has .NET 11: move powershell to 7.7"

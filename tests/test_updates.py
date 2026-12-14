@@ -66,6 +66,7 @@ def test_summary() -> None:
         "failures": [{"package": "b", "message": "HTTP 500"}],
         "rate_limited": {"packages": ["c"], "retry": "12:00"},
         "maintainers": [{"folder": "d", "message": "not on the AUR yet: push it"}],
+        "watches": [{"folder": "e", "reference": "archpkg f", "message": "e can move (1-1 in extra)"}],
         "error": None,
     }
     assert updates.summary(state) == [
@@ -73,6 +74,7 @@ def test_summary() -> None:
         "b: check failed: HTTP 500",
         "GitHub's rate limit, checked again at 12:00: c",
         "d: not on the AUR yet: push it",
+        "e: e can move (1-1 in extra)",
     ]
 
 
