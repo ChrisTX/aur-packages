@@ -80,8 +80,10 @@ def edges(checkout: Checkout, alias: dict[str, str]) -> set[tuple[str, str]]:
     """(dependency, dependent) for every build dependency on another package of this repository.
 
     depends, makedepends and checkdepends, of any architecture. A package's own name wins over what
-    others provide, e.g. dotnet-build-deps-10.0 over the dotnet-build-deps-10.0-bin that provides it;
-    alias redirects names, as --dotnet-bin and --nuget-bin do.
+    others provide, e.g. dotnet-build-deps-10.0 over the dotnet-build-deps-10.0-bin that provides it,
+    and of several that provide a name, one built from source over a -bin one, e.g. dotnet-build-deps
+    (Arch Linux's current .NET) over dotnet-build-deps-11.0-bin for dotnet-build-deps-11.0; alias
+    redirects names, as --dotnet-bin and --nuget-bin do.
     """
     folders = checkout.package_dirs()
     name_dir: dict[str, str] = {}
@@ -95,6 +97,9 @@ def edges(checkout: Checkout, alias: dict[str, str]) -> set[tuple[str, str]]:
                 name_dir[name] = folder
                 provided.discard(name)
             elif key == "provides" and (name not in name_dir or name in provided):
+                # A -bin package only provides what no other package does
+                if name in provided and folder.endswith("-bin") and not name_dir[name].endswith("-bin"):
+                    continue
                 name_dir[name] = folder
                 provided.add(name)
     name_dir.update(alias)

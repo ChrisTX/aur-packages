@@ -46,6 +46,24 @@ def test_edges(checkout: Checkout) -> None:
     }
 
 
+def test_edges_prefer_the_source_built_provider(tmp_path: Path) -> None:
+    """Of two packages that provide a name, the one built from source wins over the -bin one, in
+    either order of their folders: dotnet-build-deps-11.0 is Arch Linux's current .NET's then."""
+    srcinfo = {
+        "a-11.0-bin": "pkgbase = a-11.0-bin\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = a-11.0-bin\n\tprovides = sel-11.0=1\n",
+        "b": "pkgbase = b\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = b\n\tprovides = sel-11.0=1\n",
+        "c-11.0-bin": "pkgbase = c-11.0-bin\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = c-11.0-bin\n\tprovides = sel-11.0=1\n",
+        "app": "pkgbase = app\n\tpkgver = 1\n\tpkgrel = 1\n\tmakedepends = sel-11.0\n\npkgname = app\n",
+    }
+    for folder, text in srcinfo.items():
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "PKGBUILD").write_text("")
+        (tmp_path / folder / ".SRCINFO").write_text(text)
+    checkout = Checkout(tmp_path, tmp_path)
+    assert build.edges(checkout, {}) == {("b", "app")}
+    assert build.edges(checkout, {"sel-11.0": "c-11.0-bin"}) == {("c-11.0-bin", "app")}
+
+
 def test_order(checkout: Checkout) -> None:
     graph = build.edges(checkout, {})
     order = build.order(checkout, ["app", "lone"], graph)
