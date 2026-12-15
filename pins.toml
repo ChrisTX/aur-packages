@@ -13,8 +13,14 @@
 # Not on NuGet: the commit of the VMR's (dotnet/dotnet) release of the version
 vmr = "source-build-assets"
 
+["dotnet-source-build-reference-packages-10.0"]
+vmr = "source-build-assets"
+
 [dotnet-system-io-ports-native]
 # The native pack carries no repository commit on NuGet: the VMR's, see above
+vmr = "runtime"
+
+["dotnet-system-io-ports-native-10.0"]
 vmr = "runtime"
 
 [hl2sdk]
