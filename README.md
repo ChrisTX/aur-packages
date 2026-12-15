@@ -17,10 +17,10 @@ Building all of that takes a while. Selector packages let you pick prebuilt part
 
 | Install first | to build with |
 | --- | --- |
-| `dotnet-build-deps-10.0` (default) | the source-built .NET of Arch Linux and its artifacts |
-| `dotnet-build-deps` | the same, for the current .NET of Arch Linux (`dotnet-sdk`): stands in for `dotnet-build-deps-10.0` while that's the current version |
+| `dotnet-build-deps` (default for .NET 11) | the source-built current .NET of Arch Linux (`dotnet-sdk`, .NET 11) and its artifacts: stands in for `dotnet-build-deps-11.0`, for `powershell` and `powershell-preview` |
+| `dotnet-build-deps-10.0` (default for .NET 10) | the source-built .NET 10 of Arch Linux (`dotnet-sdk-10.0`) and its artifacts, for `powershell-lts`, the editor services and the libraries |
+| `dotnet-build-deps-11.0-bin` | Microsoft's .NET 11 (`dotnet-sdk-bin`) and the packages of .NET from nuget.org, e.g. on Arch Linux ARM |
 | `dotnet-build-deps-10.0-bin` | Microsoft's .NET: the SDK of the current .NET (`dotnet-sdk-bin`) with the runtimes of .NET 10, and the packages of .NET from nuget.org, e.g. on Arch Linux ARM |
-| `dotnet-build-deps-11.0-bin` (only choice) | Microsoft's .NET 11 (`dotnet-sdk-bin`) for `powershell-preview`, until Arch Linux has .NET 11 |
 | `powershell-build-deps` (default) | the libraries of this repository, built from source |
 | `powershell-build-deps-bin` | the libraries from nuget.org |
 
