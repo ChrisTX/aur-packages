@@ -7,7 +7,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aur_packages import aur, build, checks, hooks, keys, overrides, pins, tray, updates, upstream
+from aur_packages import aur, build, checks, hooks, keys, local, overrides, pins, tray, updates, upstream
 from aur_packages.repo import BUILD_TEMPLATES, Checkout, SelectionError
 from aur_packages.tools import MissingTools
 
@@ -555,6 +555,33 @@ for _command in (
         default="check",
     ),
     Command(
+        "local",
+        "",
+        "Compare or remove the packages of local/",
+        subcommands=(
+            Command(
+                "check",
+                "[PACKAGE...]",
+                "Compare the packages of local/ with the AUR's packages they replace, and fail if the "
+                "AUR has caught up with one, which then isn't needed any more",
+                arguments="local-packages",
+                run=lambda checkout, args: local.run_check(checkout, args.arguments),
+            ),
+            Command(
+                "remove",
+                "[--force] PACKAGE...",
+                "Remove packages of local/ once the AUR has caught up with them (or with --force "
+                "anyway), with their README.md rows, and commit",
+                options=(Option(("--force",), "remove it even if the AUR hasn't caught up"), DRY_RUN),
+                arguments="local-packages",
+                run=lambda checkout, args: local.run_remove(
+                    checkout, args.arguments, args.force, args.dry_run
+                ),
+            ),
+        ),
+        default="check",
+    ),
+    Command(
         "list",
         "",
         "List the packages, with --local only those of local/, or with --templates the build templates",
@@ -619,8 +646,8 @@ def help_text() -> str:
     for command in TABLE.commands.values():
         if command.hidden:
             continue
-        if command.subcommands and command.name == "overrides":
-            entries += [entry(f"overrides {sub.name}", sub) for sub in command.subcommands]
+        if command.subcommands and command.name in ("overrides", "local"):
+            entries += [entry(f"{command.name} {sub.name}", sub) for sub in command.subcommands]
         else:
             entries.append(entry(command.name, command))
     return "\n".join(lines) + "\n" + "\n".join(entries) + "\n"
