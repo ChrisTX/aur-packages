@@ -21,7 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aur_packages import keys, maintainers, overrides
+from aur_packages import keys, maintainers, overrides, sources
 from aur_packages.repo import BUILD_TEMPLATES, OUTSIDE_AUR, Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.tools import require
@@ -944,6 +944,15 @@ def selectors(checkout: Checkout, build: Build) -> None:
         build.preinstall += list(names)
 
 
+def fetch_sources(folder: Path) -> None:
+    """The package's GitHub archives, before makepkg downloads the rest: rebuilt from git where
+    GitHub refuses them (see sources)."""
+    try:
+        sources.fetch(folder)
+    except sources.SourceError as error:
+        raise BuildError(f"aur-packages: {folder.name}: {error}") from None
+
+
 def run(command: list[str], cwd: Path | None = None) -> None:
     result = subprocess.run(command, cwd=cwd, check=False)
     if result.returncode:
@@ -1233,6 +1242,7 @@ def build_packages(
             print(f">>> {package} is in {repo} already", file=sys.stderr)
         else:
             print(f">>> Building {package}", file=sys.stderr)
+            fetch_sources(folder)
             run(command, cwd=folder)
         # By the names of its packages, which the packages to preinstall are looked up by
         built.update(Srcinfo.load(folder).packages)
@@ -1246,6 +1256,7 @@ def build_packages(
                 print(f">>> {package} for aarch64 is in {cross_repo} already", file=sys.stderr)
             else:
                 print(f">>> Building {package} for aarch64", file=sys.stderr)
+                fetch_sources(folder)
                 run(command, cwd=folder)
                 check_cross_built(folder, cross_repo)
 
