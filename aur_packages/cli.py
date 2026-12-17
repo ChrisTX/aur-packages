@@ -1,6 +1,8 @@
 """The commands of aur-packages: one table, from which the help, the parsing and the completions come."""
 
 import argparse
+import os
+import subprocess
 import sys
 import textwrap
 from collections.abc import Callable, Sequence
@@ -98,6 +100,14 @@ COMPLETION_FILES = {
     "fish": "aur-packages.fish",
     "pwsh": "aur-packages.ps1",
 }
+
+
+def manpage_command(name: str) -> int:
+    """Run a command of the man pages; their module imports this one, so it's imported here."""
+    from aur_packages import manpage
+
+    run: Callable[[], int] = getattr(manpage, name)
+    return run()
 
 
 def run_completion(checkout: Checkout, args: argparse.Namespace) -> int:
@@ -684,9 +694,37 @@ for _command in (
         run=run_completion,
     ),
     Command(
+        "man",
+        "install|remove",
+        "Install the man pages, made from this help, where man finds them: aur-packages(1) and "
+        "aur-packages-COMMAND(1) in man1 of $XDG_DATA_HOME/man (~/.local/share/man), which man-db "
+        "looks in for a PATH with ~/.local/bin; or remove them again. Run it again after pulling a "
+        "new version of the checkout, the pages aren't updated by themselves. help --man shows a "
+        "page without installing it",
+        subcommands=(
+            Command(
+                "install",
+                "",
+                "Install the man pages, replacing those of an earlier install",
+                brief="Install the man pages",
+                run=lambda c, a: manpage_command("run_install"),
+            ),
+            Command(
+                "remove",
+                "",
+                "Remove the man pages",
+                brief="Remove the man pages",
+                run=lambda c, a: manpage_command("run_remove"),
+            ),
+        ),
+        brief="Install or remove the man pages",
+    ),
+    Command(
         "help",
-        "[COMMAND]",
-        "Show this help, or a command's",
+        "[--man] [COMMAND]",
+        "Show this help, or a command's. On a terminal, it goes through $PAGER (less by default). "
+        "--man shows it as a man page instead, with man",
+        options=(Option(("--man",), "show it as a man page"),),
         arguments="commands",
         brief="Show this help, or a command's",
     ),
@@ -739,7 +777,7 @@ GROUPS = (
             "prepare-commit-msg",
         ),
     ),
-    ("Setup", ("setup", "sync", "tray", "completion", "list", "help")),
+    ("Setup", ("setup", "sync", "tray", "completion", "man", "list", "help")),
 )
 
 # What a command's arguments are called in its synopsis, by the completer of its arguments
@@ -817,6 +855,20 @@ def command_help(command: Command, prog: str = "") -> str:
     return text
 
 
+def page(text: str) -> None:
+    """Write help text, through $PAGER on a terminal like git (less, with LESS=FRX unless LESS is
+    set: it quits if the text fits on the screen, keeps colours and leaves the screen as it is)."""
+    pager = os.environ.get("PAGER", "less")
+    if not sys.stdout.isatty() or pager in ("", "cat"):
+        sys.stdout.write(text)
+        return
+    env = {**os.environ, "LESS": os.environ.get("LESS", "FRX")}
+    try:
+        subprocess.run(pager, shell=True, input=text, text=True, env=env, check=False)
+    except OSError:
+        sys.stdout.write(text)
+
+
 def wants_help(args: Sequence[str]) -> bool:
     """--help or -h among the options, before a -- that ends them."""
     for arg in args:
@@ -851,7 +903,7 @@ def run(root: Path, cwd: Path, argv: Sequence[str]) -> int:
     """Run the command of argv, the arguments after the program's name."""
     checkout = Checkout(root, cwd)
     if not argv or argv[0] in ("-h", "--help"):
-        sys.stdout.write(help_text())
+        page(help_text())
         return 0
     name, args = argv[0], list(argv[1:])
     if name == "__complete":
@@ -861,11 +913,15 @@ def run(root: Path, cwd: Path, argv: Sequence[str]) -> int:
             print(line)
         return 0
     if name == "help":
+        if "--man" in args:
+            from aur_packages import manpage
+
+            return manpage.run_help(args)
         target = TABLE.get(args[0]) if args else None
         if args and target is None:
             print(f"aur-packages help: unknown command: {args[0]}", file=sys.stderr)
             return 2
-        sys.stdout.write(command_help(target) if target else help_text())
+        page(command_help(target) if target else help_text())
         return 0
     command = TABLE.get(name)
     if command is None:
@@ -873,7 +929,7 @@ def run(root: Path, cwd: Path, argv: Sequence[str]) -> int:
         return 2
     target, prog = command, command.name
     if wants_help(args) and not (command.subcommands and args[0] in {s.name for s in command.subcommands}):
-        sys.stdout.write(command_help(command))
+        page(command_help(command))
         return 0
     if command.subcommands and any(sub.run for sub in command.subcommands):
         subs = {sub.name: sub for sub in command.subcommands}
@@ -886,7 +942,7 @@ def run(root: Path, cwd: Path, argv: Sequence[str]) -> int:
             return 2
         prog = f"{name} {target.name}"
         if wants_help(args):
-            sys.stdout.write(command_help(target, prog))
+            page(command_help(target, prog))
             return 0
     # Only help and the commands with subcommands have none, and they're handled above
     assert target.run is not None, f"{prog} has nothing to run"
