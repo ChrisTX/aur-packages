@@ -58,6 +58,20 @@ def test_help(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     assert "\n  remove [--force] PACKAGE...  Remove overrides" in page
 
 
+def test_every_command_has_help(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
+    """--help and -h show the page of every command and subcommand, help's own included."""
+    for name, command in cli.TABLE.commands.items():
+        if command.hidden:
+            continue
+        for words in ([name], *([name, sub.name] for sub in command.subcommands)):
+            for flag in ("--help", "-h"):
+                assert run(checkout, *words, flag) == 0, (words, flag)
+                assert capsys.readouterr().out.startswith(f"Usage: aur-packages {' '.join(words)}"), (
+                    words,
+                    flag,
+                )
+
+
 def test_help_pages_fit() -> None:
     """Every command's page, its subcommands' included, fits the width of the help."""
     for command in cli.TABLE.commands.values():

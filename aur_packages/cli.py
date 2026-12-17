@@ -913,6 +913,10 @@ def run(root: Path, cwd: Path, argv: Sequence[str]) -> int:
             print(line)
         return 0
     if name == "help":
+        # help --help is help's own page, like every command's --help
+        if wants_help(args):
+            page(command_help(TABLE.commands["help"]))
+            return 0
         if "--man" in args:
             from aur_packages import manpage
 
