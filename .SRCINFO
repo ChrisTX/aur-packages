@@ -1,0 +1,15 @@
+pkgbase = phppgadmin
+	pkgdesc = A web-based administration tool for PostgreSQL
+	pkgver = 7.14.9
+	pkgrel = 1
+	url = https://github.com/ReimuHakurei/phpPgAdmin
+	arch = any
+	license = GPL-2.0-or-later
+	depends = php-interpreter
+	depends = php-pgsql-interpreter
+	backup = etc/webapps/phppgadmin/config.inc.php
+	source = phppgadmin-7.14.9.tar.gz::https://github.com/ReimuHakurei/phpPgAdmin/archive/refs/tags/v7.14.9-mod.tar.gz
+	sha512sums = bc478f6e41ecfd68159e045906bcac601d7bb7d8ef290de895219179c9ccf7e01af2963c3a792b47d2e778d7533e847a631bad5d813bd105ee9c92e3f9bac107
+	b2sums = cc9a86690a72a2ac647cd092d3e1772a4dc2c9fe979c326159d69dbd2994edc0d1bbb9cd5f43e3ae609178ca055541658495f80ea0eeea92b9a8c6db101919d5
+
+pkgname = phppgadmin

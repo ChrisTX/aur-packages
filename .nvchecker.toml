@@ -1,0 +1,7 @@
+# The releases of phpPgAdmin's maintained fork, tagged v<version>-mod
+[phppgadmin]
+source = "github"
+github = "ReimuHakurei/phpPgAdmin"
+use_latest_release = true
+from_pattern = "^v(.+)-mod$"
+to_pattern = '\1'
