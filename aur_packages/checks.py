@@ -62,9 +62,9 @@ def quoting_problem(parts: list[dict[str, Any]]) -> str | None:
     return None
 
 
-def quoting_findings(pkgbuild: Path, label: str) -> list[str]:
-    """The quoting problems of the metadata arrays of a PKGBUILD, as file:line:column: messages."""
-    tree = json.loads(
+def syntax_tree(pkgbuild: Path) -> Any:
+    """shfmt's syntax tree of a PKGBUILD."""
+    return json.loads(
         subprocess.run(
             ["shfmt", "-ln", "bash", "--to-json"],
             input=pkgbuild.read_text(),
@@ -73,6 +73,11 @@ def quoting_findings(pkgbuild: Path, label: str) -> list[str]:
             check=True,
         ).stdout
     )
+
+
+def quoting_findings(pkgbuild: Path, label: str) -> list[str]:
+    """The quoting problems of the metadata arrays of a PKGBUILD, as file:line:column: messages."""
+    tree = syntax_tree(pkgbuild)
     findings: list[tuple[int, int, str]] = []
     for assign in assignments(tree):
         name = (assign.get("Name") or {}).get("Value", "")
@@ -95,6 +100,101 @@ def run_quoting(checkout: Checkout, packages: Sequence[str]) -> int:
     status = 0
     for package in checkout.select(strip_pkgbuild(packages)):
         for finding in quoting_findings(checkout.root / package / "PKGBUILD", f"{package}/PKGBUILD"):
+            print(finding, file=sys.stderr)
+            status = 1
+    return status
+
+
+# The variables of the environment that makepkg's own steps after the PKGBUILD's functions depend on:
+# its signing runs gpg in the keyring of HOME (or GNUPGHOME), strip, debugedit and bsdtar run from
+# PATH with the libraries of the system, in TMPDIR. makepkg runs the functions in its own shell, so
+# what one of them exports stays for the functions after it and for those steps.
+LEAKING = frozenset({"HOME", "GNUPGHOME", "TMPDIR", "PATH", "LD_LIBRARY_PATH", "LD_PRELOAD"})
+# The nodes of shfmt's syntax tree whose commands run in a subshell, which keeps its environment
+SUBSHELLS = frozenset({"Subshell", "CmdSubst", "ProcSubst"})
+
+
+def leaks(name: str) -> bool:
+    return name in LEAKING or name.startswith("XDG_")
+
+
+def environment_findings(pkgbuild: Path, label: str) -> list[str]:
+    """The variables of LEAKING (and XDG_*) a PKGBUILD sets for makepkg's shell, rather than for a
+    function or a command: by export, declare -g (or declare outside a function), or an assignment
+    of its own, as they are exported already. local, local -x and VAR=value command are fine, as is
+    anything in a subshell. As file:line:column: messages."""
+    findings: list[tuple[int, int, str]] = []
+
+    def found(node: dict[str, Any], name: str, how: str) -> None:
+        position = node.get("Pos") or {}
+        line, column = position.get("Line", 0), position.get("Col", 0)
+        findings.append(
+            (
+                line,
+                column,
+                (
+                    f"{label}:{line}:{column}: {name}: {how} stays set for the functions after it and for "
+                    "makepkg's own steps (its signing runs gpg in the keyring of HOME): use local -x, or "
+                    "VAR=value for a single command"
+                ),
+            )
+        )
+
+    def walk(node: Any, in_function: bool) -> None:
+        if isinstance(node, list):
+            for value in node:
+                walk(value, in_function)
+            return
+        if not isinstance(node, dict):
+            return
+        kind = node.get("Type")
+        if kind in SUBSHELLS:
+            return
+        if kind == "FuncDecl":
+            walk(node.get("Body"), True)
+            return
+        if kind == "DeclClause":
+            variant = (node.get("Variant") or {}).get("Value", "")
+            arguments = node.get("Args") or []
+            flags = "".join(
+                part.get("Value", "")
+                for argument in arguments
+                if argument.get("Naked") and not argument.get("Name")
+                for part in (argument.get("Value") or {}).get("Parts") or []
+                if part.get("Type") == "Lit" and part.get("Value", "").startswith("-")
+            )
+            for argument in arguments:
+                name = (argument.get("Name") or {}).get("Value", "")
+                # A bare export NAME changes nothing for a variable that is exported already
+                if not leaks(name) or argument.get("Value") is None:
+                    continue
+                if variant == "export":
+                    found(argument, name, "export")
+                elif variant in ("declare", "typeset") and ("g" in flags or not in_function):
+                    found(argument, name, f"{variant} {flags}".strip())
+        elif kind == "CallExpr" and not node.get("Args"):
+            for assign in node.get("Assigns") or []:
+                name = (assign.get("Name") or {}).get("Value", "")
+                if leaks(name):
+                    found(assign, name, "an assignment")
+        for key, value in node.items():
+            if key not in ("Args", "Assigns") or kind not in ("DeclClause", "CallExpr"):
+                walk(value, in_function)
+
+    walk(syntax_tree(pkgbuild), False)
+    return [finding for *_, finding in sorted(findings)]
+
+
+def run_environment(checkout: Checkout, packages: Sequence[str]) -> int:
+    """The variables of makepkg's own steps that the PKGBUILDs set for its shell (see LEAKING)."""
+    require("environment", [("shfmt", "shfmt")])
+    status = 0
+    selected = checkout.select(strip_pkgbuild(packages))
+    if not packages:
+        # Arch Linux's packages in overrides/ keep Arch's style, as with the hook
+        selected = [package for package in selected if not package.startswith("overrides/")]
+    for package in selected:
+        for finding in environment_findings(checkout.root / package / "PKGBUILD", f"{package}/PKGBUILD"):
             print(finding, file=sys.stderr)
             status = 1
     return status
@@ -307,7 +407,7 @@ def run_check(checkout: Checkout, packages: Sequence[str], manual: bool) -> int:
     """The checks of .pre-commit-config.yaml, with manual also those that only run on request.
 
     Packages given, only theirs: the hooks of their own .pre-commit-config.yaml, and those of the
-    top level that check single packages (templates, gitignore, quoting, pins, pkgrel, upstream,
+    top level that check single packages (templates, gitignore, quoting, environment, pins, pkgrel, upstream,
     maintainers), not for
     overrides/ where the hooks leave them out either. The top level's copies of the package hooks would check
     the same files again, and its other hooks check every package.
@@ -333,6 +433,7 @@ def run_check(checkout: Checkout, packages: Sequence[str], manual: bool) -> int:
     ours = [p for p in selected if not p.startswith("overrides/")]
     if ours:
         status |= run_quoting(checkout, ours)
+        status |= run_environment(checkout, ours)
         status |= pins.run_pins(checkout, ours)
         status |= run_pkgrel(checkout, ours)
         status |= upstream.run_check(checkout, ours)

@@ -1,4 +1,4 @@
-"""The checks of every commit: gitignore, quoting, pins, readme and sync, and the .SRCINFO they read."""
+"""The checks of every commit: gitignore, quoting, environment, pins, readme and sync, and the .SRCINFO they read."""
 
 import shutil
 from pathlib import Path
@@ -91,6 +91,33 @@ def test_quoting_findings(tmp_path: Path) -> None:
         "x/PKGBUILD:1:10: depends: 'glibc' is a plain word, write it unquoted",
         'x/PKGBUILD:4:15: optdepends: "two words" has nothing that expands, single-quote it',
     ]
+
+
+def test_environment_findings(tmp_path: Path) -> None:
+    pkgbuild = tmp_path / "PKGBUILD"
+    pkgbuild.write_text(
+        "PATH=/global\n"
+        "check() {\n"
+        '  export HOME="$srcdir/home"\n'
+        "  local -x TMPDIR=/tmp/x\n"
+        "  XDG_CONFIG_HOME=/c\n"
+        "  LD_PRELOAD=/l.so command\n"
+        "  declare -gx GNUPGHOME=/g\n"
+        "  declare LD_LIBRARY_PATH=/lib\n"
+        "  export NUGET_PACKAGES=/n PATH\n"
+        "  (export HOME=/sub)\n"
+        '  x="$(export HOME=/subst; echo)"\n'
+        "}\n"
+        "package() (\n  export HOME=/subshell-function\n)\n"
+    )
+    findings = checks.environment_findings(pkgbuild, "x/PKGBUILD")
+    assert [finding.split(" stays ")[0] for finding in findings] == [
+        "x/PKGBUILD:1:1: PATH: an assignment",
+        "x/PKGBUILD:3:10: HOME: export",
+        "x/PKGBUILD:5:3: XDG_CONFIG_HOME: an assignment",
+        "x/PKGBUILD:7:15: GNUPGHOME: declare -gx",
+    ]
+    assert "use local -x" in findings[0]
 
 
 def test_pins(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

@@ -256,7 +256,7 @@ for _command in (
         "Run the checks of .pre-commit-config.yaml with prek or pre-commit, or with --manual also the "
         "ones that only run on request (termux-language-server). Packages given, only theirs: the "
         "hooks of their own .pre-commit-config.yaml, and those of the top level that check single "
-        "packages (templates, gitignore, keys, quoting, pins, pkgrel, upstream, maintainers; for overrides/ only templates, gitignore and keys)",
+        "packages (templates, gitignore, keys, quoting, environment, pins, pkgrel, upstream, maintainers; for overrides/ only templates, gitignore and keys)",
         options=(Option(("--manual",), "also run the checks that only run on request"),),
         arguments="packages",
         run=lambda checkout, args: checks.run_check(checkout, args.arguments, args.manual),
@@ -461,6 +461,15 @@ for _command in (
         "the convention in CONTRIBUTING.md (run by the quoting hook)",
         arguments="packages",
         run=lambda checkout, args: checks.run_quoting(checkout, args.arguments),
+    ),
+    Command(
+        "environment",
+        "",
+        "Check that the PKGBUILDs don't set HOME, GNUPGHOME, TMPDIR, PATH, LD_LIBRARY_PATH, LD_PRELOAD "
+        "or XDG_* for makepkg's shell, where they stay for the functions after and makepkg's own steps "
+        "like signing: local -x or VAR=value for a command instead (run by the environment hook)",
+        arguments="packages",
+        run=lambda checkout, args: checks.run_environment(checkout, args.arguments),
     ),
     Command(
         "pins",
