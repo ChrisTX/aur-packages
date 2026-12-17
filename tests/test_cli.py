@@ -42,17 +42,41 @@ def test_help(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(checkout, "help") == 0
     text = capsys.readouterr().out
     assert text.startswith("Usage: aur-packages COMMAND")
-    assert "  overrides remove [--force] PACKAGE..." in text
-    # paths and options aren't broken at their hyphens
-    assert "refs/aur-packages/pushed/PACKAGE" in text
+    # one line per command, by its brief
+    assert "  push         Check the packages, then push them to the AUR\n" in text
     assert all(len(line) <= cli.WIDTH for line in text.splitlines())
     assert run(checkout, "push", "--help") == 0
-    assert capsys.readouterr().out.startswith("Usage: aur-packages push")
+    page = capsys.readouterr().out
+    assert page.startswith("Usage: aur-packages push [OPTION...] [PACKAGE...]\n")
+    # paths and options aren't broken at their hyphens, paragraphs stay apart
+    assert "refs/aur-packages/pushed/PACKAGE" in page
+    assert "\n\nRefuses, --dry-run included" in page
+    assert "\nOptions:\n  --no-check " in page
+    assert run(checkout, "overrides", "--help") == 0
+    page = capsys.readouterr().out
+    assert page.startswith("Usage: aur-packages overrides check|add|pull|remove\n")
+    assert "\n  remove [--force] PACKAGE...  Remove overrides" in page
+
+
+def test_help_pages_fit() -> None:
+    """Every command's page, its subcommands' included, fits the width of the help."""
+    for command in cli.TABLE.commands.values():
+        pages = [cli.command_help(command)]
+        pages += [cli.command_help(sub, f"{command.name} {sub.name}") for sub in command.subcommands]
+        for page in pages:
+            assert all(len(line) <= cli.WIDTH for line in page.splitlines()), command.name
 
 
 def test_every_command_documented() -> None:
+    grouped = [name for _, names in cli.GROUPS for name in names]
+    visible = [name for name, command in cli.TABLE.commands.items() if not command.hidden]
+    # every command that isn't hidden is in exactly one group of the overview
+    assert sorted(grouped) == sorted(visible)
     for command in cli.TABLE.commands.values():
         assert command.help, command.name
+        for sub in (command, *command.subcommands):
+            # the briefs show in the overview and the completions, which cut at 60 characters
+            assert sub.hidden or 0 < len(sub.brief) <= 60, sub.name
         for option in command.options:
             assert option.help, (command.name, option.names)
 

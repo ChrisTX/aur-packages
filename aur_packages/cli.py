@@ -23,7 +23,6 @@ Completer = str | tuple[str, ...] | None
 Runner = Callable[[Checkout, argparse.Namespace], int]
 
 WIDTH = 100
-INDENT = 12
 
 
 @dataclass(frozen=True)
@@ -60,10 +59,12 @@ class Command:
     passthrough: bool = False
     # The subcommand without one given (overrides: check)
     default: str | None = None
+    # A short summary for the overview of the help and the completions, at most 60 characters
+    brief: str = ""
 
     def summary(self) -> str:
-        """The first sentence of the help, shortened at a word, for the completions."""
-        return textwrap.shorten(self.help.split(". ")[0].rstrip("."), 60, placeholder="…")
+        """The brief, or without one the first sentence of the help, shortened at a word."""
+        return self.brief or textwrap.shorten(self.help.split(". ")[0].rstrip("."), 60, placeholder="…")
 
 
 @dataclass
@@ -166,6 +167,7 @@ for _command in (
         "pull",
         "",
         "Pull the packages from the AUR (aurpublish --pull)",
+        brief="Pull the packages from the AUR",
         options=(DRY_RUN,),
         arguments="aur-packages",
         run=lambda checkout, args: aur.run_pull(checkout, args.arguments, args.dry_run),
@@ -173,14 +175,16 @@ for _command in (
     Command(
         "push",
         "",
-        "Check, then push the packages to the AUR (aurpublish), or with --no-check without the checks, "
-        "e.g. while a linter isn't installed. Leaves out packages without commits since their last "
-        "push (refs/aur-packages/pushed/PACKAGE), which --force pushes anyway. --exclude PACKAGE "
-        "leaves a package out (repeatable), e.g. one whose AUR request is still pending. A pushed "
-        "package leaves the tray's list of outdated packages once its version is at least the new "
-        "one. Refuses, --dry-run included, a package whose history for the AUR has a commit without "
-        "a PKGBUILD or .SRCINFO, which the AUR would refuse: e.g. after a merge with a side without "
-        "the package, which needs a join commit",
+        "Check, then push the packages to the AUR (aurpublish), or with --no-check without the "
+        "checks, e.g. while a linter isn't installed.\n\n"
+        "Leaves out packages without commits since their last push "
+        "(refs/aur-packages/pushed/PACKAGE), which --force pushes anyway; --exclude PACKAGE leaves "
+        "a package out (repeatable), e.g. one whose AUR request is still pending. A pushed package "
+        "leaves the tray's list of outdated packages once its version is at least the new one.\n\n"
+        "Refuses, --dry-run included, a package whose history for the AUR has a commit without a "
+        "PKGBUILD or .SRCINFO, which the AUR would refuse: e.g. after a merge with a side without "
+        "the package, which needs a join commit.",
+        brief="Check the packages, then push them to the AUR",
         options=(
             Option(("--no-check",), "push without running the checks", aliases=("--nocheck",)),
             Option(("--force",), "also push packages without commits since their last push"),
@@ -198,6 +202,7 @@ for _command in (
         "Merge the history the AUR has of packages into their subtrees, keeping their files, so that "
         "push can push on top of it: for a package that was on the AUR before, deleted or taken over "
         "from another maintainer (the AUR only accepts pushes on top of its history)",
+        brief="Merge the AUR's history of packages, to push on top of it",
         options=(DRY_RUN,),
         arguments="aur-packages",
         run=lambda checkout, args: aur.run_adopt(checkout, args.arguments, args.dry_run),
@@ -205,12 +210,14 @@ for _command in (
     Command(
         "publish",
         "[--section SECTION] PACKAGE...",
-        "Move packages of local/ to the top level, to push them to the AUR: with the history push "
-        "pushes, the package's earlier history at the top level (if it was there before, the AUR's "
-        "included) followed by its commits in local/, and its row of README.md in the table of "
-        "SECTION (default: Other). Commits the move (with the checks of the hooks) and the history; "
-        "doesn't push. Refuses a package the AUR has another history of, unless --adopt merges it, "
-        "as adopt does, once the package is ours on the AUR",
+        "Move packages of local/ to the top level, to push them to the AUR, with their row of "
+        "README.md into the table of SECTION (default: Other).\n\n"
+        "The history push pushes is the package's earlier history at the top level (if it was "
+        "there before, the AUR's included), followed by its commits in local/. Commits the move "
+        "(with the checks of the hooks) and the history; doesn't push.\n\n"
+        "Refuses a package the AUR has another history of, unless --adopt merges it, as adopt "
+        "does, once the package is ours on the AUR.",
+        brief="Move packages of local/ to the top level, to publish them",
         options=(
             Option(("--section",), "the table of README.md", "SECTION", SECTIONS),
             Option(("--adopt",), "merge the AUR's history of a package that's ours there now"),
@@ -224,12 +231,14 @@ for _command in (
     Command(
         "updates",
         "",
-        "Show which packages have a newer upstream version with the .nvchecker.toml of each, without "
-        "changing anything: the results of pkgctl version check (its rules for the files, its exit "
-        "statuses), from one nvchecker run that checks them in parallel. --state writes the result to "
-        "~/.local/state/aur-packages/updates.json for the tray icon instead (see tray), keeping the "
-        "entries of packages that weren't checked or whose check failed; --state --retry also checks "
-        "the packages that hit GitHub's rate limit again once it resets (systemd-run)",
+        "Show which packages have a newer upstream version, with the .nvchecker.toml of each, "
+        "without changing anything: the results of pkgctl version check (its rules for the files, "
+        "its exit statuses), from one nvchecker run that checks them in parallel.\n\n"
+        "--state writes the result to ~/.local/state/aur-packages/updates.json for the tray icon "
+        "instead (see tray), keeping the entries of packages that weren't checked or whose check "
+        "failed; --state --retry also checks the packages that hit GitHub's rate limit again once "
+        "it resets (systemd-run).",
+        brief="Show the packages with a newer upstream version",
         options=(
             Option(("--state",), "write the result for the tray icon"),
             Option(("--retry",), "check rate-limited packages again once the limit resets"),
@@ -241,49 +250,57 @@ for _command in (
         "upgrade",
         "",
         "Upgrade the outdated packages to their latest upstream version: the update check finds "
-        "them (see updates), each gets the new pkgver and pkgrel 1, or 0.1 where its pkgrel has a "
-        "fraction (local/, overrides/), as pkgctl version upgrade would, then its pins move to it "
-        "(see pins --update), its checksums are taken, the PKGBUILD formatted and .SRCINFO "
-        "regenerated; then show the upstream references of the upgraded "
-        "packages against their new versions (see upstream), e.g. backports they contain now. Fails "
-        "if a pin couldn't be moved",
+        "them (see updates), and each gets the new pkgver and pkgrel 1, or 0.1 where its pkgrel "
+        "has a fraction (local/, overrides/), as pkgctl version upgrade would.\n\n"
+        "Its pins then move to the new version (see pins --update), its checksums are taken, the "
+        "PKGBUILD formatted and .SRCINFO regenerated. Fails if a pin couldn't be moved.\n\n"
+        "Then shows the upstream references of the upgraded packages against their new versions "
+        "(see upstream), e.g. backports they contain now.",
+        brief="Upgrade outdated packages to their latest upstream version",
         arguments="packages",
         run=lambda checkout, args: pins.run_upgrade(checkout, args.arguments),
     ),
     Command(
         "check",
         "",
-        "Run the checks of .pre-commit-config.yaml with prek or pre-commit, or with --manual also the "
-        "ones that only run on request (termux-language-server). Packages given, only theirs: the "
-        "hooks of their own .pre-commit-config.yaml, and those of the top level that check single "
-        "packages (templates, gitignore, keys, quoting, environment, pins, pkgrel, upstream, maintainers; for overrides/ only templates, gitignore and keys)",
+        "Run the checks of .pre-commit-config.yaml with prek or pre-commit, or with --manual also "
+        "the ones that only run on request (termux-language-server).\n\n"
+        "Packages given, only theirs: the hooks of their own .pre-commit-config.yaml, and those of "
+        "the top level that check single packages (templates, gitignore, keys, quoting, "
+        "environment, pins, pkgrel, upstream, maintainers; for overrides/ only templates, "
+        "gitignore and keys).",
+        brief="Run the checks of the git hooks",
         options=(Option(("--manual",), "also run the checks that only run on request"),),
         arguments="packages",
         run=lambda checkout, args: checks.run_check(checkout, args.arguments, args.manual),
     ),
     Command(
         "keys",
-        "[--fetch] [PACKAGE...]",
+        "",
         "Check that each package ships the PGP keys of its validpgpkeys, as "
         "keys/pgp/<fingerprint>.asc like Arch Linux's packaging, and only those (run by the keys "
-        "hook): so that its sources can be verified without a keyserver. --fetch adds the missing "
-        "ones from a keyserver, through a temporary keyring. build and sysupgrade import the shipped "
-        "keys before building, and stop with the missing ones (-K fetches them)",
+        "hook), so that its sources can be verified without a keyserver. --fetch adds the missing "
+        "ones from a keyserver, through a temporary keyring.\n\n"
+        "build and sysupgrade import the shipped keys before building, and stop with the missing "
+        "ones (-K fetches them).",
+        brief="Check the PGP keys the packages ship, or fetch them",
         options=(Option(("--fetch",), "add the missing keys from a keyserver"),),
         arguments="packages",
         run=lambda checkout, args: keys.run_keys(checkout, args.arguments, args.fetch),
     ),
     Command(
         "upstream",
-        "[--check] [PACKAGE...]",
-        "Show the upstream issues, pull requests and commits on GitHub the comments of the PKGBUILDs "
-        "refer to (https://github.com/…/pull/1, owner/repo#1, #1 of the package's own repository, "
-        "owner/repo@commit) with their state, and for a merged pull request or a commit whether the "
-        "upstream version the package builds contains it (its source of that repository at its tag or "
-        "commit, or a git submodule of its own), else which release does; with the verb of their "
-        "'# upstream:' directive, and what the directives want done: a backport that can go, say. "
+        "",
+        "Show the upstream issues, pull requests and commits on GitHub the comments of the "
+        "PKGBUILDs refer to (https://github.com/…/pull/1, owner/repo#1, #1 of the package's own "
+        "repository, owner/repo@commit), with their state.\n\n"
+        "For a merged pull request or a commit, whether the upstream version the package builds "
+        "contains it (its source of that repository at its tag or commit, or a git submodule of "
+        "its own), else which release does; with the verb of their '# upstream:' directive, and "
+        "what the directives want done: a backport that can go, say.\n\n"
         "--check checks the directives, offline (run by the upstream hook): every patch a PKGBUILD "
-        "applies has one in the comment right above it",
+        "applies has one in the comment right above it.",
+        brief="Show the upstream references of the PKGBUILDs",
         options=(Option(("--check",), "check the directives of the patches, offline"),),
         arguments="packages",
         run=lambda checkout, args: upstream.run_upstream(checkout, args.arguments, args.check),
@@ -300,31 +317,39 @@ for _command in (
     Command(
         "build",
         "",
-        "Build packages or a template (powershell-core, powershell-full) and their dependencies in "
-        "order, in a clean chroot into a private throwaway repo (default), or --local (makepkg -fCd, "
-        "--install to install each result). --dry-run prints the plan, --keep keeps the chroot repo. "
-        "In a chroot, --dotnet-bin builds with Microsoft's .NET (dotnet-build-deps-10.0-bin, "
-        "the SDK of the current .NET built by aur sync) and --nuget-bin with the libraries from nuget.org "
-        "(powershell-build-deps-bin) instead of the source-built ones. A .NET Arch Linux doesn't "
-        "have (dotnet-build-deps-11.0-bin) is always Microsoft's. --target aarch64 also cross-builds "
-        "the architecture-specific packages for aarch64 against an Arch Linux ARM root, if their "
-        "PKGBUILDs build for it ($CARCH, $ROOTFS_DIR), --target "
+        "Build packages or a template (powershell-core, powershell-full) and their dependencies "
+        "from this repository in order, in a clean chroot into a private throwaway repo (default), "
+        "or --local with makepkg -fCd (--install installs each result). --dry-run prints the plan, "
+        "--keep keeps the chroot repo, and --repo DIR continues in the repo of an earlier --keep, "
+        "skipping the packages already built there.\n\n"
+        "In a chroot, --dotnet-bin builds with Microsoft's .NET (the -bin selector, e.g. "
+        "dotnet-build-deps-10.0-bin, with the SDK of the current .NET built by aur sync), and "
+        "--nuget-bin with the libraries from nuget.org (powershell-build-deps-bin) instead of the "
+        "source-built ones. A .NET Arch Linux doesn't have, e.g. a prerelease, is always "
+        "Microsoft's.\n\n"
+        "--target aarch64 also cross-builds the architecture-specific packages for aarch64 against "
+        "an Arch Linux ARM root, if their PKGBUILDs build for it ($CARCH, $ROOTFS_DIR); --target "
         "aarch64-native builds everything in that root under QEMU (qemu-user-static-binfmt), with "
-        "Microsoft's .NET, and --target i686 the packages for i686 in an Arch Linux 32 root, natively, "
-        "without .NET. --repo DIR continues in the repo of an earlier --keep, skipping the "
-        "packages already built there. Packages that depend on lib32-* packages build in a multilib "
-        "chroot (multilib-devel). --sanitize undefined|address|address,undefined makes test builds "
-        "with the sanitisers (their -fsanitize flags in the chroots' makepkg.conf) and keeps their "
-        "repo; check() runs on them too. --testing builds against Arch Linux's testing repositories "
-        "(devtools' extra-testing and multilib-testing), in chroots of their own, for a system that "
-        "uses them. The chroots are in /var/lib/aur-packages-chroot ($AUR_BUILD_CHROOT), next to "
-        "the Arch Linux ARM root (aarch64) and the Arch Linux 32 root (i686), not in aurutils' /var/lib/aurbuild. --add adds the "
-        "packages, their -debug packages and the AUR dependencies built to the system's aurutils "
-        "repository (aur repo) once all have been built, and against the testing repositories if "
-        "the system uses them; run it as the repository's owner, e.g. the aurutils user. They're "
-        "signed ($GPGKEY, else gpg's default key, as aur build) if the database is or makepkg signs "
-        "(sign in BUILDENV), or as --sign or --no-sign say; -R deletes the files of the versions "
-        "they replace (repo-add -R, as aur build -R)",
+        "Microsoft's .NET; --target i686 builds the packages for i686 in an Arch Linux 32 root, "
+        "natively, without .NET.\n\n"
+        "Packages that depend on lib32-* packages build in a multilib chroot (multilib-devel). "
+        "--testing builds against Arch Linux's testing repositories (devtools' extra-testing and "
+        "multilib-testing), in chroots of their own. --sanitize "
+        "undefined|address|address,undefined makes test builds with the sanitisers (their "
+        "-fsanitize flags in the chroots' makepkg.conf) and keeps their repo; check() runs on them "
+        "too. The chroots are in /var/lib/aur-packages-chroot ($AUR_BUILD_CHROOT), next to the "
+        "Arch Linux ARM root (aarch64) and the Arch Linux 32 root (i686), not in aurutils' "
+        "/var/lib/aurbuild.\n\n"
+        "--add adds the packages, their -debug packages and the AUR dependencies built to the "
+        "system's aurutils repository (aur repo) once all have been built, built against the "
+        "testing repositories if the system uses them; run it as the repository's owner, e.g. the "
+        "aurutils user. Dependencies the repository has in their current version come from there "
+        "(--system-repo, the default with --add); --no-system-repo builds them all again, and the "
+        "new files replace the old ones.\n\n"
+        "The packages added are signed ($GPGKEY, else gpg's default key, as aur build) if the "
+        "database is or makepkg signs (sign in BUILDENV), or as --sign or --no-sign say. -R "
+        "deletes the files of the versions they replace (repo-add -R, as aur build -R).",
+        brief="Build packages and their dependencies in clean chroots",
         options=(
             Option(("--chroot",), "build in a clean chroot (default)"),
             Option(("--local",), "build with makepkg -fCd"),
@@ -342,25 +367,41 @@ for _command in (
                 aliases=("--libs-bin",),
             ),
             Option(("--testing",), "build against Arch Linux's testing repositories"),
-            Option(("--sanitize",), "make test builds with the sanitisers", "SANITISERS", SANITISERS),
-            Option(("--target",), "build for another architecture", "TARGET", TARGETS),
+            Option(
+                ("--sanitize",),
+                "make test builds with the sanitisers: undefined, address or address,undefined",
+                "SANITISERS",
+                SANITISERS,
+            ),
+            Option(
+                ("--target",), "build for aarch64, aarch64-native (under QEMU) or i686", "TARGET", TARGETS
+            ),
             Option(("--repo",), "continue in the repo of an earlier --keep", "DIR", "dirs"),
             Option(("-K", "--auto-key-retrieve"), "fetch the PGP keys the packages need, like aur sync -K"),
-            Option(("--system-repo",), "take dependencies from the system's aurutils repository"),
-            Option(("--no-system-repo",), "build every dependency from this repository"),
+            Option(
+                ("--system-repo",),
+                "take dependencies from the system's aurutils repository (default with --add)",
+            ),
+            Option(
+                ("--no-system-repo",),
+                "build every dependency again, also those the system's repository has",
+            ),
         ),
         arguments="buildables",
         run=lambda checkout, args: run_build(checkout, args),
     ),
     Command(
         "sysupgrade",
-        "[--sign|--no-sign] [-R] [-- AUR_SYNC_OPTION...]",
-        "aur sync -u with our packages first: the packages of the top level, local/ and overrides/ in "
-        "the aurutils repository with a newer version here, and those of overrides/ and local/ newer "
-        "than the installed package they replace (Arch Linux's, the AUR's), are built and added (build --add), then "
-        "aur sync -u updates the rest, leaving all of ours out; both sign as build --add does, and "
-        "with -R delete the files of the versions they replace (repo-add -R, aur sync -R), and then "
-        "every package file the database doesn't list, older than it",
+        "[OPTION...] [-- AUR_SYNC_OPTION...]",
+        "aur sync -u with our packages first: the packages of the top level, local/ and overrides/ "
+        "in the aurutils repository with a newer version here, and those of overrides/ and local/ "
+        "newer than the installed package they replace (Arch Linux's, the AUR's), are built and "
+        "added (build --add). Then aur sync -u updates the rest, with the options after --, "
+        "leaving all of ours out.\n\n"
+        "Both sign as build --add does. With -R they delete the files of the versions they replace "
+        "(repo-add -R, aur sync -R), and then every package file the database doesn't list, older "
+        "than it.",
+        brief="Update the aurutils repository, our packages first",
         options=(
             Option(("-S", "--sign"), "sign the packages added"),
             Option(("--no-sign",), "don't sign the packages added"),
@@ -390,6 +431,7 @@ for _command in (
         "",
         "Copy templates/package into the packages and write the configuration at the top level, or "
         "with --dry-run only report the files that differ, and fail then",
+        brief="Copy templates/package into the packages",
         options=(Option(("-n", "--dry-run"), "only report the files that differ", aliases=("--check",)),),
         arguments="packages",
         run=lambda checkout, args: checks.run_sync(checkout, args.arguments, args.dry_run),
@@ -399,6 +441,7 @@ for _command in (
         "",
         "Install the git hooks that run the checks before each commit, replacing aurpublish's, fill "
         "in the summary of the commit message and check it",
+        brief="Install the git hooks",
         run=lambda checkout, args: hooks.run_setup(checkout),
     ),
     Command(
@@ -407,16 +450,28 @@ for _command in (
         "Install a daily update check of this checkout's packages (the systemd user units of "
         "systemd/, updates --state) and a tray icon (tray run, autostarted) that shows the outdated "
         "packages and announces new versions once; or remove them again",
+        brief="Install or remove the daily update check and its tray icon",
         subcommands=(
             Command(
                 "install",
                 "",
                 "Install the update check and the tray icon",
+                brief="Install the update check and the tray icon",
                 run=lambda c, a: tray.run_install(c),
             ),
-            Command("remove", "", "Remove them", run=lambda c, a: tray.run_remove(c)),
             Command(
-                "run", "", "Show the tray icon (needs python-gobject)", run=lambda c, a: tray.run_icon(c)
+                "remove",
+                "",
+                "Remove them",
+                brief="Remove the update check and the tray icon",
+                run=lambda c, a: tray.run_remove(c),
+            ),
+            Command(
+                "run",
+                "",
+                "Show the tray icon (needs python-gobject)",
+                brief="Show the tray icon",
+                run=lambda c, a: tray.run_icon(c),
             ),
         ),
     ),
@@ -424,6 +479,7 @@ for _command in (
         "commit-msg",
         "FILE",
         "Check a commit message against the convention in CONTRIBUTING.md (run by the commit-msg hook)",
+        brief="Check a commit message (the commit-msg hook)",
         arguments="files",
         run=lambda checkout, args: with_arguments(args, 1, 1, lambda f: hooks.run_commit_msg(checkout, f[0])),
     ),
@@ -433,6 +489,7 @@ for _command in (
         "Fill in the summary of an empty commit message from the staged changes: upgpkg: with the "
         "staged version when they change a package's version, else the scope (run by the "
         "prepare-commit-msg hook)",
+        brief="Fill in the summary of a commit message (hook)",
         arguments="files",
         run=lambda checkout, args: with_arguments(
             args, 1, 3, lambda f: hooks.run_prepare_commit_msg(checkout, f[0], f[1] if len(f) > 1 else "")
@@ -443,6 +500,7 @@ for _command in (
         "",
         "Check that each package's .gitignore has the patterns of toptal's archlinuxpackages template, "
         "as CONTRIBUTING.md asks, next to its own (run by the gitignore hook)",
+        brief="Check the packages' .gitignore against the template",
         arguments="packages",
         run=lambda checkout, args: checks.run_gitignore(checkout, args.arguments),
     ),
@@ -451,6 +509,7 @@ for _command in (
         "",
         "Check that the packages published to the AUR (the top level) have a whole pkgrel: the .1 of "
         "local/ and overrides/, above what they replace, has no reason there (run by the pkgrel hook)",
+        brief="Check that the AUR's packages have a whole pkgrel",
         arguments="packages",
         run=lambda checkout, args: checks.run_pkgrel(checkout, args.arguments),
     ),
@@ -459,6 +518,7 @@ for _command in (
         "",
         "Check the quoting of the metadata arrays (depends, optdepends, …) of the PKGBUILDs against "
         "the convention in CONTRIBUTING.md (run by the quoting hook)",
+        brief="Check the quoting of the PKGBUILDs' metadata arrays",
         arguments="packages",
         run=lambda checkout, args: checks.run_quoting(checkout, args.arguments),
     ),
@@ -468,18 +528,21 @@ for _command in (
         "Check that the PKGBUILDs don't set HOME, GNUPGHOME, TMPDIR, PATH, LD_LIBRARY_PATH, LD_PRELOAD "
         "or XDG_* for makepkg's shell, where they stay for the functions after and makepkg's own steps "
         "like signing: local -x or VAR=value for a command instead (run by the environment hook)",
+        brief="Check what the PKGBUILDs set in makepkg's environment",
         arguments="packages",
         run=lambda checkout, args: checks.run_environment(checkout, args.arguments),
     ),
     Command(
         "pins",
-        "[--online|--update]",
+        "",
         "Check that the _commit of a version like git describe's (…r83.g4b8b3d3) is the commit it "
-        "names, without the network (run by the pins hook). --online shows, for each package that pins "
-        "something, whether its pins are the ones its version names: the upstream commit its pkgver "
-        "was published from (the commit a git describe pkgver names, or the NuGet package's repository "
-        "commit), or what pins.toml says (the VMR's commits, branch heads, values in files of a "
-        "release), flagging stale ones; --update rewrites them and refreshes the checksums and .SRCINFO",
+        "names, without the network (run by the pins hook).\n\n"
+        "--online shows, for each package that pins something, whether its pins are the ones its "
+        "version names: the upstream commit its pkgver was published from (the commit a git "
+        "describe pkgver names, or the NuGet package's repository commit), or what pins.toml says "
+        "(the VMR's commits, branch heads, values in files of a release), flagging stale ones. "
+        "--update rewrites them and refreshes the checksums and .SRCINFO.",
+        brief="Check the pinned commits, or look up what they should be",
         options=(
             Option(("--online",), "look up what every pin should be"),
             Option(("--update",), "rewrite the stale pins (online)"),
@@ -496,17 +559,20 @@ for _command in (
         "",
         "Check README.md's tables of the packages against the packages: a row for each, with its "
         "link, packages and pkgdesc (run by the readme hook)",
+        brief="Check README.md's tables of the packages",
         run=lambda checkout, args: checks.run_readme(checkout),
     ),
     Command(
         "maintainers",
-        "[--aur]",
-        "Check the # Maintainer: and # Contributor: lines of the PKGBUILDs: "
-        "the Maintainer lines first, addresses obscured as name at domain dot tld, ours among them "
-        "(run by the maintainers hook); --aur compares the Maintainer lines with the maintainers and "
-        "co-maintainers on the AUR (maintainers.toml maps their usernames to names), and says when a "
-        "package of local/ has been handed to us there. updates --state does that too, for the "
-        "tray. The commit-msg hook checks that the staged PKGBUILDs list the commit's author",
+        "",
+        "Check the # Maintainer: and # Contributor: lines of the PKGBUILDs: the Maintainer lines "
+        "first, addresses obscured as name at domain dot tld, ours among them (run by the "
+        "maintainers hook). The commit-msg hook checks that the staged PKGBUILDs list the commit's "
+        "author.\n\n"
+        "--aur compares the Maintainer lines with the maintainers and co-maintainers on the AUR "
+        "(maintainers.toml maps their usernames to names), and says when a package of local/ has "
+        "been handed to us there. updates --state does that too, for the tray.",
+        brief="Check the Maintainer and Contributor lines",
         options=(
             Option(("--aur",), "compare with the maintainers on the AUR"),
             Option(("--json",), "print the comparison with the AUR as JSON, with --aur"),
@@ -518,6 +584,7 @@ for _command in (
         "overrides",
         "",
         "Compare, add, pull or remove the packages of overrides/",
+        brief="Compare, add, pull or remove the packages of overrides/",
         subcommands=(
             Command(
                 "check",
@@ -527,6 +594,7 @@ for _command in (
                 "pacman would install, from the repositories in pacman.conf's order, the testing ones "
                 "included",
                 arguments="overrides",
+                brief="Compare the overrides with Arch Linux's repositories",
                 run=lambda checkout, args: overrides.run_check(checkout, args.arguments),
             ),
             Command(
@@ -537,6 +605,7 @@ for _command in (
                 "pkgrel below Arch's next release",
                 options=(DRY_RUN,),
                 arguments="arch-package",
+                brief="Import Arch Linux's packaging of a package as an override",
                 run=lambda checkout, args: with_arguments(
                     args, 1, 1, lambda given: overrides.run_add(checkout, given[0], args.dry_run)
                 ),
@@ -547,6 +616,7 @@ for _command in (
                 "Merge Arch Linux's updates of the overrides' packaging into them",
                 options=(DRY_RUN,),
                 arguments="overrides",
+                brief="Merge Arch Linux's updates into overrides",
                 run=lambda checkout, args: overrides.run_pull(checkout, args.arguments, args.dry_run),
             ),
             Command(
@@ -556,6 +626,7 @@ for _command in (
                 "with their README.md rows, and commit",
                 options=(Option(("--force",), "remove it even if Arch Linux hasn't caught up"), DRY_RUN),
                 arguments="overrides",
+                brief="Remove overrides Arch Linux has caught up with",
                 run=lambda checkout, args: overrides.run_remove(
                     checkout, args.arguments, args.force, args.dry_run
                 ),
@@ -567,6 +638,7 @@ for _command in (
         "local",
         "",
         "Compare or remove the packages of local/",
+        brief="Compare or remove the packages of local/",
         subcommands=(
             Command(
                 "check",
@@ -574,6 +646,7 @@ for _command in (
                 "Compare the packages of local/ with the AUR's packages they replace, and fail if the "
                 "AUR has caught up with one, which then isn't needed any more",
                 arguments="local-packages",
+                brief="Compare the packages of local/ with the AUR's",
                 run=lambda checkout, args: local.run_check(checkout, args.arguments),
             ),
             Command(
@@ -583,6 +656,7 @@ for _command in (
                 "anyway), with their README.md rows, and commit",
                 options=(Option(("--force",), "remove it even if the AUR hasn't caught up"), DRY_RUN),
                 arguments="local-packages",
+                brief="Remove packages of local/ the AUR has caught up with",
                 run=lambda checkout, args: local.run_remove(
                     checkout, args.arguments, args.force, args.dry_run
                 ),
@@ -594,6 +668,7 @@ for _command in (
         "list",
         "",
         "List the packages, with --local only those of local/, or with --templates the build templates",
+        brief="List the packages, or the build templates",
         options=(
             Option(("--local",), "only the packages of local/"),
             Option(("--templates",), "the build templates instead"),
@@ -604,10 +679,17 @@ for _command in (
         "completion",
         "bash|zsh|fish|pwsh",
         "Print the completion script for a shell, see CONTRIBUTING.md",
+        brief="Print the completion script for a shell",
         arguments=tuple(COMPLETION_FILES),
         run=run_completion,
     ),
-    Command("help", "[COMMAND]", "Show this help, or a command's", arguments="commands"),
+    Command(
+        "help",
+        "[COMMAND]",
+        "Show this help, or a command's",
+        arguments="commands",
+        brief="Show this help, or a command's",
+    ),
 ):
     TABLE.add(_command)
 
@@ -622,7 +704,7 @@ a package of local/ to the top level.
 
 Run from a checkout (./aur-packages), it works on that one. From elsewhere, e.g. a symlink or a copy \
 on PATH, it works on the checkout of the current directory, else the one $AUR_PACKAGES_HOME names, \
-else the one the symlink points into. aur-packages COMMAND --help shows a command's help.
+else the one the symlink points into.
 """
 
 
@@ -638,40 +720,100 @@ def wrap(text: str, initial: str = "", subsequent: str = "") -> str:
     )
 
 
-def entry(name: str, command: Command) -> str:
-    """A command's entry in the help: name and synopsis, then its help, indented."""
-    if command.synopsis or len(name) > INDENT - 3:
-        head = f"  {name} {command.synopsis}".rstrip() + "\n"
-        initial = " " * INDENT
-    else:
-        head = ""
-        initial = f"  {name:<{INDENT - 2}}"
-    return head + wrap(command.help, initial, " " * INDENT)
+# The groups of the overview, in its order; every command that isn't hidden is in one
+GROUPS = (
+    ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),
+    ("Packages outside the AUR", ("local", "overrides")),
+    ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
+    ("Building and installing", ("build", "sysupgrade")),
+    (
+        "Checks and git hooks",
+        (
+            "check",
+            "readme",
+            "gitignore",
+            "quoting",
+            "environment",
+            "pkgrel",
+            "commit-msg",
+            "prepare-commit-msg",
+        ),
+    ),
+    ("Setup", ("setup", "sync", "tray", "completion", "list", "help")),
+)
+
+# What a command's arguments are called in its synopsis, by the completer of its arguments
+ARGUMENTS = {
+    "buildables": "[PACKAGE|TEMPLATE...]",
+    "files": "FILE",
+    "dirs": "DIR",
+    "commands": "[COMMAND]",
+    "arch-package": "PACKAGE",
+}
+
+
+def paragraphs(text: str, initial: str = "", subsequent: str = "") -> str:
+    """Text of paragraphs (separated by blank lines) wrapped, each on its own."""
+    return "\n\n".join(wrap(paragraph, initial, subsequent) for paragraph in text.split("\n\n"))
+
+
+def synopsis(command: Command) -> str:
+    """The synopsis of a command: its own, else its subcommands, options and arguments."""
+    if command.synopsis:
+        return command.synopsis
+    if command.subcommands:
+        return "|".join(sub.name for sub in command.subcommands if sub.run)
+    parts = ["[OPTION...]"] if command.options else []
+    if isinstance(command.arguments, tuple):
+        parts.append("|".join(command.arguments))
+    elif command.arguments is not None:
+        parts.append(ARGUMENTS.get(command.arguments, "[PACKAGE...]"))
+    return " ".join(parts)
+
+
+def listing(entries: Sequence[tuple[str, str]], column: int = 0, indent: int = 2) -> str:
+    """Names and their descriptions in two columns, the descriptions wrapped in theirs; a name
+    too long for the column gets its description on the next line. The column fits the longest
+    name, up to 32 characters, unless given."""
+    column = column or min(max(len(name) for name, _ in entries) + indent + 2, 32)
+    lines = []
+    for name, text in entries:
+        head = " " * indent + name
+        if len(head) + 2 > column:
+            lines.append(head)
+            head = ""
+        lines.append(wrap(text, head.ljust(column), " " * column))
+    return "\n".join(lines)
 
 
 def help_text() -> str:
+    """The overview: the introduction, then each group's commands with their briefs."""
     lines = [wrap(p) if p and not p.startswith("Usage:") else p for p in INTRO.split("\n")]
-    entries = []
-    for command in TABLE.commands.values():
-        if command.hidden:
-            continue
-        if command.subcommands and command.name in ("overrides", "local"):
-            entries += [entry(f"{command.name} {sub.name}", sub) for sub in command.subcommands]
-        else:
-            entries.append(entry(command.name, command))
-    return "\n".join(lines) + "\n" + "\n".join(entries) + "\n"
+    # One column for all groups, fitting the names of up to 12 characters
+    column = max(len(name) for _, names in GROUPS for name in names if len(name) <= 12) + 4
+    sections = []
+    for title, names in GROUPS:
+        commands = [TABLE.commands[name] for name in names]
+        sections.append(f"{title}:\n" + listing([(c.name, c.summary()) for c in commands], column))
+    outro = (
+        "aur-packages COMMAND --help (or aur-packages help COMMAND) shows a command's options and details."
+    )
+    return "\n".join(lines) + "\n" + "\n\n".join(sections) + "\n\n" + wrap(outro) + "\n"
 
 
 def command_help(command: Command, prog: str = "") -> str:
-    text = f"Usage: aur-packages {prog or command.name} {command.synopsis}".rstrip() + "\n\n"
-    text += wrap(command.help) + "\n"
-    for sub in command.subcommands:
-        text += "\n" + entry(sub.name, sub) + "\n"
+    """A command's help: its synopsis, its help in paragraphs, its subcommands and its options."""
+    text = f"Usage: aur-packages {prog or command.name} {synopsis(command)}".rstrip() + "\n\n"
+    text += paragraphs(command.help) + "\n"
+    if command.subcommands:
+        entries = [(f"{sub.name} {synopsis(sub)}".rstrip(), sub.help) for sub in command.subcommands]
+        text += "\nCommands:\n" + listing(entries) + "\n"
     if command.options:
-        text += "\nOptions:\n"
-        for option in command.options:
-            spelling = ", ".join(option.names) + (f" {option.value}" if option.value else "")
-            text += f"  {spelling:<22} {option.help}\n"
+        entries = [
+            (", ".join(option.names) + (f" {option.value}" if option.value else ""), option.help)
+            for option in command.options
+        ]
+        text += "\nOptions:\n" + listing(entries) + "\n"
     return text
 
 
