@@ -401,6 +401,22 @@ def empty_database(repo: Path, name: str) -> None:
     (repo / f"{name}.db").symlink_to(f"{name}.db.tar.gz")
 
 
+def refresh_databases(repo: Path) -> None:
+    """Give the databases of a kept repository the current time, so the containers fetch them again.
+
+    The containers' roots are shared by every build, whose private repository has the same name, and
+    pacman -Syu only fetches a database newer than its copy: after another build, it would keep that
+    one's database, older than the kept repository's, and not find the packages built there.
+    """
+    for database in [
+        *repo.glob("*.db.tar.gz"),
+        *repo.glob("*.files.tar.gz"),
+        *repo.glob("*/*.db.tar.gz"),
+        *repo.glob("*/*.files.tar.gz"),
+    ]:
+        database.touch()
+
+
 def auth() -> list[str]:
     """The command that runs another as root: what $AUR_PACMAN_AUTH names, like for aurutils (sudo,
     sudo-rs, run0, doas, with their options), else sudo."""
@@ -1043,6 +1059,7 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
             build.keep = True
             if not (repo / "pacman.conf").is_file():
                 raise BuildError(f"{repo} isn't a repository of ./aur-packages build --keep")
+            refresh_databases(repo)
         else:
             repo = Path(tempfile.mkdtemp(prefix="aur-build.", dir=os.environ.get("TMPDIR", "/tmp")))
             temporary = not build.keep

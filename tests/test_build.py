@@ -406,3 +406,22 @@ def test_makepkg_signs_as_makepkg_reads_it(
     (tmp_path / "pacman" / "makepkg.conf").write_text(line + "\n")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
     assert build.makepkg_signs() is signs
+
+
+def test_refresh_databases(tmp_path: Path) -> None:
+    """A kept repository's databases, the cross repository's included, are newer than any copy."""
+    (tmp_path / "aarch64").mkdir()
+    databases = [
+        tmp_path / "aur-build.db.tar.gz",
+        tmp_path / "aur-build.files.tar.gz",
+        tmp_path / "aarch64" / "aur-build-aarch64.db.tar.gz",
+    ]
+    for database in databases:
+        database.write_bytes(b"")
+        os.utime(database, (0, 0))
+    (tmp_path / "pacman.conf").write_text("")
+    os.utime(tmp_path / "pacman.conf", (0, 0))
+    build.refresh_databases(tmp_path)
+    assert all(database.stat().st_mtime > 0 for database in databases)
+    # only the databases
+    assert (tmp_path / "pacman.conf").stat().st_mtime == 0
