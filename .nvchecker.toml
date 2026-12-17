@@ -1,0 +1,6 @@
+# The releases of LFortran, tagged v<version>
+[lfortran]
+source = "github"
+github = "lfortran/lfortran"
+use_latest_release = true
+prefix = "v"
