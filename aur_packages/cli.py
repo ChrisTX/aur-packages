@@ -700,7 +700,9 @@ for _command in (
         "aur-packages-COMMAND(1) in man1 of $XDG_DATA_HOME/man (~/.local/share/man), which man-db "
         "looks in for a PATH with ~/.local/bin; or remove them again. Run it again after pulling a "
         "new version of the checkout, the pages aren't updated by themselves. help --man shows a "
-        "page without installing it",
+        "page without installing it.\n\n"
+        "KDE's help centre doesn't look in that folder by itself: MANPATH=:${HOME}/.local/share/man "
+        "in ~/.config/environment.d/man.conf adds it for the next login, see CONTRIBUTING.md",
         subcommands=(
             Command(
                 "install",
