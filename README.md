@@ -88,6 +88,7 @@ makepkg -si
 | [dotnet-vs-threading](https://aur.archlinux.org/packages/dotnet-vs-threading) | Async synchronisation primitives, async collections, TPL and dataflow extensions, Microsoft.VisualStudio.Threading.Only (NuGet package) | [![AUR version](https://img.shields.io/aur/version/dotnet-vs-threading?label=)](https://aur.archlinux.org/packages/dotnet-vs-threading) |
 | [dotnet-vs-validation](https://aur.archlinux.org/packages/dotnet-vs-validation) | Common input validation and state verification utility methods, Microsoft.VisualStudio.Validation (NuGet package) | [![AUR version](https://img.shields.io/aur/version/dotnet-vs-validation?label=)](https://aur.archlinux.org/packages/dotnet-vs-validation) |
 | [dotnet-wcf](https://aur.archlinux.org/packages/dotnet-wcf) | WCF client libraries for .NET, System.ServiceModel.* and System.Web.Services.Description (NuGet packages) | [![AUR version](https://img.shields.io/aur/version/dotnet-wcf?label=)](https://aur.archlinux.org/packages/dotnet-wcf) |
+| [dotnet-yamldotnet](https://aur.archlinux.org/packages/dotnet-yamldotnet) | YAML library for .NET (NuGet packages) | [![AUR version](https://img.shields.io/aur/version/dotnet-yamldotnet?label=)](https://aur.archlinux.org/packages/dotnet-yamldotnet) |
 
 ### SourceMod
 
