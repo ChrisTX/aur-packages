@@ -49,6 +49,13 @@ Or save them where the shell loads completions from: `aur-packages completion zs
 
 The help is also available as man pages, made from the same texts: `aur-packages help --man [COMMAND]` shows one with `man`, and `aur-packages man install` writes them all to `~/.local/share/man/man1` (`$XDG_DATA_HOME/man`), where man-db looks with `~/.local/bin` on PATH, for `man aur-packages`, `man aur-packages-build` and `apropos aur-packages`. Run it again after pulling a new version of the checkout; `man remove` removes them.
 
+KDE's help centre (and `man:` in Dolphin) doesn't find them there: its `man:` worker of kio-extras only looks in `man` next to a folder of `PATH`, not in `share/man` as man-db does, and Plasma's `PATH` usually lacks `~/.local/bin`. `MANPATH` in the environment of the session adds the folder; its leading colon keeps the system's manpath, for man-db and the worker alike. The session reads it at login:
+
+```ini
+# ~/.config/environment.d/man.conf
+MANPATH=:${HOME}/.local/share/man
+```
+
 A typical change:
 
 1. Edit the PKGBUILD (and its sources), then regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
