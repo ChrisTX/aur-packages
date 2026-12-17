@@ -20,6 +20,13 @@
         files: (^|/)PKGBUILD$
         # Arch Linux's packages in overrides/ keep Arch's style
         exclude: ^overrides/
+      - id: environment
+        name: PKGBUILDs keep makepkg's environment (shfmt)
+        language: system
+        entry: ./aur-packages environment
+        files: (^|/)PKGBUILD$
+        # Arch Linux's packages in overrides/ keep Arch's style
+        exclude: ^overrides/
       - id: pins
         name: pinned commits match pkgver
         language: system
