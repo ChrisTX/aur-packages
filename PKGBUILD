@@ -55,7 +55,6 @@ build() {
     --with-capabilities=libcap
     --with-ipsecdir=/usr/lib/strongswan
     --with-nm-ca-dir=/etc/ssl/certs
-    --enable-aesni
     --enable-agent
     --enable-attr-sql
     --enable-bypass-lan
@@ -108,6 +107,10 @@ build() {
     --enable-xauth-noauth
     --enable-xauth-pam
   )
+  # the AES-NI plugin is x86-only (-maes -mpclmul -mssse3)
+  if [[ $CARCH == x86_64 ]]; then
+    _confflags+=(--enable-aesni)
+  fi
   cd ${pkgname}-${pkgver}
   ./configure "${_confflags[@]:?_confflags unset}"
   make
