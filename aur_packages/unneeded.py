@@ -27,6 +27,7 @@ class Entry:
     base: str
     version: str
     desc: str = ""
+    filename: str = ""
     provides: list[str] = field(default_factory=list)
     dependencies: list[str] = field(default_factory=list)
 
@@ -52,6 +53,7 @@ def parse_desc(text: str) -> Entry:
         base=(sections.get("BASE") or [name])[0],
         version=sections["VERSION"][0],
         desc=(sections.get("DESC") or [""])[0],
+        filename=(sections.get("FILENAME") or [""])[0],
         provides=sections.get("PROVIDES", []),
         dependencies=[d for key in DEPENDENCIES for d in sections.get(key, [])],
     )
@@ -133,7 +135,10 @@ def run_unneeded(remove: bool) -> int:
     system.check(signed)
     command = ["repo-remove", "--wait-for-lock", "--remove", *(["--sign"] if signed else [])]
     subprocess.run([*command, "--", str(system.db), *names], cwd=system.root, check=True)
-    # Whatever repo-remove -R leaves of them, e.g. signatures
-    system.remove_unlisted()
+    # Whatever repo-remove -R leaves of them, e.g. their signatures, and only theirs
+    for name in names:
+        filename = entries[name].filename
+        for path in (system.root / filename, system.root / f"{filename}.sig") if filename else ():
+            path.unlink(missing_ok=True)
     print(f"Removed {len(names)} packages from {system.name}, pacman -Sy syncs its database", file=sys.stderr)
     return 0

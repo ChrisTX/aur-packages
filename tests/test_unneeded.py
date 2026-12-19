@@ -77,3 +77,8 @@ def test_unneeded(tmp_path: Path) -> None:
     ]
     # An installed package called like a debug package is needed like any other
     assert "java-debug" not in unneeded.unneeded(entries, {"java-debug"})
+
+
+def test_filename() -> None:
+    text = desc("tool") + "\n%FILENAME%\ntool-1-1-x86_64.pkg.tar.zst\n"
+    assert unneeded.parse_desc(text).filename == "tool-1-1-x86_64.pkg.tar.zst"
