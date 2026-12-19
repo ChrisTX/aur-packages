@@ -182,6 +182,85 @@ def aur_only_deps(checkout: Checkout, repoconf: Path, packages: Sequence[str]) -
     )
 
 
+# A dependency with a version constraint, as pacman reads it: name, operator, version
+CONSTRAINT = re.compile(r"^(?P<name>[^<>=:]+)(?P<op><=|>=|<|>|=)(?P<version>[^:]+)")
+
+
+def constraints(checkout: Checkout, packages: Sequence[str]) -> dict[str, set[str]]:
+    """The versioned dependencies of the packages, by name: (operator, version) for each."""
+    found: dict[str, set[str]] = {}
+    for folder in packages:
+        for key, value in srcinfo_lines(checkout.root / folder):
+            if DEPENDS.match(key) and (match := CONSTRAINT.match(value)):
+                found.setdefault(match["name"], set()).add(match["op"] + match["version"])
+    return found
+
+
+def satisfies(version: str, constraint: str) -> bool:
+    """Whether a version satisfies a constraint like >=6, as pacman compares them: without a pkgrel in
+    the constraint, the version's pkgrel doesn't count."""
+    match = re.match(r"^(<=|>=|<|>|=)(.+)$", constraint)
+    if not match:
+        return True
+    op, wanted = match.groups()
+    if "-" not in wanted.split(":")[-1]:
+        version = version.rsplit("-", 1)[0] if "-" in version.split(":")[-1] else version
+    order = int(
+        subprocess.run(["vercmp", version, wanted], capture_output=True, text=True, check=True).stdout
+    )
+    return {"<": order < 0, "<=": order <= 0, "=": order == 0, ">=": order >= 0, ">": order > 0}[op]
+
+
+def aur_query(kind: str, names: Sequence[str], by: str | None = None) -> list[dict[str, Any]]:
+    """The AUR's results for names, one request (aur query)."""
+    if not names:
+        return []
+    command = ["aur", "query", "-t", kind, *(["-b", by] if by else []), *names]
+    result = subprocess.run(command, capture_output=True, text=True, check=True)
+    return list(json.loads(result.stdout).get("results", []))
+
+
+def aur_packages(
+    wanted: dict[str, set[str]],
+    query: Callable[[str, Sequence[str], str | None], list[dict[str, Any]]] = aur_query,
+) -> list[str]:
+    """The AUR packages to build for dependencies only the AUR has, by name with their constraints.
+
+    The package of the name, if its version satisfies them; else one that provides the name in a
+    version that does, the newest, as pacman would take it: 'xeus>=6' is xeus6 (xeus=6.2.1), not the
+    AUR's xeus 5.2.3. A name the AUR has no package of, nor one that satisfies, is left out.
+    The providers come first: aur sync resolves the dependencies of the others by name again, and
+    takes the provider from the repository once it's there (xeus-zmq's xeus>=6), not the AUR's.
+    """
+    versions = {str(r["Name"]): str(r["Version"]) for r in query("info", sorted(wanted), None)}
+    chosen, providers = set(), set()
+    for name, wants in sorted(wanted.items()):
+        if name in versions and all(satisfies(versions[name], c) for c in wants):
+            chosen.add(name)
+            continue
+        if not wants:
+            continue
+        candidates = [str(r["Name"]) for r in query("search", [name], "provides")]
+        best: tuple[str, str] | None = None
+        for result in query("info", candidates, None):
+            for provided in result.get("Provides") or []:
+                match = re.match(r"^(?P<name>[^=]+)=(?P<version>.+)$", str(provided))
+                if (
+                    not match
+                    or match["name"] != name
+                    or not all(satisfies(match["version"], c) for c in wants)
+                ):
+                    continue
+                if best is None or newer(match["version"], best[1]):
+                    best = (str(result["Name"]), match["version"])
+        if best:
+            print(
+                f">>> {name}{','.join(sorted(wants))}: {best[0]} provides {name}={best[1]}", file=sys.stderr
+            )
+            providers.add(best[0])
+    return sorted(providers) + sorted(chosen - providers)
+
+
 # A package file as makepkg names it, NAME-PKGVER-PKGREL-ARCH and its PKGEXT: .pkg.tar, compressed
 # with any of the compressions makepkg.conf offers, or not
 PACKAGE_FILE = re.compile(r"^(?P<name>.+)-[^-]+-[^-]+-[^-]+\.pkg\.tar(\.(gz|bz2|xz|zst|lzo|lrz|lz4|lz|Z))?$")
@@ -1160,12 +1239,8 @@ def build_packages(
     # aren't packages in the AUR are provides of the ones built, e.g. dotnet-runtime-11.0.
     if build.method == "chroot":
         aur_deps = aur_only_deps(checkout, DEVTOOLS / "pacman.conf.d" / multilib_conf, packages)
-        aur_names: list[str] = []
-        if aur_deps:
-            info = subprocess.run(
-                ["aur", "query", "-t", "info", *aur_deps], capture_output=True, text=True, check=True
-            )
-            aur_names = sorted(r["Name"] for r in json.loads(info.stdout).get("results", []))
+        versioned = constraints(checkout, packages)
+        aur_names = aur_packages({name: versioned.get(name, set()) for name in aur_deps})
         if not dry:
             # Verified with the keyring of aur sync -K, which aur build passes to makepkg in the chroot
             home = keys.keyring()

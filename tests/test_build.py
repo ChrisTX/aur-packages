@@ -5,7 +5,9 @@ import os
 import shutil
 import subprocess
 import tarfile
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -443,3 +445,40 @@ def test_run_build_reports_failed_commands(
     err = capsys.readouterr().err
     assert "aur-packages: pacman-conf --repo-list failed with exit code 3" in err
     assert "error: no config" in err
+
+
+def test_satisfies() -> None:
+    assert build.satisfies("6.2.1-1", ">=6")
+    assert not build.satisfies("5.2.3-1", ">=6")
+    assert build.satisfies("11.0.1.sdk101-1", "=11.0.1.sdk101")
+    assert not build.satisfies("11.0.1.sdk101-1", "=11.0.1.sdk101-2")
+    assert build.satisfies("1:0.1.35rc3-1", ">=1:0.1.35rc3")
+    assert build.satisfies("1:0.1.35rc3-1", "<1:0.1.36rc1")
+    assert build.satisfies("2-1", "")
+
+
+def test_aur_packages() -> None:
+    aur = {
+        "xeus": {"Name": "xeus", "Version": "5.2.3-1", "Provides": []},
+        "xeus3": {"Name": "xeus3", "Version": "3.2.0-2", "Provides": ["xeus=3.2.0"]},
+        "xeus6": {"Name": "xeus6", "Version": "6.2.1-1", "Provides": ["xeus=6.2.1"]},
+        "kokkos": {"Name": "kokkos", "Version": "5.3.1-1", "Provides": []},
+    }
+
+    def query(kind: str, names: Sequence[str], by: str | None) -> list[dict[str, Any]]:
+        if kind == "search":
+            assert by == "provides"
+            return [
+                r
+                for r in aur.values()
+                if r["Name"] in names or any(p.split("=")[0] in names for p in r["Provides"])
+            ]
+        return [aur[name] for name in names if name in aur]
+
+    # The package of the name if its version fits, else the newest that provides one that does
+    assert build.aur_packages({"xeus": {">=6"}, "kokkos": set(), "xeus-zmq": set()}, query) == [
+        "xeus6",
+        "kokkos",
+    ]
+    assert build.aur_packages({"xeus": {">=5"}}, query) == ["xeus"]
+    assert build.aur_packages({"xeus": {">=7"}, "nothing": set()}, query) == []
