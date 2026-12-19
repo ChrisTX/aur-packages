@@ -23,6 +23,18 @@ def paths(command: str, *arguments: str) -> list[str]:
     return [path for path in output.split("\0") if path]
 
 
+def clean_ignored(folder: str) -> list[str]:
+    """Delete the files of a folder its .gitignore ignores, like a package's downloads, git
+    checkouts and build logs, before git rm takes the .gitignore away, which would leave them for
+    REUSE to complain about; git checkouts included (-ff). Untracked files that aren't ignored may
+    be work of one's own: if there are any, nothing is deleted, and they are returned.
+    """
+    untracked = paths("ls-files", "--others", "--exclude-standard", "--", folder)
+    if not untracked:
+        git("clean", "-ffdXq", "--", folder)
+    return untracked
+
+
 def ok(*arguments: str) -> bool:
     """Whether a git command succeeds, quietly."""
     return subprocess.run(["git", *arguments], capture_output=True, check=False).returncode == 0

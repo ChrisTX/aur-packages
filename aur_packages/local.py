@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from aur_packages import maintainers
-from aur_packages.git import git
+from aur_packages.git import clean_ignored, git
 from aur_packages.git import run as run_git
 from aur_packages.overrides import vercmp
 from aur_packages.repo import Checkout, SelectionError
@@ -80,6 +80,14 @@ def run_remove(checkout: Checkout, packages: Sequence[str], force: bool, dry_run
         if dry_run:
             print(f"Would remove {folder} and its README.md row")
             continue
+        left = clean_ignored(folder)
+        if left:
+            print(
+                f"{base}: untracked files in {folder} that its .gitignore doesn't ignore, "
+                f"which may be your own; move or remove them first: {', '.join(left)}",
+                file=sys.stderr,
+            )
+            return 1
         git("rm", "-r", "-q", "--", folder)
         lines = readme.read_text().splitlines()
         readme.write_text(
@@ -90,6 +98,4 @@ def run_remove(checkout: Checkout, packages: Sequence[str], force: bool, dry_run
         if run_git("commit", "-q", "-m", summary):
             return 1
         print(f"Removed {folder}")
-        if (checkout.root / folder).is_dir():
-            print(f"Untracked files are left in {folder}, e.g. downloads")
     return 0

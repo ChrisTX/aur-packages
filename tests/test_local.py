@@ -79,6 +79,25 @@ def test_remove(checkout: Checkout, monkeypatch: pytest.MonkeyPatch) -> None:
     assert git(checkout.root, "log", "-1", "--format=%s") == "local: drop zed, the AUR has 2-2"
 
 
+def test_remove_cleans_ignored(checkout: Checkout, monkeypatch: pytest.MonkeyPatch) -> None:
+    on_aur(monkeypatch, "2-2")
+    zed = checkout.root / "local" / "zed"
+    (zed / ".gitignore").write_text("*.log\nzed/\n")
+    git(checkout.root, "add", "-A")
+    git(checkout.root, "commit", "-q", "-m", "gitignore")
+    (zed / "zed-2-1.1-x86_64-build.log").write_text("log\n")
+    (zed / "zed").mkdir()
+    (zed / "zed" / "HEAD").write_text("ref: refs/heads/master\n")
+    (zed / "notes.txt").write_text("mine\n")
+    assert local.run_remove(checkout, ["zed"], force=False, dry_run=False) == 1
+    assert (zed / "zed-2-1.1-x86_64-build.log").exists()
+    assert (zed / "PKGBUILD").exists()
+    (zed / "notes.txt").unlink()
+    assert local.run_remove(checkout, ["zed"], force=False, dry_run=False) == 0
+    assert not zed.exists()
+    assert git(checkout.root, "status", "--porcelain", "--ignored") == ""
+
+
 def test_remove_forced(checkout: Checkout, monkeypatch: pytest.MonkeyPatch) -> None:
     on_aur(monkeypatch, None)
     assert local.run_remove(checkout, ["zed"], force=True, dry_run=False) == 0
