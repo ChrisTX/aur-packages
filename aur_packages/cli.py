@@ -429,7 +429,8 @@ for _command in (
         "own, after those it depends on, leaving ours out. One that fails doesn't stop the others: "
         "they are listed at the end, and the same command tries them again, leaving out those "
         "rebuilt, which it keeps in rebuild-all-REPO of ~/.cache/aur-packages/builds until a run "
-        "rebuilds them all; --ignore after -- leaves a package out. Ours take their dependencies "
+        "rebuilds them all; --ignore after -- leaves a package out. After a failure, it waits for the "
+        "AUR while it doesn't answer (an outage of the network), then tries again. Ours take their dependencies "
         "from the repository only with --system-repo then, as its files may be what is broken.",
         brief="Update the aurutils repository, our packages first",
         options=(

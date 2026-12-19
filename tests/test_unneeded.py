@@ -131,8 +131,41 @@ def test_rebuild_aur_goes_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) ->
 
     monkeypatch.setattr(subprocess, "run", run)
     progress = tmp_path / "rebuild-all-aur"
-    assert build.rebuild_aur(["aur", "sync"], ["a", "broken", "b"], ["-n"], progress) == 1
+    assert build.rebuild_aur(["aur", "sync"], ["a", "broken", "b"], ["-n"], progress, lambda: True) == 1
     assert calls == ["a", "broken", "b"]
     assert progress.read_text().split() == ["a", "b"]
-    assert build.rebuild_aur(["aur", "sync"], ["c"], [], progress) == 0
+    assert build.rebuild_aur(["aur", "sync"], ["c"], [], progress, lambda: True) == 0
     assert not progress.exists()
+
+
+def test_rebuild_aur_waits_for_the_aur(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # A target that fails while the AUR doesn't answer (an outage of the network or DNS) is tried
+    # again once it answers, instead of failing every target after it within seconds
+    online = iter([False, False, True])
+    calls: list[str] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command[-1])
+        return subprocess.CompletedProcess(command, 2 if len(calls) == 1 else 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    progress = tmp_path / "rebuild-all-aur"
+    waits: list[float] = []
+    assert (
+        build.rebuild_aur(["aur", "sync"], ["a", "b"], [], progress, lambda: next(online), waits.append) == 0
+    )
+    assert calls == ["a", "a", "b"]
+    assert waits == [60, 60]
+
+
+def test_rebuild_aur_gives_up_on_the_aur(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # After an hour without the AUR it stops, keeping what it rebuilt for the next run
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(command, 0 if command[-1] == "a" else 2)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    progress = tmp_path / "rebuild-all-aur"
+    waits: list[float] = []
+    assert build.rebuild_aur(["aur", "sync"], ["a", "b", "c"], [], progress, lambda: False, waits.append) == 1
+    assert len(waits) == 60
+    assert progress.read_text().split() == ["a"]

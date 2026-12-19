@@ -1706,18 +1706,52 @@ def rebuild_targets(entries: dict[str, Any], leave_out: set[str], done: set[str]
     return [names[base] for base in order]
 
 
+def aur_answers() -> bool:
+    """Whether the AUR answers aur's queries (its RPC, at $AUR_LOCATION), e.g. not during an outage of
+    the network or its DNS, where every aur sync fails within seconds."""
+    query = ["aur", "query", "--type", "info", "aurutils"]
+    return subprocess.run(query, capture_output=True, check=False).returncode == 0
+
+
 def rebuild_aur(
-    command: Sequence[str], targets: Sequence[str], sync_options: Sequence[str], progress: Path
+    command: Sequence[str],
+    targets: Sequence[str],
+    sync_options: Sequence[str],
+    progress: Path,
+    answers: Callable[[], bool] = aur_answers,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """aur sync --rebuild of each target on its own, so one that doesn't build anymore (e.g. against a
     new library of Arch Linux) doesn't stop the others, as aur build would in one queue. Each one built
-    goes into progress, which a later run leaves out, until a run that builds them all removes it."""
+    goes into progress, which a later run leaves out, until a run that builds them all removes it.
+
+    After a target fails, the AUR has to answer before the next one: while it doesn't, the rebuild
+    waits, and tries the target again once it does; after an hour without it, it stops, as every
+    target would fail the same way.
+    """
     failed = []
     for number, target in enumerate(targets, 1):
-        print(f">>> Rebuilding {target} ({number}/{len(targets)}, aur sync --rebuild)", file=sys.stderr)
-        status = subprocess.run([*command, "--rebuild", *sync_options, target], check=False).returncode
-        if status in {130, -signal.SIGINT}:
-            return status
+        retried = False
+        while True:
+            print(f">>> Rebuilding {target} ({number}/{len(targets)}, aur sync --rebuild)", file=sys.stderr)
+            status = subprocess.run([*command, "--rebuild", *sync_options, target], check=False).returncode
+            if status in {130, -signal.SIGINT}:
+                return status
+            if not status or retried or answers():
+                break
+            print("The AUR doesn't answer, waiting for it", file=sys.stderr)
+            for _ in range(60):
+                sleep(60)
+                if answers():
+                    break
+            else:
+                print(
+                    f"The AUR hasn't answered for an hour, stopping before {target}; the same command "
+                    f"goes on from there (rebuilt so far: {progress})",
+                    file=sys.stderr,
+                )
+                return 1
+            retried = True
         if status:
             failed.append(target)
             print(
