@@ -10,6 +10,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tarfile
@@ -1576,8 +1577,9 @@ def run_sysupgrade(
     both sign as build --add decides, and with remove delete the files of the versions they
     replace (repo-add -R, aur sync -R), and then all package files the database doesn't list.
 
-    With rebuild, all of ours the repository has are built, and aur sync --rebuild-all rebuilds the
-    rest: the AUR's versions of ours, which it would otherwise check the dependencies of, stay out.
+    With rebuild, all of ours the repository has are built, and then the rest, each pkgbase with an
+    aur sync --rebuild of its own (rebuild_aur), dependencies first: not aur sync --rebuild-all, which
+    stops at the first package that fails, and checks the dependencies of the AUR's versions of ours.
     Ours take their dependencies from the repository only with --system-repo then, as its files may
     be what is broken.
     """
@@ -1615,13 +1617,31 @@ def run_sysupgrade(
         print(f"None of our packages is in {system.name}", file=sys.stderr)
     else:
         print(f"Our packages in {system.name} are up to date", file=sys.stderr)
-    command = ["aur", "sync", "--database", system.name, "--rebuild-all" if rebuild else "--upgrades"]
-    command += ["--ignore", ",".join(ignore)]
+    command = ["aur", "sync", "--database", system.name, "--ignore", ",".join(ignore)]
+    targets = []
+    if rebuild:
+        from aur_packages.unneeded import read_database  # here: unneeded imports this module
+
+        progress = builds_dir() / f"rebuild-all-{system.name}"
+        done = set(progress.read_text().split()) if progress.exists() else set()
+        if done:
+            print(
+                f"Leaving out {len(done)} packages an earlier --rebuild-all rebuilt "
+                f"(remove {progress} to rebuild them too)",
+                file=sys.stderr,
+            )
+        targets = rebuild_targets(read_database(system.db), {*ignore, *ignored(sync_options)}, done)
+        if not targets:
+            progress.unlink(missing_ok=True)
+            print(f"The AUR's packages in {system.name} are rebuilt", file=sys.stderr)
+            if remove:
+                system.remove_unlisted()
+            return 0
     if settings.fetch_keys:
         command.append("--auto-key-retrieve")
     elif not {"-K", "--auto-key-retrieve", "--autokeyretrieve"} & set(sync_options):
         # Its keys before it builds anything, in the keyring of its makepkg, the builder's own
-        queue = keys.aur_queue([], command[2:])
+        queue = keys.aur_queue(targets, [*command[2:], "--rebuild" if rebuild else "--upgrades"])
         try:
             keys.prepare(queue, None, fetch=False)
         except keys.MissingKeys as error:
@@ -1629,7 +1649,90 @@ def run_sysupgrade(
             return 1
     command += ["--sign"] if signing else []
     command += ["--remove"] if remove else []
-    status = subprocess.run([*command, *sync_options], check=False).returncode
+    if rebuild:
+        status = rebuild_aur(command, targets, sync_options, progress)
+    else:
+        status = subprocess.run([*command, "--upgrades", *sync_options], check=False).returncode
     if remove and not status:
         system.remove_unlisted()
     return status
+
+
+def ignored(sync_options: Sequence[str]) -> set[str]:
+    """The packages the --ignore options for aur sync name (--ignore A,B, --ignore=A)."""
+    names: set[str] = set()
+    for index, option in enumerate(sync_options):
+        if option == "--ignore" and index + 1 < len(sync_options):
+            names.update(sync_options[index + 1].split(","))
+        elif option.startswith("--ignore="):
+            names.update(option.removeprefix("--ignore=").split(","))
+    return names - {""}
+
+
+def rebuild_targets(entries: dict[str, Any], leave_out: set[str], done: set[str]) -> list[str]:
+    """The pkgbases of the repository for --rebuild-all to build with aur sync, one at a time, each
+    after the others it depends on (to run or to build), so it builds against their new versions.
+
+    Each by a package of it that isn't a debug package, as aur sync takes pkgnames: the pkgbase of a
+    split package needn't be one. Left out: the pkgbases with a package of leave_out (ours, and what
+    --ignore names) or of done (the targets an earlier run rebuilt).
+    """
+    from aur_packages.unneeded import satisfiers  # here: unneeded imports this module
+
+    names: dict[str, str] = {}
+    for name, entry in sorted(entries.items()):
+        if not entry.debug:
+            names.setdefault(entry.base, name)
+    skipped = {entries[name].base for name in leave_out | done if name in entries}
+    bases = sorted(set(names) - skipped)
+    needs = {base: set[str]() for base in bases}
+    for entry in entries.values():
+        if entry.base in needs:
+            for dependency in entry.dependencies:
+                needs[entry.base] |= {entries[d].base for d in satisfiers(dependency, entries)}
+    order: list[str] = []
+    visited: set[str] = set()
+
+    def visit(base: str) -> None:
+        if base in visited or base not in needs:
+            return
+        visited.add(base)  # before its dependencies: a cycle stops here
+        for dependency in sorted(needs[base] - {base}):
+            visit(dependency)
+        order.append(base)
+
+    for base in bases:
+        visit(base)
+    return [names[base] for base in order]
+
+
+def rebuild_aur(
+    command: Sequence[str], targets: Sequence[str], sync_options: Sequence[str], progress: Path
+) -> int:
+    """aur sync --rebuild of each target on its own, so one that doesn't build anymore (e.g. against a
+    new library of Arch Linux) doesn't stop the others, as aur build would in one queue. Each one built
+    goes into progress, which a later run leaves out, until a run that builds them all removes it."""
+    failed = []
+    for number, target in enumerate(targets, 1):
+        print(f">>> Rebuilding {target} ({number}/{len(targets)}, aur sync --rebuild)", file=sys.stderr)
+        status = subprocess.run([*command, "--rebuild", *sync_options, target], check=False).returncode
+        if status in {130, -signal.SIGINT}:
+            return status
+        if status:
+            failed.append(target)
+            print(
+                f"aur-packages: {target}: aur sync --rebuild failed with exit code {status}", file=sys.stderr
+            )
+            continue
+        with progress.open("a") as file:
+            file.write(f"{target}\n")
+    if not failed:
+        progress.unlink(missing_ok=True)
+        return 0
+    print(
+        f"Not rebuilt, as aur sync failed: {' '.join(failed)}\n"
+        f"The same command tries them again, leaving out the {len(targets) - len(failed)} rebuilt "
+        f"(listed in {progress}); --ignore leaves a package out",
+        file=sys.stderr,
+    )
+    return 1

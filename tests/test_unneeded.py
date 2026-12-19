@@ -1,10 +1,13 @@
 """The packages of the aurutils repository nothing needs."""
 
 import io
+import subprocess
 import tarfile
 from pathlib import Path
 
-from aur_packages import unneeded
+import pytest
+
+from aur_packages import build, unneeded
 
 
 def desc(
@@ -82,3 +85,54 @@ def test_unneeded(tmp_path: Path) -> None:
 def test_filename() -> None:
     text = desc("tool") + "\n%FILENAME%\ntool-1-1-x86_64.pkg.tar.zst\n"
     assert unneeded.parse_desc(text).filename == "tool-1-1-x86_64.pkg.tar.zst"
+
+
+def test_rebuild_targets() -> None:
+    # The rebuild of --rebuild-all (build.rebuild_targets, on this module's entries): one target per
+    # pkgbase, each after what it depends on, ours, the ignored and the rebuilt left out
+    debug = "Detached debugging symbols for app"
+    entries = {
+        entry.name: entry
+        for entry in map(
+            unneeded.parse_desc,
+            [
+                desc("app", depends=["libfoo>=2"], makedepends=["tool"]),
+                desc("app-debug", base="app", text=debug),
+                desc("libfoo-bin", base="libfoo-split", provides=["libfoo=2.1"]),
+                desc("libfoo-docs", base="libfoo-split"),
+                desc("tool", depends=["ours"]),
+                desc("ours"),
+                desc("ignored", depends=["tool"]),
+                desc("done"),
+            ],
+        )
+    }
+    assert build.rebuild_targets(entries, {"ours", "ignored"}, set()) == ["libfoo-bin", "tool", "app", "done"]
+    # A target an earlier run rebuilt is left out with its whole pkgbase
+    assert build.rebuild_targets(entries, {"ours", "ignored"}, {"done", "libfoo-bin"}) == ["tool", "app"]
+
+
+def test_ignored() -> None:
+    assert build.ignored(["-cCn", "--ignore", "a,b", "--ignore=c", "--no-view", "--ignore"]) == {
+        "a",
+        "b",
+        "c",
+    }
+
+
+def test_rebuild_aur_goes_on(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # A target that fails doesn't stop the others; the progress file keeps the rebuilt ones for the
+    # next run, and goes once a run rebuilds them all
+    calls: list[str] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        calls.append(command[-1])
+        return subprocess.CompletedProcess(command, 1 if command[-1] == "broken" else 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    progress = tmp_path / "rebuild-all-aur"
+    assert build.rebuild_aur(["aur", "sync"], ["a", "broken", "b"], ["-n"], progress) == 1
+    assert calls == ["a", "broken", "b"]
+    assert progress.read_text().split() == ["a", "b"]
+    assert build.rebuild_aur(["aur", "sync"], ["c"], [], progress) == 0
+    assert not progress.exists()
