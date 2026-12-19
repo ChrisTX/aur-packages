@@ -480,5 +480,8 @@ def test_aur_packages() -> None:
         "xeus6",
         "kokkos",
     ]
+    provided: dict[str, str] = {}
+    build.aur_packages({"xeus": {">=6"}}, query, provided)
+    assert provided == {"xeus": "xeus6"}
     assert build.aur_packages({"xeus": {">=5"}}, query) == ["xeus"]
     assert build.aur_packages({"xeus": {">=7"}, "nothing": set()}, query) == []

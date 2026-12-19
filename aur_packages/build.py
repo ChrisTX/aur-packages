@@ -223,14 +223,17 @@ def aur_query(kind: str, names: Sequence[str], by: str | None = None) -> list[di
 def aur_packages(
     wanted: dict[str, set[str]],
     query: Callable[[str, Sequence[str], str | None], list[dict[str, Any]]] = aur_query,
+    provided: dict[str, str] | None = None,
 ) -> list[str]:
     """The AUR packages to build for dependencies only the AUR has, by name with their constraints.
 
     The package of the name, if its version satisfies them; else one that provides the name in a
     version that does, the newest, as pacman would take it: 'xeus>=6' is xeus6 (xeus=6.2.1), not the
     AUR's xeus 5.2.3. A name the AUR has no package of, nor one that satisfies, is left out.
-    The providers come first: aur sync resolves the dependencies of the others by name again, and
-    takes the provider from the repository once it's there (xeus-zmq's xeus>=6), not the AUR's.
+    The providers come first, and provided gets the names they stand in for (xeus: xeus6): aur sync
+    resolves the dependencies of the others through the AUR again (xeus-zmq's xeus>=6), with
+    pacman's copy of the build's repository, which doesn't have the provider yet, so it has to
+    ignore those names, which pacman then installs from the build's repository.
     """
     versions = {str(r["Name"]): str(r["Version"]) for r in query("info", sorted(wanted), None)}
     chosen, providers = set(), set()
@@ -243,8 +246,8 @@ def aur_packages(
         candidates = [str(r["Name"]) for r in query("search", [name], "provides")]
         best: tuple[str, str] | None = None
         for result in query("info", candidates, None):
-            for provided in result.get("Provides") or []:
-                match = re.match(r"^(?P<name>[^=]+)=(?P<version>.+)$", str(provided))
+            for entry in result.get("Provides") or []:
+                match = re.match(r"^(?P<name>[^=]+)=(?P<version>.+)$", str(entry))
                 if (
                     not match
                     or match["name"] != name
@@ -258,6 +261,8 @@ def aur_packages(
                 f">>> {name}{','.join(sorted(wants))}: {best[0]} provides {name}={best[1]}", file=sys.stderr
             )
             providers.add(best[0])
+            if provided is not None:
+                provided[name] = best[0]
     return sorted(providers) + sorted(chosen - providers)
 
 
@@ -1240,7 +1245,9 @@ def build_packages(
     if build.method == "chroot":
         aur_deps = aur_only_deps(checkout, DEVTOOLS / "pacman.conf.d" / multilib_conf, packages)
         versioned = constraints(checkout, packages)
-        aur_names = aur_packages({name: versioned.get(name, set()) for name in aur_deps})
+        provided: dict[str, str] = {}
+        aur_names = aur_packages({name: versioned.get(name, set()) for name in aur_deps}, provided=provided)
+        ignored = ["--ignore", ",".join(sorted(provided))] if provided else []
         if not dry:
             # Verified with the keyring of aur sync -K, which aur build passes to makepkg in the chroot
             home = keys.keyring()
@@ -1248,7 +1255,7 @@ def build_packages(
             keys.prepare([root / p for p in packages] + keys.aur_queue(aur_names), home, build.fetch_keys)
         for name in aur_names:
             command = ["aur", "sync", "--chroot", "--no-sync", "--database", REPO_NAME, "--root", str(repo),
-                       "--pacman-conf", str(conf), *chroot_args, "--no-view", "--noconfirm", name]  # fmt: skip
+                       "--pacman-conf", str(conf), *chroot_args, *ignored, "--no-view", "--noconfirm", name]  # fmt: skip
             if dry and build.system and package_files(build.system[1], name):
                 print(f"# {name}: in {build.system[0]} already", file=sys.stderr)
             elif dry:
