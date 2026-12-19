@@ -477,6 +477,79 @@ def built_already(package: Path, repo: Path, makepkg_conf: Path) -> bool:
     return found
 
 
+def builds_dir() -> Path:
+    """Where the repositories of the builds go: in the cache ($XDG_CACHE_HOME/aur-packages/builds),
+    not in /tmp, often a tmpfs, so one kept after a failed build survives a reboot for --repo."""
+    cache = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache")
+    folder = cache / "aur-packages" / "builds"
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
+def held_back(entries: dict[str, Any], unbuilt: dict[str, list[str]]) -> set[str]:
+    """The packages built that a failed build may not add: those an unbuilt target depends on (its
+    dependencies, by name or what they provide), what those depend on in turn, and the others of
+    their pkgbases. A new version of a library would otherwise come under dependants still built
+    against the old one; everything else of the build can go into the repository.
+
+    entries: the build repository's packages (unneeded.Entry), unbuilt: the dependencies of each
+    target that wasn't built.
+    """
+    from aur_packages.unneeded import satisfiers
+
+    by_base: dict[str, list[str]] = {}
+    for name, entry in entries.items():
+        by_base.setdefault(entry.base, []).append(name)
+    held: set[str] = set()
+    queue = [
+        name for dependencies in unbuilt.values() for d in dependencies for name in satisfiers(d, entries)
+    ]
+    while queue:
+        name = queue.pop()
+        if name in held:
+            continue
+        held.add(name)
+        queue += [n for d in entries[name].dependencies for n in satisfiers(d, entries)]
+        queue += by_base[entries[name].base]
+    return held
+
+
+def add_built(
+    checkout: Checkout,
+    repo: Path,
+    packages: Sequence[str],
+    system: SystemRepo,
+    build: Build,
+    makepkg_conf: Path,
+) -> None:
+    """After a failed build, add to the system's repository what was built that's safe to add (see
+    held_back), so it needn't wait for the build to be continued."""
+    from aur_packages.unneeded import read_database
+
+    database = repo / f"{REPO_NAME}.db.tar.gz"
+    if not database.exists():
+        return
+    entries = read_database(database)
+    unbuilt = {
+        folder: [value for key, value in srcinfo_lines(checkout.root / folder) if DEPENDS.match(key)]
+        for folder in packages
+        if not built_already(checkout.root / folder, repo, makepkg_conf)
+    }
+    held = held_back(entries, unbuilt)
+    files = [
+        repo / entry.filename
+        for name, entry in entries.items()
+        if name not in held and entry.filename and (repo / entry.filename).exists()
+    ]
+    if held:
+        print(
+            "Held back, as what failed or wasn't built depends on them: " + " ".join(sorted(held)),
+            file=sys.stderr,
+        )
+    if files:
+        system.add(files, bool(build.signing), build.remove)
+
+
 def empty_database(repo: Path, name: str) -> None:
     """An empty database, so the first build can sync the repository before it has packages."""
     with tarfile.open(repo / f"{name}.db.tar.gz", "w:gz"):
@@ -1158,7 +1231,7 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
                 raise BuildError(f"{repo} isn't a repository of ./aur-packages build --keep")
             refresh_databases(repo)
         else:
-            repo = Path(tempfile.mkdtemp(prefix="aur-build.", dir=os.environ.get("TMPDIR", "/tmp")))
+            repo = Path(tempfile.mkdtemp(prefix="aur-build.", dir=builds_dir()))
             temporary = not build.keep
             # Readable by pacman's download user in the chroot (DownloadUser = alpm)
             repo.chmod(0o755)
@@ -1176,6 +1249,11 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
                                 chroot_dir, multilib_dir, alarm, cross_dir, multilib_conf, native, cross,
                                 native_dir, carch)  # fmt: skip
         return status
+    except BuildError:
+        # What was built and nothing that failed depends on goes into the system's repository already
+        if system is not None and build.add and not build.dry_run:
+            add_built(checkout, repo, packages, system, build, makepkg_conf)
+        raise
     finally:
         # A failed build keeps what it built, to continue where it stopped
         if temporary and status and package_files(repo):
@@ -1381,7 +1459,7 @@ def build_packages(
                 file=sys.stderr,
             )
         else:
-            # Only once all have been built, so a failed build leaves the repository as it was
+            # Once all have been built; after a failure, add_built adds what nothing failed depends on
             system.add(package_files(repo), bool(build.signing), build.remove)
     if build.method == "chroot" and build.keep and not dry:
         print(f"Repository kept at {repo}", file=sys.stderr)

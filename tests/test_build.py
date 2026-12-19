@@ -485,3 +485,24 @@ def test_aur_packages() -> None:
     assert provided == {"xeus": "xeus6"}
     assert build.aur_packages({"xeus": {">=5"}}, query) == ["xeus"]
     assert build.aur_packages({"xeus": {">=7"}, "nothing": set()}, query) == []
+
+
+def test_held_back() -> None:
+    from aur_packages.unneeded import Entry
+
+    entries = {
+        e.name: e
+        for e in (
+            # A library and what its dependant needs, built; the dependant failed
+            Entry("libfoo", "libfoo", "2-1", provides=["libfoo.so=2-64"], dependencies=["libbar"]),
+            Entry("libfoo-debug", "libfoo", "2-1", desc="Detached debugging symbols for libfoo"),
+            Entry("libbar", "libbar", "1-1"),
+            Entry("libfoo-docs", "libfoo", "2-1"),
+            # Built, and nothing unbuilt depends on it
+            Entry("tool", "tool", "1-1", dependencies=["glibc"]),
+            Entry("xeus6", "xeus6", "6.2.1-1", provides=["xeus=6.2.1"]),
+        )
+    }
+    unbuilt = {"app": ["libfoo.so", "glibc"], "other": ["xeus>=6"]}
+    assert build.held_back(entries, unbuilt) == {"libfoo", "libfoo-debug", "libfoo-docs", "libbar", "xeus6"}
+    assert build.held_back(entries, {}) == set()
