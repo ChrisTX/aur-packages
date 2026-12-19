@@ -163,6 +163,7 @@ Packages built here for our own use, with `./aur-packages build`, and never publ
 
 | Package | Description | Why |
 | --- | --- | --- |
+| [arch-manwarn](local/arch-manwarn) | Rust-based pacman hook that blocks updates if unread Arch News posts require manual intervention | A fix of the [AUR package](https://aur.archlinux.org/packages/arch-manwarn), which fails to build against OpenSSL 4: upstream's lock file with its current openssl-sys |
 | [lfortran](local/lfortran) | Modern interactive LLVM-based Fortran compiler | A fix of the [AUR package](https://aur.archlinux.org/packages/lfortran), which fails to link against Arch Linux's llvm since 23.1.7-2: built with clang, with runtime stack traces, tested with upstream's tests |
 | [libwbxml](local/libwbxml) | Library and tools to parse, encode and handle WBXML documents | An update of the [AUR package](https://aur.archlinux.org/packages/libwbxml) without its CMake configuration in /cmake, for sogo; its adoption request is pending |
 | [lua-cjson](local/lua-cjson) | Fast JSON encoding and decoding for LuaJIT: OpenResty's lua-cjson | Takes the place of lua51-cjson of the [AUR package](https://aur.archlinux.org/pkgbase/lua-cjson), at the same release: built against OpenResty's LuaJIT, for nginx-mod-lua, and tested with upstream's tests |

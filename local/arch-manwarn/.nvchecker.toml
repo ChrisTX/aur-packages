@@ -1,0 +1,5 @@
+[arch-manwarn]
+source = "github"
+github = "NLion74/arch-manwarn"
+use_max_tag = true
+prefix = "v"
