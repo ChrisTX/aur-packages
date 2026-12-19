@@ -970,9 +970,14 @@ def fetch_sources(folder: Path) -> None:
 
 
 def run(command: list[str], cwd: Path | None = None) -> None:
+    """A command whose output goes to the terminal, which has to succeed: what failed, after it."""
     result = subprocess.run(command, cwd=cwd, check=False)
     if result.returncode:
-        raise BuildError("", result.returncode)
+        where = f"{cwd.name}: " if cwd else ""
+        raise BuildError(
+            f"aur-packages: {where}{' '.join(command[:2])} failed with exit code {result.returncode}",
+            result.returncode,
+        )
 
 
 def run_build(checkout: Checkout, names: Sequence[str], build: Build) -> int:
@@ -991,6 +996,14 @@ def run_build(checkout: Checkout, names: Sequence[str], build: Build) -> int:
             print(error, file=sys.stderr)
         return error.code
     except subprocess.CalledProcessError as error:
+        # A command run with check=True: what failed, with its output, if it was captured
+        command = shlex.join(map(str, error.cmd)) if isinstance(error.cmd, (list, tuple)) else str(error.cmd)
+        output = error.stderr or error.output or ""
+        if isinstance(output, bytes):
+            output = output.decode(errors="replace")
+        print(f"aur-packages: {command} failed with exit code {error.returncode}", file=sys.stderr)
+        if output.strip():
+            print(output.rstrip(), file=sys.stderr)
         return error.returncode
     except keys.MissingKeys as error:
         print(error, file=sys.stderr)
@@ -1181,7 +1194,7 @@ def build_packages(
                     )
                     run([*command, "--no-check"])
                 elif code:
-                    raise BuildError("", code)
+                    raise BuildError(f"aur-packages: {name}: aur sync failed with exit code {code}", code)
         for name in aur_deps:
             if name in aur_names:
                 continue

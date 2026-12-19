@@ -3,6 +3,7 @@
 import io
 import os
 import shutil
+import subprocess
 import tarfile
 from pathlib import Path
 
@@ -429,3 +430,16 @@ def test_refresh_databases(tmp_path: Path) -> None:
     assert all(database.stat().st_mtime > 0 for database in databases)
     # only the databases
     assert (tmp_path / "pacman.conf").stat().st_mtime == 0
+
+
+def test_run_build_reports_failed_commands(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def failing(*_: object) -> int:
+        raise subprocess.CalledProcessError(3, ["pacman-conf", "--repo-list"], stderr="error: no config\n")
+
+    monkeypatch.setattr(build, "build_all", failing)
+    assert build.run_build(Checkout(tmp_path, tmp_path), ["ours"], build.Build()) == 3
+    err = capsys.readouterr().err
+    assert "aur-packages: pacman-conf --repo-list failed with exit code 3" in err
+    assert "error: no config" in err
