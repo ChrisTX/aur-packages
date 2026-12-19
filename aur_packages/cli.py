@@ -410,7 +410,12 @@ for _command in (
         "leaving all of ours out.\n\n"
         "Both sign as build --add does. With -R they delete the files of the versions they replace "
         "(repo-add -R, aur sync -R), and then every package file the database doesn't list, older "
-        "than it.",
+        "than it.\n\n"
+        "With --rebuild-all, as aur sync --rebuild-all, all packages of the repository are built "
+        "again: all of ours it has, then the rest with aur sync --rebuild-all, which leaves ours "
+        "out, whose versions on the AUR its dependency graph would otherwise check. Ours take their "
+        "dependencies from the repository only with --system-repo then, as its files may be what "
+        "is broken.",
         brief="Update the aurutils repository, our packages first",
         options=(
             Option(("-S", "--sign"), "sign the packages added"),
@@ -421,6 +426,10 @@ for _command in (
                 "database doesn't list",
             ),
             Option(("-K", "--auto-key-retrieve"), "fetch the PGP keys the packages need, like aur sync -K"),
+            Option(
+                ("--rebuild-all",),
+                "build every package of the repository again, as aur sync --rebuild-all, ours first",
+            ),
             Option(("--system-repo",), "take dependencies from the system's aurutils repository"),
             Option(("--no-system-repo",), "build every dependency from this repository"),
             Option(("--repo",), "continue in the repo of a failed sysupgrade", "DIR", "dirs"),
@@ -434,6 +443,7 @@ for _command in (
                 fetch_keys=args.auto_key_retrieve, reuse=args.repo or "", system_repo=system_repo(args)
             ),
             args.remove,
+            args.rebuild_all,
         ),
     ),
     Command(

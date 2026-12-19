@@ -349,6 +349,10 @@ def test_upgrades(tmp_path: Path) -> None:
     selected, ignore = build.upgrades(checkout, in_repo, installed)
     assert sorted(selected) == ["local/rework", "ours", "overrides/fwupd", "overrides/ghidra"]
     assert sorted(ignore) == ["current", "fwupd", "ghidra", "notinstalled", "old", "ours", "rework"]
+    # A rebuild takes every one of ours the repository has, current ones included, and still the
+    # overrides and reworks newer than what they replace
+    selected, _ = build.upgrades(checkout, in_repo, installed, rebuild=True)
+    assert sorted(selected) == ["current", "local/rework", "ours", "overrides/fwupd", "overrides/ghidra"]
 
 
 def test_misplaced(tmp_path: Path) -> None:

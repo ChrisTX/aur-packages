@@ -1312,14 +1312,14 @@ def newer(version: str, than: str) -> bool:
 
 
 def upgrades(
-    checkout: Checkout, in_repo: dict[str, str], installed: dict[str, str]
+    checkout: Checkout, in_repo: dict[str, str], installed: dict[str, str], rebuild: bool = False
 ) -> tuple[list[str], list[str]]:
     """The folders sysupgrade builds, and the names of all our packages, which aur sync leaves out.
 
-    Ours with a newer version here than the aurutils repository has; and one of overrides/ or local/
-    with a newer version than the installed package it replaces, which isn't in the repository yet:
-    an override replaces Arch Linux's package, a package of local/ the AUR's (a rework of it), which
-    sysupgrade would never build otherwise.
+    Ours with a newer version here than the aurutils repository has (with rebuild, every one the
+    repository has); and one of overrides/ or local/ with a newer version than the installed package
+    it replaces, which isn't in the repository yet: an override replaces Arch Linux's package, a
+    package of local/ the AUR's (a rework of it), which sysupgrade would never build otherwise.
     """
     selected, ignore = [], []
     for folder in checkout.package_dirs():
@@ -1334,7 +1334,7 @@ def upgrades(
                 current, where = installed[name], "installed"
             else:
                 continue
-            if newer(version, current):
+            if (rebuild and where == "repository") or newer(version, current):
                 print(f"{folder}: {current} ({where}) -> {version}", file=sys.stderr)
                 selected.append(folder)
                 break
@@ -1393,14 +1393,20 @@ def run_sysupgrade(
     sync_options: Sequence[str],
     settings: Build | None = None,
     remove: bool = False,
+    rebuild: bool = False,
 ) -> int:
-    """aur sync -u with our packages first.
+    """aur sync -u with our packages first, or with rebuild aur sync --rebuild-all.
 
     Ours (top level, local/, overrides/) that are in the aurutils repository with a newer version here,
     and overrides newer than the installed package they replace, are built and added (build --add),
     then aur sync -u updates the rest, leaving all of ours out, which it would replace with the AUR's;
     both sign as build --add decides, and with remove delete the files of the versions they
     replace (repo-add -R, aur sync -R), and then all package files the database doesn't list.
+
+    With rebuild, all of ours the repository has are built, and aur sync --rebuild-all rebuilds the
+    rest: the AUR's versions of ours, which it would otherwise check the dependencies of, stay out.
+    Ours take their dependencies from the repository only with --system-repo then, as its files may
+    be what is broken.
     """
     require("sysupgrade", [("aur", "aurutils")])
     system = SystemRepo.find()
@@ -1423,17 +1429,22 @@ def run_sysupgrade(
         problems = [f"couldn't compare local/ and overrides/ with what they replace: {error}"]
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
-    selected, ignore = upgrades(checkout, in_repo, installed)
+    selected, ignore = upgrades(checkout, in_repo, installed, rebuild)
+    settings = settings or Build()
+    if rebuild and settings.system_repo is None:
+        settings.system_repo = False
     if selected:
-        settings = settings or Build()
         settings.add, settings.signing, settings.remove = True, signing, remove
         status = run_build(checkout, selected, settings)
         if status:
             return status
+    elif rebuild:
+        print(f"None of our packages is in {system.name}", file=sys.stderr)
     else:
         print(f"Our packages in {system.name} are up to date", file=sys.stderr)
-    command = ["aur", "sync", "--database", system.name, "--upgrades", "--ignore", ",".join(ignore)]
-    if settings and settings.fetch_keys:
+    command = ["aur", "sync", "--database", system.name, "--rebuild-all" if rebuild else "--upgrades"]
+    command += ["--ignore", ",".join(ignore)]
+    if settings.fetch_keys:
         command.append("--auto-key-retrieve")
     elif not {"-K", "--auto-key-retrieve", "--autokeyretrieve"} & set(sync_options):
         # Its keys before it builds anything, in the keyring of its makepkg, the builder's own

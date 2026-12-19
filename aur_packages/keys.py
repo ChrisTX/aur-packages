@@ -166,7 +166,7 @@ def prepare(folders: Iterable[Path], home: Path | None, fetch: bool) -> None:
 def aur_queue(names: Sequence[str], options: Sequence[str] = ()) -> list[Path]:
     """The folders of the packages aur sync would build for names, with their AUR dependencies,
     fetched by it without building (--no-build)."""
-    if not names and "--upgrades" not in options:
+    if not names and not {"--upgrades", "--rebuild-all"} & set(options):
         return []
     result = subprocess.run(
         ["aur", "sync", "--no-build", "--no-view", "--noconfirm", *options, *names],
