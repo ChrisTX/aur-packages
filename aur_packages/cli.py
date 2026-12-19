@@ -9,7 +9,20 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aur_packages import aur, build, checks, hooks, keys, local, overrides, pins, tray, updates, upstream
+from aur_packages import (
+    aur,
+    build,
+    checks,
+    hooks,
+    keys,
+    local,
+    overrides,
+    pins,
+    tray,
+    unneeded,
+    updates,
+    upstream,
+)
 from aur_packages.repo import BUILD_TEMPLATES, Checkout, SelectionError
 from aur_packages.tools import MissingTools
 
@@ -447,6 +460,21 @@ for _command in (
         ),
     ),
     Command(
+        "unneeded",
+        "[--remove]",
+        "The packages of the system's aurutils repository that nothing needs any more: neither "
+        "installed, nor a dependency of a needed package, to run or to build (depends, makedepends, "
+        "checkdepends, by name or by what it provides), nor of the pkgbase of a needed package: a "
+        "split package's others and its debug package, which every build of it adds again. E.g. the "
+        "dependencies of an uninstalled package, with their debug packages. An installed debug "
+        "package (makepkg's, not one only called like one, e.g. java-debug) keeps only itself.\n\n"
+        "With --remove, they're removed from the repository (repo-add's lock, repo-remove -R), signed "
+        "like the database, with their files.",
+        brief="Find the packages of the aurutils repository nothing needs",
+        options=(Option(("--remove",), "remove them from the repository, with their files"),),
+        run=lambda checkout, args: unneeded.run_unneeded(args.remove),
+    ),
+    Command(
         "sync",
         "",
         "Copy templates/package into the packages and write the configuration at the top level, or "
@@ -775,7 +803,7 @@ GROUPS = (
     ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),
     ("Packages outside the AUR", ("local", "overrides")),
     ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
-    ("Building and installing", ("build", "sysupgrade")),
+    ("Building and installing", ("build", "sysupgrade", "unneeded")),
     (
         "Checks and git hooks",
         (
