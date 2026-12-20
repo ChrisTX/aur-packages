@@ -1,5 +1,9 @@
 """The repo commands, on a repository in a temporary folder."""
 
+import io
+import re
+import subprocess
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -75,3 +79,59 @@ def test_autoremove_signs_a_signed_database(
     assert repos.run_mark(["app"], True) == 0
     assert repos.run_autoremove(dry_run=False) == 0
     assert signed == [".tmp.aur.db.tar.zst", ".tmp.aur.files.tar.zst"]
+
+
+def test_publish_and_the_grace_period(
+    system: build.SystemRepo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert repos.run_publish("ftp://nope", None, None, False) == 2
+    assert repos.run_publish("https://repo.example.org/aur/", 2, "nginx", False) == 0
+    out, err = capsys.readouterr()
+    assert "location /aur/ {" in out and f"alias {system.root}/;" in out
+    assert "isn't signed" in err
+    assert (system.root / "aur.conf").read_text() == (
+        "[aur]\nSigLevel = Required\nServer = https://repo.example.org/aur\n"
+    )
+    state = RepoState.load("aur")
+    assert state.published and state.grace == 2 * 3600
+    # Served: a removed package's file stays for clients with the database they synced last
+    assert system.remove(["orphan"], signing=False) == ["orphan"]
+    orphan = system.root / "orphan-1-1-x86_64.pkg.tar.zst"
+    assert orphan.exists()
+    assert "orphan-1-1-x86_64.pkg.tar.zst" in RepoState.load("aur").unlisted
+    # Within the grace period clean keeps it, after it the file goes
+    assert system.remove_unlisted() == []
+    state = RepoState.load("aur")
+    state.unlisted["orphan-1-1-x86_64.pkg.tar.zst"] -= 3 * 3600
+    state.save()
+    assert system.remove_unlisted() == [orphan]
+    assert RepoState.load("aur").unlisted == {}
+
+
+def test_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    # A key of a keyring of its own, never the user's
+    home = tmp_path / "gnupg"
+    home.mkdir(mode=0o700)
+    gpg = ["gpg", "--homedir", str(home), "--batch", "--passphrase", ""]
+    subprocess.run(
+        [*gpg, "--quick-gen-key", "repo@example.org", "ed25519", "sign", "never"],
+        check=True,
+        capture_output=True,
+    )
+    armoured = subprocess.run(
+        [*gpg, "--export", "--armor"], check=True, capture_output=True, text=True
+    ).stdout
+    listing = subprocess.run(
+        [*gpg, "--with-colons", "--list-keys"], check=True, capture_output=True, text=True
+    ).stdout
+    # The first 40 hexadecimal digits of the listing: the primary key's fingerprint (its key ID has 16)
+    match = re.search(r":([0-9A-F]{40}):", listing)
+    assert match
+    fingerprint = match[1]
+
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(armoured.encode()))
+    assert repos.run_use("aur", "https://repo.example.org/aur", "0" * 40, dry_run=True) == 1
+    assert "not 0000" in capsys.readouterr().err
+    assert repos.run_use("aur", "https://repo.example.org/aur", fingerprint.lower(), dry_run=True) == 0
+    assert "Server = https://repo.example.org/aur" in capsys.readouterr().out
+    assert repos.run_use("", "https://x", fingerprint, dry_run=True) == 2

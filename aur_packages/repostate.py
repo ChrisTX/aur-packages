@@ -34,6 +34,11 @@ class RepoState:
     explicit: set[str] = field(default_factory=set)
     reviewed: dict[str, str] = field(default_factory=dict)
     vcs: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Served to other machines (repo publish): its URL and the grace period, in hours, before the
+    # files of removed or replaced packages go, as clients use the database they synced last
+    publish: dict[str, Any] = field(default_factory=dict)
+    # The files the database stopped listing, with when, for the grace period
+    unlisted: dict[str, float] = field(default_factory=dict)
 
     @classmethod
     def load(cls, repository: str) -> RepoState:
@@ -47,6 +52,8 @@ class RepoState:
             explicit=set(data.get("explicit", [])),
             reviewed=dict(data.get("reviewed", {})),
             vcs={base: dict(sources) for base, sources in data.get("vcs", {}).items()},
+            publish=dict(data.get("publish", {})),
+            unlisted={name: float(when) for name, when in data.get("unlisted", {}).items()},
         )
 
     @property
@@ -57,10 +64,26 @@ class RepoState:
     def save(self) -> None:
         """Replace the state file in one step."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {"explicit": sorted(self.explicit), "reviewed": self.reviewed, "vcs": self.vcs}
+        data = {
+            "explicit": sorted(self.explicit),
+            "reviewed": self.reviewed,
+            "vcs": self.vcs,
+            "publish": self.publish,
+            "unlisted": self.unlisted,
+        }
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, prefix=".state.", delete=False) as file:
             file.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
         os.replace(file.name, self.path)
+
+    @property
+    def published(self) -> bool:
+        """Whether the repository is served to other machines (repo publish)."""
+        return bool(self.publish.get("url"))
+
+    @property
+    def grace(self) -> float:
+        """The grace period of a served repository, in seconds (default a day), none otherwise."""
+        return float(self.publish.get("grace", 24)) * 3600 if self.published else 0.0
 
     def mark_explicit(self, names: Iterable[str]) -> None:
         """Mark packages as asked for (pacman -D --asexplicit)."""

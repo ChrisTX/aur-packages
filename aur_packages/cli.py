@@ -489,7 +489,7 @@ for _command in (
     ),
     Command(
         "repo",
-        "list|explicit|asdeps|autoremove|clean",
+        "list|explicit|asdeps|autoremove|publish|use|clean",
         "The explicit packages of the system's aurutils repository, like pacman's install reasons: a "
         "package is explicit when asked for, else only needed by others, and autoremove takes out "
         "what no explicit package needs, to run or to build, as unneeded does from the installed "
@@ -539,6 +539,44 @@ for _command in (
                 brief="Remove the packages nothing explicit needs",
                 options=(DRY_RUN,),
                 run=lambda c, a: repos.run_autoremove(a.dry_run),
+            ),
+            Command(
+                "publish",
+                "--url URL [--grace HOURS] [--web nginx|caddy [--install]]",
+                "Serve the repository to other machines at URL: records it, writes the public key of "
+                "its signing key (REPO.asc) and the pacman.conf section of its clients (REPO.conf) "
+                "next to its database, and from then on keeps the files of removed or replaced "
+                "packages for the grace period (default 24 hours), which repo clean honours, as "
+                "clients use the database they synced last. --web prints a snippet of that web "
+                "server's configuration for the folder, --install writes it to its snippets folder "
+                "as root, for its configuration to include; neither changes the configuration itself.",
+                brief="Serve the repository to other machines",
+                options=(
+                    Option(("--url",), "the URL the repository is served at", "URL"),
+                    Option(("--grace",), "hours before unlisted files go", "HOURS"),
+                    Option(("--web",), "the web server of the snippet", "SERVER", ("nginx", "caddy")),
+                    Option(("--install",), "write the snippet as root instead of printing it"),
+                ),
+                run=lambda c, a: repos.run_publish(
+                    a.url or "", float(a.grace) if a.grace else None, a.web, a.install
+                ),
+            ),
+            Command(
+                "use",
+                "--name NAME --url URL --fingerprint FINGERPRINT [-n]",
+                "Use a repository served elsewhere on this host: fetches its key (URL/NAME.asc), "
+                "checks it against the full fingerprint given out of band, adds it to pacman's keyring "
+                "and signs it locally, and writes its section (SigLevel = Required) to "
+                "/etc/pacman.d/pkgkiln-NAME.conf, as root, for an Include line in pacman.conf. -n "
+                "checks the key and shows what it would do. Run it as the user that installs packages.",
+                brief="Use a served repository on this host",
+                options=(
+                    Option(("--name",), "the repository's name", "NAME"),
+                    Option(("--url",), "the URL it is served at", "URL"),
+                    Option(("--fingerprint",), "its signing key's full fingerprint", "FINGERPRINT"),
+                    DRY_RUN,
+                ),
+                run=lambda c, a: repos.run_use(a.name or "", a.url or "", a.fingerprint or "", a.dry_run),
             ),
             Command(
                 "clean",

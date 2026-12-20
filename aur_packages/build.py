@@ -827,9 +827,8 @@ class SystemRepo:
                 if added and filename and filename != target.name:
                     replaced.append(filename)
             database.write(signing_module.sign if signing else None)
-            for filename in replaced if remove else []:
-                for path in (self.root / filename, self.root / f"{filename}.sig"):
-                    path.unlink(missing_ok=True)
+            if remove:
+                self.drop_files(replaced)
         print(
             f"Added {len(copied)} files to {self.name} ({self.root}), pacman -Syu installs them",
             file=sys.stderr,
@@ -847,11 +846,27 @@ class SystemRepo:
                 if (package := database.remove(name)) is not None:
                     removed.append(name)
                     if filename := package.field("FILENAME"):
-                        files += [self.root / filename, self.root / f"{filename}.sig"]
+                        files.append(filename)
             database.write(signing_module.sign if signing else None)
-            for path in files:
-                path.unlink(missing_ok=True)
+            self.drop_files(files)
         return removed
+
+    def drop_files(self, filenames: Sequence[str]) -> None:
+        """Delete the files (and signatures) of packages the database no longer lists, or with a
+        served repository (repo publish) record them for repo clean, which deletes them after the
+        grace period: clients use the database they synced last, and would get 404s otherwise."""
+        from aur_packages.repostate import RepoState  # here: repostate imports this module
+
+        state = RepoState.load(self.name)
+        if state.published:
+            now = time.time()
+            for filename in filenames:
+                state.unlisted.setdefault(filename, now)
+            state.save()
+            return
+        for filename in filenames:
+            for path in (self.root / filename, self.root / f"{filename}.sig"):
+                path.unlink(missing_ok=True)
 
     @contextmanager
     def locked(self, wait: float = 3, attempts: int = 200) -> Iterator[None]:
@@ -870,20 +885,34 @@ class SystemRepo:
         Under repo-add's lock, and only files older than the database: an add copies a package into
         the folder before repo-add lists it, which a build running meanwhile may be about to do.
         """
+        from aur_packages.repostate import RepoState  # here: repostate imports this module
+
+        state = RepoState.load(self.name)
+        now = time.time()
         removed = []
         with self.locked():
             listed = repo_filenames(self.db)
             database_time = self.db.stat().st_mtime
+            # A served repository's files go once they've been unlisted for its grace period
+            for name in [name for name in state.unlisted if name in listed]:
+                del state.unlisted[name]
             signatures = [file.with_suffix("") for file in self.root.glob("*.pkg.tar*.sig")]
             for file in sorted(
                 {*package_files(self.root), *(s for s in signatures if PACKAGE_FILE.match(s.name))}
             ):
                 if file.name in listed:
                     continue
+                if state.published:
+                    since = state.unlisted.setdefault(file.name, now)
+                    if now - since < state.grace:
+                        continue
+                    del state.unlisted[file.name]
                 for path in (file, Path(f"{file}.sig")):
                     if path.exists() and path.stat().st_mtime < database_time:
                         path.unlink()
                         removed.append(path)
+            if state.published:
+                state.save()
         if removed:
             print(
                 f"Removed {len(removed)} files of {self.name} that its database doesn't list: "
