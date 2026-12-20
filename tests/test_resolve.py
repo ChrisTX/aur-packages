@@ -16,8 +16,8 @@ SRCINFO = {
 }
 
 
-@pytest.fixture
-def chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> registries.Registries:
+def make_chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> registries.Registries:
+    """This checkout's packages app and lib, before the AUR's aurdep and prov (through a fake RPC)."""
     for folder, text in SRCINFO.items():
         (tmp_path / folder).mkdir()
         (tmp_path / folder / "PKGBUILD").write_text("")
@@ -41,6 +41,11 @@ def chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> registries.Registr
     monkeypatch.setattr(aurweb, "call", call)
     monkeypatch.setattr(registries, "carch", lambda: "x86_64")
     return registries.Registries.default(Checkout(tmp_path, tmp_path))
+
+
+@pytest.fixture
+def chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> registries.Registries:
+    return make_chain(tmp_path, monkeypatch)
 
 
 def system(dependency: str) -> str | None:

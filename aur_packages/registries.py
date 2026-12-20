@@ -179,6 +179,10 @@ class Registries:
             found.update(registry.lookup(rest))
         return found
 
+    def local_packages(self) -> list[Candidate]:
+        """Every package of the local registries (the AUR can't be listed so)."""
+        return [c for r in self.registries if isinstance(r, LocalRegistry) for c in r.index().values()]
+
     def providers(self, name: str) -> list[Candidate]:
         """The packages that provide a name, from the first registry that has any."""
         for registry in self.registries:

@@ -17,6 +17,7 @@ from aur_packages import (
     hooks,
     keys,
     local,
+    lookup,
     overrides,
     pins,
     reinstall,
@@ -589,6 +590,43 @@ for _command in (
         ),
     ),
     Command(
+        "info",
+        "PACKAGE...",
+        "Show packages from the registry they resolve to: this checkout first, then the AUR "
+        "(docs/design/library.md), with their versions, dependencies and, for the AUR's, maintainer "
+        "and votes; and the package of the same name a registry before it shadows.",
+        brief="Show packages from the registries",
+        arguments="packages",
+        run=lambda c, a: lookup.run_info(c, a.arguments),
+    ),
+    Command(
+        "depends",
+        "[--reverse|--graph] PACKAGE...",
+        "The plan to build packages: their pkgbases and those of what they need, to run or to build, "
+        "in build order, each with its registry, then (on stderr) what the system's sync "
+        "repositories satisfy, through pyalpm, our local repositories apart, and what nothing "
+        "satisfies. --graph prints the graph as DOT; --reverse the packages of this checkout that "
+        "need them.",
+        brief="Show what building packages needs, in order",
+        options=(
+            Option(("--reverse",), "the packages of this checkout that need them"),
+            Option(("--graph",), "the graph, as DOT"),
+        ),
+        arguments="packages",
+        run=lambda c, a: lookup.run_depends(c, a.arguments, a.graph, a.reverse),
+    ),
+    Command(
+        "fetch",
+        "PACKAGE...",
+        "Fetch the AUR's git repositories of packages into $XDG_DATA_HOME/pkgkiln/aur/<pkgbase>, "
+        "where they stay for the diffs of a review: cloned, or fetched (not merged) if there; with "
+        "AUR_FETCH_USE_MIRROR=1 from the AUR's mirror on GitHub, as aur fetch. A package of this "
+        "checkout is where it is, which it prints.",
+        brief="Fetch the AUR's repositories of packages",
+        arguments="packages",
+        run=lambda c, a: lookup.run_fetch(c, a.arguments),
+    ),
+    Command(
         "reinstall",
         "[-n]",
         "Reinstall the installed packages that the system's aurutils repository has a newer build "
@@ -949,7 +987,10 @@ GROUPS = (
     ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),
     ("Packages outside the AUR", ("local", "overrides")),
     ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
-    ("Building and installing", ("build", "sysupgrade", "reinstall", "repo", "unneeded", "aur-status")),
+    (
+        "Building and installing",
+        ("build", "sysupgrade", "reinstall", "repo", "unneeded", "aur-status", "info", "depends", "fetch"),
+    ),
     (
         "Checks and git hooks",
         (
