@@ -12,6 +12,7 @@ from pathlib import Path
 from aur_packages import (
     aur,
     aurstatus,
+    aurweb,
     build,
     checks,
     hooks,
@@ -22,6 +23,7 @@ from aur_packages import (
     pins,
     reinstall,
     repos,
+    search,
     tray,
     unneeded,
     updates,
@@ -590,6 +592,22 @@ for _command in (
         ),
     ),
     Command(
+        "search",
+        "[--by FIELD] TERM...",
+        "Search everywhere a package can come from, in one list: Arch Linux's repositories as "
+        "pacman.conf lists them (through pyalpm, as pacman -Ss), our local repositories apart; this "
+        "checkout's packages; and the AUR. Each result says where it's from and its version, whether "
+        "it's installed and whether the aurutils repository has it; a package of ours that the AUR "
+        "has as well, with the AUR's version and status, and an AUR package that Arch has as well, "
+        "with where. Terms are regular expressions, all of which have to match the name or the "
+        "description; --by searches the AUR by another field (maintainer, depends, provides, …) "
+        "only.",
+        brief="Search Arch's repositories, ours and the AUR",
+        options=(Option(("--by",), "the AUR's field to search by", "FIELD", aurweb.SEARCH_FIELDS),),
+        arguments="packages",
+        run=lambda c, a: search.run_search(c, a.arguments, a.by),
+    ),
+    Command(
         "info",
         "PACKAGE...",
         "Show packages from the registry they resolve to: this checkout first, then the AUR "
@@ -989,7 +1007,18 @@ GROUPS = (
     ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
     (
         "Building and installing",
-        ("build", "sysupgrade", "reinstall", "repo", "unneeded", "aur-status", "info", "depends", "fetch"),
+        (
+            "build",
+            "sysupgrade",
+            "reinstall",
+            "repo",
+            "unneeded",
+            "aur-status",
+            "search",
+            "info",
+            "depends",
+            "fetch",
+        ),
     ),
     (
         "Checks and git hooks",

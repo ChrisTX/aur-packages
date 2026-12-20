@@ -12,7 +12,7 @@ SRCINFO = {
     # app (ours) needs lib (ours) at least 2, virtual (only the AUR provides it) and glibc (Arch's)
     "app": "pkgbase = app\n\tpkgver = 1\n\tpkgrel = 1\n\tdepends = lib>=2\n\tdepends = virtual\n"
     "\tdepends = glibc\n\tmakedepends = cmake\n\tcheckdepends = bats\n\npkgname = app\n",
-    "lib": "pkgbase = lib\n\tpkgver = 2.1\n\tpkgrel = 1\n\tdepends = aurdep\n\npkgname = lib\n",
+    "lib": "pkgbase = lib\n\tpkgver = 2.1\n\tpkgrel = 1\n\tpkgdesc = lib\n\tdepends = aurdep\n\npkgname = lib\n",
 }
 
 
