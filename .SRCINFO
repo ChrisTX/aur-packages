@@ -1,11 +1,15 @@
 pkgbase = pkgkiln-git
 	pkgdesc = Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages
-	pkgver = 0.1.0.dev0.r2501.geab4e49
+	pkgver = 0.1.0.dev0.r2502.g8e444a1
 	pkgrel = 1
 	url = https://github.com/ChrisTX/aur-packages
 	arch = any
 	license = 0BSD
+	checkdepends = groff
+	checkdepends = python-gobject
 	checkdepends = python-pytest
+	checkdepends = shfmt
+	checkdepends = typos
 	makedepends = git
 	makedepends = python-build
 	makedepends = python-installer
