@@ -60,6 +60,14 @@ def test_install_and_remove(tmp_path: Path) -> None:
     assert {path.name for path in folder.iterdir()} == {"other.1"}
 
 
+def test_install_into_a_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # install --dir, for a package: the pages, without man-db's index, which is the system's
+    monkeypatch.setattr(manpage, "update_index", lambda folder: pytest.fail("indexed"))
+    folder = tmp_path / "pkg" / "usr" / "share" / "man" / "man1"
+    assert manpage.run_install(folder) == 0
+    assert {path.name for path in folder.iterdir()} == set(manpage.pages())
+
+
 def test_help_man(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

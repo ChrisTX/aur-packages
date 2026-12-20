@@ -118,12 +118,12 @@ COMPLETION_FILES = {
 }
 
 
-def manpage_command(name: str) -> int:
+def manpage_command(name: str, folder: Path | None = None) -> int:
     """Run a command of the man pages; their module imports this one, so it's imported here."""
     from aur_packages import manpage
 
-    run: Callable[[], int] = getattr(manpage, name)
-    return run()
+    run: Callable[[Path | None], int] = getattr(manpage, name)
+    return run(folder)
 
 
 def run_completion(checkout: Checkout, args: argparse.Namespace) -> int:
@@ -786,9 +786,11 @@ for _command in (
             Command(
                 "install",
                 "",
-                "Install the man pages, replacing those of an earlier install",
+                "Install the man pages, replacing those of an earlier install. --dir writes them "
+                "into a folder instead, without man-db's index, e.g. man1 of a package",
                 brief="Install the man pages",
-                run=lambda c, a: manpage_command("run_install"),
+                options=(Option(("--dir",), "write them into DIR instead", "DIR", "dirs"),),
+                run=lambda c, a: manpage_command("run_install", c.cwd / a.dir if a.dir else None),
             ),
             Command(
                 "remove",

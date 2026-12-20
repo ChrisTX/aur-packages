@@ -145,7 +145,9 @@ def update_index(folder: Path) -> None:
 
 def run_install(folder: Path | None = None) -> int:
     """Write the pages, replacing those of an earlier install and removing those of commands that
-    are gone."""
+    are gone. Into a folder given (install --dir, for a package) without man-db's index, which
+    belongs to the system's man-db then."""
+    index = folder is None
     folder = folder or man_dir()
     folder.mkdir(parents=True, exist_ok=True)
     wanted = pages()
@@ -154,6 +156,9 @@ def run_install(folder: Path | None = None) -> int:
             stale.unlink()
     for name, page in wanted.items():
         (folder / name).write_text(page)
+    if not index:
+        print(f"Wrote {len(wanted)} man pages to {folder}", file=sys.stderr)
+        return 0
     update_index(folder)
     print(
         f"Installed {len(wanted)} man pages in {folder}: man aur-packages, man aur-packages-build, … "
