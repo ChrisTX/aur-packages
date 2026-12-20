@@ -56,6 +56,27 @@ def findings(
     return found
 
 
+def notes(checkout: Checkout) -> list[dict[str, str]]:
+    """The findings as notes of the tray's daily check, one per finding, with the package's page on the
+    AUR: their reference has the finding, so that dismissing one keeps it away only while it lasts,
+    not a later flag or version. Raises what finding the repository or asking the AUR raises."""
+    system = SystemRepo.find()
+    entries = read_database(system.db)
+    ours = our_names(checkout)
+    names = sorted({entry.base: name for name, entry in entries.items() if not entry.debug}.values())
+    found = findings(entries, ours, maintainers.aur_info([name for name in names if name not in ours]))
+    return [
+        {
+            "folder": base,
+            "reference": f"aur {note}",
+            "message": note,
+            "url": f"https://aur.archlinux.org/pkgbase/{base}",
+        }
+        for base, base_notes in found.items()
+        for note in base_notes
+    ]
+
+
 def run_aur_status(
     checkout: Checkout, aur_info: Callable[[list[str]], dict[str, dict[str, Any]]] = maintainers.aur_info
 ) -> int:

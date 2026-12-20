@@ -15,6 +15,7 @@ https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/354
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -307,6 +308,7 @@ def summary(current: dict[str, Any]) -> list[str]:
     lines += [f"{n['folder']}: {n['message']}" for n in current.get("maintainers", [])]
     lines += [f"{n['folder']}: {n['reference']} {n['message']}" for n in current.get("upstream", [])]
     lines += [f"{n['folder']}: {n['message']}" for n in current.get("watches", [])]
+    lines += [f"{n['folder']}: {n['message']}" for n in current.get("aur", [])]
     if current["error"]:
         lines.append(f"Error: {current['error']}")
     return lines
@@ -340,6 +342,22 @@ def watch_notes(checkout: Checkout, previous: dict[str, Any]) -> list[dict[str, 
     return found if found is not None else previous.get("watches") or []
 
 
+def aur_notes(checkout: Checkout, previous: dict[str, Any]) -> list[dict[str, str]]:
+    """The notes of aur-status on the AUR's packages of the system's aurutils repository (see
+    aurstatus.notes): none without such a repository, those of the last check if the AUR couldn't be
+    asked."""
+    from aur_packages import aurstatus
+
+    if not shutil.which("aur"):
+        return []
+    try:
+        return aurstatus.notes(checkout)
+    except subprocess.CalledProcessError:
+        return []  # no aurutils repository: aur repo --status fails
+    except Exception:  # noqa: BLE001 (the AUR unreachable, whatever the error)
+        return previous.get("aur") or []
+
+
 def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> int:
     """Check like updates, and write the result to the state file the tray shows.
 
@@ -367,6 +385,7 @@ def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> in
             current["maintainers"] = previous.get("maintainers") or []
         current["upstream"] = upstream_notes(checkout, path.parent, previous)
         current["watches"] = watch_notes(checkout, previous)
+        current["aur"] = aur_notes(checkout, previous)
         # Only one retry is pending, the one for the packages that wait now
         if schedule:
             subprocess.run(

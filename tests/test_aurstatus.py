@@ -1,8 +1,13 @@
 """The AUR's packages of the aurutils repository that need a look."""
 
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any
 
-from aur_packages import aurstatus, unneeded
+import pytest
+
+from aur_packages import aurstatus, build, maintainers, tray_icon, unneeded, updates
 
 
 def desc(name: str, version: str = "1-1", base: str | None = None, text: str = "") -> str:
@@ -50,3 +55,54 @@ def test_findings() -> None:
         "orphan": ["orphaned"],
         "split": ["orphaned", "flagged out of date since 2026-07-19"],
     }
+
+
+def test_notes(monkeypatch: pytest.MonkeyPatch) -> None:
+    # One note per finding, its reference with the finding, so that a dismissed one comes back when
+    # it changes (flagged again, a newer version)
+    entries = {e.name: e for e in map(unneeded.parse_desc, [desc("orphan"), desc("fine")])}
+    system = type("System", (), {"db": Path("/nonexistent")})()
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls: system))
+    monkeypatch.setattr(aurstatus, "read_database", lambda db: entries)
+    monkeypatch.setattr(aurstatus, "our_names", lambda checkout: set())
+    info = {"orphan": aur(maintainer=None, out_of_date=1784443203), "fine": aur()}
+    monkeypatch.setattr(maintainers, "aur_info", lambda names: info)
+    found = aurstatus.notes(None)  # type: ignore[arg-type]
+    assert found == [
+        {
+            "folder": "orphan",
+            "reference": "aur orphaned",
+            "message": "orphaned",
+            "url": "https://aur.archlinux.org/pkgbase/orphan",
+        },
+        {
+            "folder": "orphan",
+            "reference": "aur flagged out of date since 2026-07-19",
+            "message": "flagged out of date since 2026-07-19",
+            "url": "https://aur.archlinux.org/pkgbase/orphan",
+        },
+    ]
+    # The tray shows them as package and finding
+    assert tray_icon.note_line(found[0]) == "orphan: orphaned"
+
+
+def test_aur_notes_of_the_daily_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    previous = {"aur": [{"folder": "x", "reference": "aur orphaned", "message": "orphaned"}]}
+    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/aur")
+
+    def unreachable(checkout: Any) -> list[dict[str, str]]:
+        raise OSError("no network")
+
+    # The AUR unreachable: the notes of the last check
+    monkeypatch.setattr(aurstatus, "notes", unreachable)
+    assert updates.aur_notes(None, previous) == previous["aur"]  # type: ignore[arg-type]
+
+    def no_repository(checkout: Any) -> list[dict[str, str]]:
+        raise subprocess.CalledProcessError(1, ["aur", "repo", "--status"])
+
+    # No aurutils repository: none
+    monkeypatch.setattr(aurstatus, "notes", no_repository)
+    assert updates.aur_notes(None, previous) == []  # type: ignore[arg-type]
+    # No aurutils at all: none
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert updates.aur_notes(None, previous) == []  # type: ignore[arg-type]

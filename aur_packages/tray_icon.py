@@ -40,6 +40,7 @@ NOTIFIED_FILE = STATE_DIR / "tray-notified.json"
 NOTIFIED_UPSTREAM_FILE = STATE_DIR / "tray-notified-upstream.json"
 # The same for the notes of the watches (watches.toml): something the packages wait for exists
 NOTIFIED_WATCHES_FILE = STATE_DIR / "tray-notified-watches.json"
+NOTIFIED_AUR_FILE = STATE_DIR / "tray-notified-aur.json"
 DISMISSED_FILE = STATE_DIR / "tray-dismissed.json"
 
 WATCHER = "org.kde.StatusNotifierWatcher"
@@ -178,8 +179,10 @@ def note_key(note: dict[str, Any]) -> str:
 
 
 def note_line(note: dict[str, Any]) -> str:
-    """A note on upstream or of a watch as a line: its package, its reference for upstream's, its message."""
-    reference = "" if str(note.get("reference", "")).startswith("archpkg ") else f"{note.get('reference')} "
+    """A note on upstream, of a watch or of aur-status as a line: its package, its reference for
+    upstream's, its message."""
+    plain = str(note.get("reference", "")).startswith(("archpkg ", "aur "))
+    reference = "" if plain else f"{note.get('reference')} "
     return f"{note['folder']}: {reference}{note['message']}"
 
 
@@ -463,6 +466,8 @@ class Tray(Gio.Application):  # type: ignore[misc]
             self.notify_notes(
                 "watches", NOTIFIED_WATCHES_FILE, "Awaited change has come", "awaited changes have come"
             )
+        if "aur" in self.state:
+            self.notify_notes("aur", NOTIFIED_AUR_FILE, "AUR package to look at", "AUR packages to look at")
         self.update()
         return bool(GLib.SOURCE_REMOVE)
 
@@ -479,6 +484,10 @@ class Tray(Gio.Application):  # type: ignore[misc]
     def watch_notes(self) -> list[dict[str, Any]]:
         """The notes of the watches that weren't dismissed in the menu."""
         return self.kept_notes("watches")
+
+    def aur_notes(self) -> list[dict[str, Any]]:
+        """The notes of aur-status that weren't dismissed in the menu."""
+        return self.kept_notes("aur")
 
     def dismiss(self, note: dict[str, Any]) -> None:
         dismissed = read_json(DISMISSED_FILE)
@@ -543,6 +552,8 @@ class Tray(Gio.Application):  # type: ignore[misc]
         lines += [note_line(n) for n in upstream]
         watched = self.watch_notes()
         lines += [note_line(n) for n in watched]
+        aur = self.aur_notes()
+        lines += [note_line(n) for n in aur]
         self.title = f"AUR packages: {summary.lower() if count else summary}"
         self.tooltip = "\n".join(lines)
         self.icon = ICON_UPDATES if count else ICON_UP_TO_DATE
@@ -550,7 +561,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             self.emit(ITEM_PATH, ITEM, signal)
         # Passive puts the icon into the tray's overflow; never NeedsAttention. Notes on the maintainers
         # want something done as well, e.g. moving a package adopted on the AUR out of local/
-        status = "Active" if count or notes or upstream or watched else "Passive"
+        status = "Active" if count or notes or upstream or watched or aur else "Passive"
         if status != self.status:
             self.status = status
             self.emit(ITEM_PATH, ITEM, "NewStatus", GLib.Variant("(s)", (status,)))
@@ -614,6 +625,15 @@ class Tray(Gio.Application):  # type: ignore[misc]
                     children=[self.upstream_item(note) for note in watched],
                 )
             )
+        aur = self.aur_notes()
+        if aur:
+            count = len(aur)
+            items.append(
+                MenuItem(
+                    f"{count} AUR package{'s' if count != 1 else ''} to look at",
+                    children=[self.upstream_item(note, "the AUR's page") for note in aur],
+                )
+            )
         items += [
             MenuItem(separator=True),
             MenuItem("Check now", self.on_check, enabled=not self.checking),
@@ -651,13 +671,14 @@ class Tray(Gio.Application):  # type: ignore[misc]
             ],
         )
 
-    def upstream_item(self, note: dict[str, Any]) -> MenuItem:
-        """A note on an upstream pull request or of a watch, with its page and dismissing it."""
+    def upstream_item(self, note: dict[str, Any], page: str = "") -> MenuItem:
+        """A note on an upstream pull request, of a watch or of aur-status, with its page (by its
+        reference, or page) and dismissing it."""
         url = str(note.get("url", ""))
         return MenuItem(
             shorten(note_line(note)),
             children=[
-                MenuItem(f"Open {note['reference']}", lambda: open_uri(url), enabled=bool(url)),
+                MenuItem(f"Open {page or note['reference']}", lambda: open_uri(url), enabled=bool(url)),
                 MenuItem("Dismiss", lambda: self.dismiss(note)),
             ],
         )
