@@ -93,6 +93,7 @@ def test_quoting_findings(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.skipif(shutil.which("shfmt") is None, reason="needs shfmt")
 def test_environment_findings(tmp_path: Path) -> None:
     pkgbuild = tmp_path / "PKGBUILD"
     pkgbuild.write_text(
