@@ -1,0 +1,21 @@
+pkgbase = sqls
+	pkgdesc = Language Server Protocol implementation for SQL
+	pkgver = 0.2.48
+	pkgrel = 0.1
+	url = https://github.com/sqls-server/sqls
+	arch = i686
+	arch = pentium4
+	arch = x86_64
+	arch = armv7h
+	arch = aarch64
+	license = MIT
+	makedepends = go
+	depends = glibc
+	optdepends = mariadb-clients: for MySQL and MariaDB
+	optdepends = postgresql: for PostgreSQL
+	optdepends = sqlite: for SQLite
+	source = sqls-0.2.48.tar.gz::https://github.com/sqls-server/sqls/archive/v0.2.48.tar.gz
+	sha512sums = 7a994fd9d4f308d074255e81a0015bed84f295a2aabde3bc75435c5b081fcd4772500ecce86c2a986d7876e40f46fedad0ae9bed529f8fc3a44450dbf98f9d61
+	b2sums = c5df17fd30bd4f1f64438ef785aa5e06770bc09a33ecf35fe59be1a9a4e889b8a760e0378c6decde4f72247c28cbfa58472cf23d115c65f6006b8f8ae7c5ce8b
+
+pkgname = sqls
