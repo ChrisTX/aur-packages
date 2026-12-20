@@ -4,7 +4,7 @@
 
 pkgname=pkgkiln-git
 _repo=aur-packages
-pkgver=0.1.0.dev0.r2501.geab4e49
+pkgver=0.1.0.dev0.r2502.g8e444a1
 pkgrel=1
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
@@ -24,7 +24,15 @@ makedepends=(
   python-setuptools
   python-wheel
 )
-checkdepends=(python-pytest)
+# All of the tests' tools, so that none is skipped: groff renders the man pages, shfmt parses
+# PKGBUILDs (the environment check), typos checks commit messages, python-gobject is the tray's
+checkdepends=(
+  groff
+  python-gobject
+  python-pytest
+  shfmt
+  typos
+)
 optdepends=(
   'aurpublish: to pull and push packages of the AUR'
   'nvchecker: for updates, upgrade and the daily check'
