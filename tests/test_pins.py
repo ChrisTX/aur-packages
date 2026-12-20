@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from aur_packages import pins
+from aur_packages.plugins import dotnet
 from aur_packages.repo import Checkout
 from aur_packages.srcinfo import Srcinfo
 
@@ -27,19 +28,20 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Checkout:
     (tmp_path / "pins.toml").write_text(
         '[vmr]\nvmr = "runtime"\n\n[file]\nfile = { pin = "_sdk", url = "https://x/v{pkgver}", pattern = "a" }\n'
     )
+    (tmp_path / "pkgkiln.toml").write_text('[plugins]\nenabled = ["dotnet"]\n')
     package(tmp_path, "described", "2.2.r84.g5b0aa72", f"_commit={COMMIT}\n")
     package(tmp_path, "nuget", "1.0.0", f"_nugetid=Some.Package\n_commit={COMMIT}\n")
     package(tmp_path, "vmr", "10.0.14", f'_commit="{COMMIT}"\n')
     package(tmp_path, "file", "1.2.3", f"_sdk={COMMIT}\n")
     package(tmp_path, "unpinned", "1.0", "")
     monkeypatch.setattr(pins, "described_commit", lambda srcinfo, version: f"described {version}")
-    monkeypatch.setattr(pins, "nuget_commit", lambda package, pkgbuild, version: f"nuget {version}")
-    monkeypatch.setattr(pins, "vmr_commit", lambda version, path: f"vmr {version} {path}")
+    monkeypatch.setattr(dotnet, "nuget_commit", lambda package, pkgbuild, version: f"nuget {version}")
+    monkeypatch.setattr(dotnet, "vmr_commit", lambda version, path: f"vmr {version} {path}")
     monkeypatch.setattr(pins, "file_value", lambda url, pattern: f"file {url}")
-    monkeypatch.setattr(pins, "official_build_id", lambda package, pkgbuild, version: f"build {version}")
+    monkeypatch.setattr(dotnet, "official_build_id", lambda package, pkgbuild, version: f"build {version}")
     monkeypatch.setattr(pins, "submodule_commit", lambda repository, commit, path: f"sub {commit} {path}")
     monkeypatch.setattr(pins, "assets_commit", lambda repository, commit, path: f"assets {commit} {path}")
-    monkeypatch.setattr(pins, "vmr_global_json", lambda release, keys: f"global {release} {'/'.join(keys)}")
+    monkeypatch.setattr(dotnet, "vmr_global_json", lambda release, keys: f"global {release} {'/'.join(keys)}")
     return Checkout(tmp_path, tmp_path)
 
 
@@ -49,6 +51,14 @@ def test_resolve_pins_by_package(checkout: Checkout) -> None:
     assert pins.resolve_pins(checkout, "vmr") == [("_commit", "vmr 10.0.14 runtime")]
     assert pins.resolve_pins(checkout, "file") == [("_sdk", "file https://x/v1.2.3")]
     assert pins.resolve_pins(checkout, "unpinned") == []
+
+
+def test_without_the_dotnet_plugin(checkout: Checkout) -> None:
+    # The NuGet and VMR lookups are the .NET plugin's: without it, neither happens
+    (checkout.root / "pkgkiln.toml").unlink()
+    assert pins.resolve_pins(checkout, "nuget") == []
+    assert pins.resolve_pins(checkout, "vmr") == []
+    assert pins.resolve_pins(checkout, "described") == [("_commit", "described 2.2.r84.g5b0aa72")]
 
 
 def test_reading_the_pkgbuild(checkout: Checkout) -> None:
@@ -168,23 +178,23 @@ def test_release_pins_follow_the_selector(checkout: Checkout) -> None:
 
 
 def test_vmr_release() -> None:
-    assert pins.vmr_release("10.0.16.sdk116") == "10.0.116"
-    assert pins.vmr_release("11.0.0.sdk100") == "11.0.100"
-    assert pins.vmr_release("10.0.16") == ""
+    assert dotnet.vmr_release("10.0.16.sdk116") == "10.0.116"
+    assert dotnet.vmr_release("11.0.0.sdk100") == "11.0.100"
+    assert dotnet.vmr_release("10.0.16") == ""
 
 
 def test_official_build_id_from_a_file_version() -> None:
     # VS_FIXEDFILEINFO: signature, structure version, then the file version's high and low halves
     version = struct.pack("<IIII", 0xFEEF04BD, 0x10000, (1 << 16) | 6500, (26 << 16) | 55904)
     key = "VS_VERSION_INFO".encode("utf-16-le") + b"\0\0\0\0"
-    assert pins.file_version(b"PE\0\0 resources " + key + version + b" more") == (1, 6500, 26, 55904)
+    assert dotnet.file_version(b"PE\0\0 resources " + key + version + b" more") == (1, 6500, 26, 55904)
     # The signature's bytes elsewhere, e.g. in code (Microsoft.CodeAnalysis.dll), don't count
     stray = struct.pack("<IIII", 0xFEEF04BD, 0, (32 << 16) | 778, 28416 << 16)
-    assert pins.file_version(b"code " + stray + key + version) == (1, 6500, 26, 55904)
-    assert pins.file_version(b"code " + stray) is None
+    assert dotnet.file_version(b"code " + stray + key + version) == (1, 6500, 26, 55904)
+    assert dotnet.file_version(b"code " + stray) is None
     # Arcade: yy, and (mm * 50 + dd) * 100 + revision; older versions write the year as 126
-    assert pins.arcade_build_id((1, 6500, 26, 55904)) == "20261109.4"
-    assert pins.arcade_build_id((1, 1700, 26, 55411)) == "20261104.11"
-    assert pins.arcade_build_id((4, 900, 126, 11103)) == "20260211.3"
+    assert dotnet.arcade_build_id((1, 6500, 26, 55904)) == "20261109.4"
+    assert dotnet.arcade_build_id((1, 1700, 26, 55411)) == "20261104.11"
+    assert dotnet.arcade_build_id((4, 900, 126, 11103)) == "20260211.3"
     # Not a build id: a file version without Arcade's encoding
-    assert pins.arcade_build_id((1, 0, 0, 0)) == ""
+    assert dotnet.arcade_build_id((1, 0, 0, 0)) == ""

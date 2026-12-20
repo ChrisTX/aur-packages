@@ -4,18 +4,15 @@ pins (offline, the hook) checks that a _commit is the commit a pkgver like git d
 pins --online looks up what every pin should be, and --update rewrites the stale ones.
 """
 
-import io
 import re
-import struct
 import subprocess
 import sys
 import tomllib
-import zipfile
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from aur_packages import upstream
+from aur_packages import plugins, upstream
 from aur_packages.repo import Checkout
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.tools import require
@@ -73,95 +70,6 @@ def github_repository(srcinfo: Srcinfo) -> str:
     return ""
 
 
-def nuget_id(package: Path, pkgbuild: str) -> str:
-    """The package's NuGet id: _nugetid, else the first of _packages, else the .nvchecker.toml's
-    packageid."""
-    nuget_id = pin_value(package / "PKGBUILD", "_nugetid") or array_first(pkgbuild, "_packages")
-    nvchecker = package / ".nvchecker.toml"
-    if (
-        not nuget_id
-        and nvchecker.exists()
-        and (match := re.search(r"packageid:([^&\"]+)", nvchecker.read_text()))
-    ):
-        nuget_id = match[1]
-    return nuget_id
-
-
-def nupkg(nuget_id: str, version: str) -> bytes | None:
-    """A NuGet package from nuget.org, None if it can't be fetched."""
-    lower = nuget_id.lower()
-    return request(f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}/{lower}.{version}.nupkg")
-
-
-def nuget_commit(package: Path, pkgbuild: str, version: str) -> str:
-    """The upstream commit a version was published from, best effort: the repository commit of the
-    NuGet package's nuspec, by the package's NuGet id (nuget_id)."""
-    if not (nuget := nuget_id(package, pkgbuild)):
-        return ""
-    lower = nuget.lower()
-    # The flat container serves the nuspec on its own; else from the whole package
-    nuspec = request(f"https://api.nuget.org/v3-flatcontainer/{lower}/{version}/{lower}.nuspec")
-    if nuspec is None and (package_bytes := nupkg(nuget, version)) is not None:
-        try:
-            with zipfile.ZipFile(io.BytesIO(package_bytes)) as archive:
-                name = next((n for n in archive.namelist() if n.endswith(".nuspec")), None)
-                nuspec = archive.read(name) if name else None
-        except zipfile.BadZipFile:
-            nuspec = None
-    match = re.search(r'commit="([0-9a-f]{40})"', (nuspec or b"").decode(errors="replace"), re.IGNORECASE)
-    return match[1] if match else ""
-
-
-def file_version(assembly: bytes) -> tuple[int, int, int, int] | None:
-    """The file version of a PE file, from the VS_FIXEDFILEINFO of its version resource: the key
-    VS_VERSION_INFO (UTF-16), then, aligned, the signature 0xFEEF04BD, the structure's version and the
-    file version. Only after the key, as the signature's bytes can occur anywhere in code or data."""
-    key = "VS_VERSION_INFO".encode("utf-16-le")
-    at = assembly.find(key)
-    while at >= 0:
-        signature = assembly.find(b"\xbd\x04\xef\xfe", at + len(key), at + len(key) + 8)
-        if signature >= 0 and len(assembly) >= signature + 16:
-            high, low = struct.unpack_from("<II", assembly, signature + 8)
-            return high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF
-        at = assembly.find(key, at + 1)
-    return None
-
-
-def arcade_build_id(version: tuple[int, int, int, int]) -> str:
-    """The official build id (yyyymmdd.revision) that Arcade encodes in the last two parts of a file
-    version: yy, and (mm * 50 + dd) * 100 + revision."""
-    _, _, year, encoded = version
-    # Some (older) Arcade versions write the year with a hundred added, 126 for 2026
-    year %= 100
-    date, revision = divmod(encoded, 100)
-    month, day = divmod(date, 50)
-    if not (1 <= month <= 12 and 1 <= day <= 31 and revision):
-        return ""
-    return f"20{year:02}{month:02}{day:02}.{revision}"
-
-
-def official_build_id(package: Path, pkgbuild: str, version: str) -> str:
-    """The official build a version was published from: the build id the file version of the NuGet
-    package's assembly of the same name encodes."""
-    if not (nuget := nuget_id(package, pkgbuild)) or (package_bytes := nupkg(nuget, version)) is None:
-        return ""
-    try:
-        with zipfile.ZipFile(io.BytesIO(package_bytes)) as archive:
-            name = next(
-                (
-                    n
-                    for n in sorted(archive.namelist())
-                    if re.fullmatch(rf"lib/[^/]+/{re.escape(nuget)}\.dll", n, re.IGNORECASE)
-                ),
-                None,
-            )
-            assembly = archive.read(name) if name else b""
-    except zipfile.BadZipFile:
-        return ""
-    found = file_version(assembly)
-    return arcade_build_id(found) if found else ""
-
-
 def submodule_commit(repository: str, commit: str, path: str) -> str:
     """The commit of a git submodule at a commit of a repository on GitHub."""
     content = request_json(f"https://api.github.com/repos/{repository}/contents/{path}?ref={commit}")
@@ -200,30 +108,6 @@ def described_commit(srcinfo: Srcinfo, version: str) -> str:
         return ""
     commit = request_json(f"https://api.github.com/repos/{repository}/commits/{match[1]}")
     return commit.get("sha", "") if isinstance(commit, dict) else ""
-
-
-def vmr_commit(version: str, path: str) -> str:
-    """The commit of one of the repositories of .NET's VMR (dotnet/dotnet) a release was built from."""
-    manifest = request_json(
-        f"https://raw.githubusercontent.com/dotnet/dotnet/v{version}/src/source-manifest.json"
-    )
-    repositories = manifest.get("repositories", []) if isinstance(manifest, dict) else []
-    return next((str(r.get("commitSha", "")) for r in repositories if r.get("path") == path), "")
-
-
-def vmr_release(selector_version: str) -> str:
-    """The VMR's release (its tag, without the v) of a selector's version: the SDK of 10.0.16.sdk116 is
-    10.0.116, the major and minor version and the SDK's feature band and patch."""
-    match = re.fullmatch(r"([0-9]+)\.([0-9]+)\.[0-9]+\.sdk([0-9]+)", selector_version)
-    return f"{match[1]}.{match[2]}.{match[3]}" if match else ""
-
-
-def vmr_global_json(release: str, keys: list[str]) -> str:
-    """A value of global.json of .NET's VMR (dotnet/dotnet) at a release's tag, by its keys."""
-    value: object = request_json(f"https://raw.githubusercontent.com/dotnet/dotnet/v{release}/global.json")
-    for key in keys:
-        value = value.get(key) if isinstance(value, dict) else None
-    return value if isinstance(value, str) else ""
 
 
 def file_value(url: str, pattern: str) -> str:
@@ -276,19 +160,24 @@ def settings(checkout: Checkout) -> dict[str, Any]:
 def resolve_pins(checkout: Checkout, name: str) -> list[tuple[str, str]]:
     """The values a package's pins should have, empty where they can't be determined; none without pins.
 
-    As pins.toml says for the package, else the _commit a pkgver like git describe's names, else the
-    commit of the NuGet package of the version; then the pins that follow from those (secondary_pins),
-    and those that follow another package's version (release_pins).
+    As pins.toml says for the package, else the _commit a pkgver like git describe's names, else what
+    a plugin finds (the .NET plugin: the commit of the NuGet package of the version); then the pins
+    that follow from those (secondary_pins), and those that follow another package's version (the
+    plugins' release pins).
     """
     package = checkout.root / name
     srcinfo = Srcinfo.load(package)
     setting = settings(checkout).get(package.name, {})
-    pins = primary_pins(package, srcinfo, setting)
+    enabled = plugins.enabled(checkout)
+    pins = primary_pins(package, srcinfo, setting, enabled)
     commit = dict(pins).get("_commit", pin_value(package / "PKGBUILD", "_commit"))
-    return pins + secondary_pins(package, srcinfo, setting, commit) + release_pins(checkout, setting)
+    release = [pin for plugin in enabled for pin in plugin.release_pins(checkout, setting)]
+    return pins + secondary_pins(package, srcinfo, setting, commit, enabled) + release
 
 
-def primary_pins(package: Path, srcinfo: Srcinfo, setting: dict[str, Any]) -> list[tuple[str, str]]:
+def primary_pins(
+    package: Path, srcinfo: Srcinfo, setting: dict[str, Any], enabled: Sequence[plugins.Plugin] = ()
+) -> list[tuple[str, str]]:
     """The pins a version names: the commit it was published from, or as pins.toml says."""
     version = srcinfo.first("pkgver")
     if "branches" in setting:
@@ -298,24 +187,28 @@ def primary_pins(package: Path, srcinfo: Srcinfo, setting: dict[str, Any]) -> li
         return [(setting["file"]["pin"], file_value(url, setting["file"]["pattern"]))]
     if not re.fullmatch(r"[0-9a-f]{7,40}", pin_value(package / "PKGBUILD", "_commit")):
         return []
-    if "vmr" in setting:
-        return [("_commit", vmr_commit(version, setting["vmr"]))]
+    for plugin in enabled:
+        if found := plugin.configured_pins(package, srcinfo, setting):
+            return found
     if re.search(r"\.g[0-9a-f]{7,40}$", version):
         return [("_commit", described_commit(srcinfo, version))]
-    return [("_commit", nuget_commit(package, (package / "PKGBUILD").read_text(), version))]
+    for plugin in enabled:
+        if found := plugin.fallback_pins(package, srcinfo, setting):
+            return found
+    return []
 
 
 def secondary_pins(
-    package: Path, srcinfo: Srcinfo, setting: dict[str, Any], commit: str
+    package: Path,
+    srcinfo: Srcinfo,
+    setting: dict[str, Any],
+    commit: str,
+    enabled: Sequence[plugins.Plugin] = (),
 ) -> list[tuple[str, str]]:
-    """The pins that follow from the version and its commit: _officialbuildid wherever a PKGBUILD has
-    one, the build of the NuGet package's assembly; and as pins.toml says, the commits of submodules
-    (submodules) and of an Azure SDK's recordings (assets), at the commit, empty without one."""
-    pkgbuild = (package / "PKGBUILD").read_text()
-    pins = []
-    if pin_value(package / "PKGBUILD", "_officialbuildid"):
-        version = srcinfo.first("pkgver")
-        pins.append(("_officialbuildid", official_build_id(package, pkgbuild, version)))
+    """The pins that follow from the version and its commit: the plugins' (the .NET plugin's
+    _officialbuildid); and as pins.toml says, the commits of submodules (submodules) and of an Azure
+    SDK's recordings (assets), at the commit, empty without one."""
+    pins = [pin for plugin in enabled for pin in plugin.secondary_pins(package, srcinfo, setting, commit)]
     repository = github_repository(srcinfo)
     for pin, path in setting.get("submodules", {}).items():
         pins.append((pin, submodule_commit(repository, commit, path) if commit else ""))
@@ -323,19 +216,6 @@ def secondary_pins(
         assets = setting["assets"]
         pins.append((assets["pin"], assets_commit(repository, commit, assets["path"]) if commit else ""))
     return pins
-
-
-def release_pins(checkout: Checkout, setting: dict[str, Any]) -> list[tuple[str, str]]:
-    """The pins that follow another package's version rather than the package's own, as pins.toml
-    says: a value of the VMR's global.json at the release of a .NET selector (vmr_global_json), e.g.
-    the Arcade the VMR builds that .NET with. Stale when the selector is upgraded, which upgrade
-    doesn't change in the packages that follow it."""
-    if "vmr_global_json" not in setting:
-        return []
-    entry = setting["vmr_global_json"]
-    folder = checkout.package_dir(entry["selector"])
-    release = vmr_release(Srcinfo.load(checkout.root / folder).first("pkgver")) if folder else ""
-    return [(entry["pin"], vmr_global_json(release, entry["keys"]) if release else "")]
 
 
 def update_checksums(package: Path) -> None:

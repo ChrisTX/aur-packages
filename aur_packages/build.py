@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aur_packages import keys, maintainers, overrides, sources
+from aur_packages import keys, maintainers, overrides, plugins, sources
 from aur_packages.repo import OUTSIDE_AUR, Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.tools import require
@@ -1009,14 +1009,6 @@ def builds_for(package: Path, carch: str) -> bool:
     return carch in arches or "any" in arches
 
 
-def needs_dotnet(package: Path) -> bool:
-    """Whether a package builds or runs with .NET: it depends on a dotnet-* package (the SDK, a
-    runtime, a dotnet-build-deps selector)."""
-    return any(
-        DEPENDS.match(key) and bare(value).startswith("dotnet-") for key, value in srcinfo_lines(package)
-    )
-
-
 def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
     """Each argument a template, expanded to its root packages, or a package."""
     result: list[str] = []
@@ -1102,39 +1094,7 @@ def validate(build: Build) -> SystemRepo | None:
         raise BuildError("--testing is for Arch Linux's testing repositories, not those of its ports")
     if build.target and os.uname().machine != "x86_64":
         raise BuildError(f"--target is for x86_64 hosts, build natively on {os.uname().machine}")
-    if build.target == "aarch64-native" and not build.dotnet_bin:
-        print(
-            "Arch Linux ARM has no .NET, --target aarch64-native builds with Microsoft's (--dotnet-bin)",
-            file=sys.stderr,
-        )
-        build.dotnet_bin = True
-    if build.target == "i686" and (build.dotnet_bin or build.nuget_bin):
-        raise BuildError("--dotnet-bin and --nuget-bin are for .NET, which has no build for i686")
     return system
-
-
-def selectors(checkout: Checkout, build: Build) -> None:
-    """The -bin selectors, aliased for the source-built ones, and preinstalled into each chroot
-    (makechrootpkg -I) once built.
-
-    So pacman doesn't resolve the names the packages depend on to Arch's .NET or the source-built
-    selectors in another repository: a selector depends on Microsoft's packages by their own names,
-    which aur sync built into the private repository, and those provide the names of Arch's.
-    --dotnet-bin: one per .NET version with a source-built selector (not dotnet-build-deps-11.0-bin,
-    the only provider of its .NET anyway); --nuget-bin: the packages of the split
-    powershell-build-deps-bin.
-    """
-    if build.dotnet_bin:
-        for selector in sorted(p.name for p in checkout.root.glob("dotnet-build-deps-*-bin")):
-            if not (checkout.root / selector.removesuffix("-bin")).is_dir():
-                continue
-            build.alias[selector.removesuffix("-bin")] = selector
-            build.preinstall.append(selector)
-    if build.nuget_bin:
-        names = list(Srcinfo.load(checkout.root / "powershell-build-deps-bin").packages)
-        for name in names:
-            build.alias[name.removesuffix("-bin")] = "powershell-build-deps-bin"
-        build.preinstall += list(names)
 
 
 def fetch_sources(folder: Path) -> None:
@@ -1201,7 +1161,12 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
     chroot_dir, multilib_dir = base / f"x86_64{suffix}", base / f"multilib-x86_64{suffix}"
     alarm, cross_dir = base / "aarch64", base / "x86_64-cross-aarch64"
     native_dir = base / "i686" if build.target == "i686" else alarm
-    selectors(checkout, build)
+    # The plugins' settings: aliases, packages to preinstall, what a target needs (.NET: the selectors)
+    if (build.dotnet_bin or build.nuget_bin) and not plugins.is_enabled(checkout, "dotnet"):
+        raise BuildError("--dotnet-bin and --nuget-bin need the dotnet plugin (pkgkiln.toml)")
+    enabled = plugins.enabled(checkout)
+    for plugin in enabled:
+        plugin.prepare_build(checkout, build)
 
     graph = edges(checkout, build.alias)
     build.targets = roots(checkout, names)
@@ -1219,15 +1184,8 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
             f"$ROOTFS_DIR), unlike these: {', '.join(unprepared)}. Their aarch64 packages would have "
             "x86_64 programs: build them natively under QEMU with --target aarch64-native instead"
         )
-    if build.target == "i686" and (
-        dotnet := [
-            p for p in packages if builds_for(checkout.root / p, carch) and needs_dotnet(checkout.root / p)
-        ]
-    ):
-        raise BuildError(
-            "--target i686 can't build packages with .NET, which neither Arch Linux 32 nor Microsoft "
-            f"builds for 32-bit x86: {', '.join(dotnet)}"
-        )
+    for plugin in enabled:
+        plugin.check_build(checkout, build, packages, carch)
     # The dependencies the system's aurutils repository has in their current version come from there
     # (--system-repo), by default for its own packages (--add, sysupgrade)
     if build.system_repo and (build.method == "local" or build.target):

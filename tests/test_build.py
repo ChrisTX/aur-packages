@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from aur_packages import build
+from aur_packages.plugins import dotnet
 from aur_packages.repo import Checkout, SelectionError
 
 SRCINFO = {
@@ -155,8 +156,8 @@ def test_builds_for_and_needs_dotnet(checkout: Checkout) -> None:
     # any builds for every architecture
     assert build.builds_for(checkout.root / "lone", "i686")
     # app makedepends on a dotnet-build-deps selector, lib doesn't depend on .NET
-    assert build.needs_dotnet(checkout.root / "app")
-    assert not build.needs_dotnet(checkout.root / "lib")
+    assert dotnet.needs_dotnet(checkout.root / "app")
+    assert not dotnet.needs_dotnet(checkout.root / "lib")
 
 
 def test_archlinux32_pacman_conf() -> None:
