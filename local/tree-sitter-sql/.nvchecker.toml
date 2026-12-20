@@ -1,0 +1,5 @@
+[tree-sitter-sql]
+source = "github"
+github = "DerekStride/tree-sitter-sql"
+use_max_tag = true
+prefix = "v"
