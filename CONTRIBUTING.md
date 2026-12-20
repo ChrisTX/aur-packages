@@ -30,7 +30,7 @@ To use it from anywhere, put it on PATH:
 ln -s "$PWD/aur-packages" ~/.local/bin/aur-packages
 ```
 
-Run from PATH, it works on the checkout of the current directory, so worktrees and other clones just work; elsewhere on the checkout `AUR_PACKAGES_HOME` names, or without it on the one the symlink points into (a copy instead of a symlink needs `AUR_PACKAGES_HOME`). It always runs that checkout's own `aur-packages`, and `./aur-packages` in a checkout always works on that one.
+Run from PATH, it works on the checkout of the current directory, so worktrees and other clones just work; elsewhere on the checkout `AUR_PACKAGES_HOME` names, or without it on the one the symlink points into (a copy instead of a symlink needs `AUR_PACKAGES_HOME`). It always runs that checkout's own `aur-packages`, and `./aur-packages` in a checkout always works on that one. The tooling is also a Python package (`pyproject.toml`, on its way to pkgkiln, see `docs/design/library.md`): installed, e.g. with `pipx install --system-site-packages .`, its `aur-packages` works the same way as the symlink, and so does `python -m aur_packages`.
 
 ```bash
 export AUR_PACKAGES_HOME=~/Projects/AUR
