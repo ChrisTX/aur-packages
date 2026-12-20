@@ -1,0 +1,19 @@
+pkgbase = memstrack
+	pkgdesc = A memory allocation trace, like a hot spot analyzer for memory allocation
+	pkgver = 0.2.5
+	pkgrel = 0.1
+	url = https://github.com/ryncsn/memstrack
+	arch = x86_64
+	arch = aarch64
+	license = GPL-3.0-or-later
+	depends = glibc
+	depends = ncurses
+	optdepends = dracut: to trace the allocations of early boot (its 84memstrack module)
+	source = memstrack-0.2.5.tar.gz::https://github.com/ryncsn/memstrack/archive/v0.2.5.tar.gz
+	source = memstrack-perf-sys-oob.patch
+	sha512sums = a344c03b39780bdb223bd2d4e195f0977e07f3a53fc8ed823fa15a612441b432ff0818ff84f272abdedcee80d616f461bbabee876ee6129a76ed944b2ce74430
+	sha512sums = 4c0c596d2f6936503b25cd71c43331eed25733a4fae04a54a109a95f202c98c7613562837599034aa21b7c906ae703adc13157d827836e6d10a8288a2f100d46
+	b2sums = f192d234ac237a682e908b21d2a8cfc62e9358c87ece8a996e8cb2e3db3e720c520957ef3658462b26895f285165957088af2870a9de510a96dab799806601d9
+	b2sums = ed3bf259bce949813436130b0daec056e0fca2b487983e2a5aed571bf4872fb7647240ca8d207e0bf69bdea62adc9e082135e013bc1e0caa0bf843e03e230ea3
+
+pkgname = memstrack
