@@ -138,3 +138,11 @@ def test_complete_arguments(checkout: Checkout) -> None:
     assert candidates(checkout, "completion", "bash", "") == []
     assert candidates(checkout, "sysupgrade", "--", "") == []
     assert candidates(checkout, "commit-msg", "") == [":files"]
+
+
+def test_command_names_are_unique() -> None:
+    # A second command of a name would replace the first in the table unnoticed: refused
+    table = cli.Table()
+    table.add(cli.Command("x", "", "X"))
+    with pytest.raises(ValueError, match="two commands are called x"):
+        table.add(cli.Command("x", "", "Another X"))

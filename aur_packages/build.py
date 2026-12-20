@@ -178,9 +178,10 @@ def aur_only_deps(checkout: Checkout, repoconf: Path, packages: Sequence[str]) -
     pacman.conf of devtools (with the host's sync databases, without dependency checks, which would
     weigh in the host's installed packages): e.g. lasso for sogo, or the .NET SDK of a -bin selector.
     """
+    # This repository's packages, and those being built, e.g. the reviewed AUR clones of sync
     ours = {
         bare(value)
-        for folder in checkout.package_dirs()
+        for folder in [*checkout.package_dirs(), *packages]
         for key, value in srcinfo_lines(checkout.root / folder)
         if key in ("pkgname", "provides")
     }
@@ -1139,9 +1140,12 @@ def run(command: list[str], cwd: Path | None = None) -> None:
         )
 
 
-def run_build(checkout: Checkout, names: Sequence[str], build: Build) -> int:
-    """Build packages or templates and their dependencies in order: see the module's docstring."""
-    if not names:
+def run_build(
+    checkout: Checkout, names: Sequence[str], build: Build, planned: Sequence[str] | None = None
+) -> int:
+    """Build packages or templates and their dependencies in order: see the module's docstring; with
+    planned, those folders in that order (build_all)."""
+    if not names and planned is None:
         print("aur-packages build: expected templates or packages (aur-packages help build)", file=sys.stderr)
         return 2
     # The private repository's files, the packages, and the copies --add puts into the system's
@@ -1149,7 +1153,7 @@ def run_build(checkout: Checkout, names: Sequence[str], build: Build) -> int:
     # dedicated aurutils user, say)
     os.umask(0o022)
     try:
-        return build_all(checkout, names, build)
+        return build_all(checkout, names, build, planned)
     except BuildError as error:
         if str(error):
             print(error, file=sys.stderr)
@@ -1169,7 +1173,12 @@ def run_build(checkout: Checkout, names: Sequence[str], build: Build) -> int:
         return 1
 
 
-def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
+def build_all(
+    checkout: Checkout, names: Sequence[str], build: Build, planned: Sequence[str] | None = None
+) -> int:
+    """Build packages with their dependencies; with planned, those folders as they are, in that
+    order (absolute paths for folders outside the checkout, e.g. the reviewed AUR clones of sync),
+    all of them targets."""
     system = validate(build)
     # A native build runs everything in the root of the target's port (Arch Linux ARM under QEMU,
     # Arch Linux 32), a cross build compiles against Arch Linux ARM's
@@ -1191,13 +1200,13 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
         plugin.prepare_build(checkout, build)
 
     graph = edges(checkout, build.alias)
-    build.targets = roots(checkout, names)
-    if build.dependants:
+    build.targets = list(planned) if planned is not None else roots(checkout, names)
+    if build.dependants and planned is None:
         added = dependants(build.targets, graph)
         if added:
             print(f">>> With what depends on them: {', '.join(added)}", file=sys.stderr)
         build.targets += added
-    packages = order(checkout, build.targets, graph)
+    packages = list(planned) if planned is not None else order(checkout, build.targets, graph)
     if not packages:
         raise BuildError("Nothing to build")
     if cross and (unprepared := [p for p in packages if not cross_ready(checkout.root / p)]):

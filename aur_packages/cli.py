@@ -24,6 +24,7 @@ from aur_packages import (
     reinstall,
     repos,
     search,
+    sync,
     tray,
     unneeded,
     updates,
@@ -97,6 +98,9 @@ class Table:
     commands: dict[str, Command] = field(default_factory=dict)
 
     def add(self, command: Command) -> None:
+        """Add a command; a second one of the same name would replace the first unnoticed."""
+        if command.name in self.commands:
+            raise ValueError(f"two commands are called {command.name}")
         self.commands[command.name] = command
 
     def get(self, name: str) -> Command | None:
@@ -645,6 +649,46 @@ for _command in (
         run=lambda c, a: lookup.run_fetch(c, a.arguments),
     ),
     Command(
+        "sync",
+        "[-n] [--no-review] [--vcs-record] [--sign|--no-sign] [-R] [-K] [PACKAGE...]",
+        "Upgrade the system's aurutils repository from the registries in one run "
+        "(docs/design/library.md): the packages of the repository, or those named (which become "
+        "explicit), that a registry has in a newer version, ours and the AUR's alike, the VCS "
+        "packages whose remote has moved on, and what they need that the repository lacks, in build "
+        "order. The AUR's are fetched and reviewed first, all of them before anything is built, "
+        "each a decision (approve, skip, by commit, quit), showing only what changed since the "
+        "reviewed commit; one skipped is left out with what needs it. Then the approved commits are "
+        "built in clean chroots and added, and the reviews and VCS revisions recorded in the "
+        "repository's state.\n\n"
+        "Without a terminal, what isn't reviewed at its current commit is left out. -n shows the "
+        "plan only; --no-review approves without asking, for a run you vouch for; --vcs-record "
+        "records the remotes' revisions of the VCS packages without building, for a repository whose "
+        "VCS packages are current. Run it as the repository's owner.",
+        brief="Upgrade the aurutils repository from the registries",
+        options=(
+            DRY_RUN,
+            Option(("--no-review",), "approve without asking"),
+            Option(("--vcs-record",), "record the VCS packages' remote revisions, build nothing"),
+            Option(("-S", "--sign"), "sign the packages added"),
+            Option(("--no-sign",), "don't sign the packages added"),
+            Option(("-R", "--remove"), "delete the files of the versions replaced"),
+            Option(("-K", "--auto-key-retrieve"), "fetch missing PGP keys from a keyserver"),
+        ),
+        arguments="packages",
+        run=lambda c, a: sync.run_sync(
+            c,
+            a.arguments,
+            build.Build(
+                dry_run=a.dry_run,
+                signing=signing(a),
+                remove=a.remove,
+                fetch_keys=a.auto_key_retrieve,
+            ),
+            a.no_review,
+            a.vcs_record,
+        ),
+    ),
+    Command(
         "reinstall",
         "[-n]",
         "Reinstall the installed packages that the system's aurutils repository has a newer build "
@@ -674,7 +718,7 @@ for _command in (
         run=lambda checkout, args: aurstatus.run_aur_status(checkout),
     ),
     Command(
-        "sync",
+        "sync-templates",
         "",
         "Copy templates/package into the packages and write the configuration at the top level, or "
         "with --dry-run only report the files that differ, and fail then",
@@ -1009,6 +1053,7 @@ GROUPS = (
         "Building and installing",
         (
             "build",
+            "sync",
             "sysupgrade",
             "reinstall",
             "repo",
@@ -1033,7 +1078,7 @@ GROUPS = (
             "prepare-commit-msg",
         ),
     ),
-    ("Setup", ("setup", "sync", "tray", "completion", "man", "list", "help")),
+    ("Setup", ("setup", "sync-templates", "tray", "completion", "man", "list", "help")),
 )
 
 # What a command's arguments are called in its synopsis, by the completer of its arguments

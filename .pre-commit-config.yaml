@@ -210,13 +210,13 @@ repos:
         language: system
         entry: reuse lint-file
         types: [file]
-  # Only in the repository of the packages, appended to the hooks of templates/package by ./aur-packages sync
+  # Only in the repository of the packages, appended to the hooks of templates/package by ./aur-packages sync-templates
   - repo: local
     hooks:
       - id: templates
         name: package files match templates/package
         language: system
-        entry: ./aur-packages sync --dry-run
+        entry: ./aur-packages sync-templates --dry-run
         pass_filenames: false
         always_run: true
       - id: gitignore
