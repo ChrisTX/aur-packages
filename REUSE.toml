@@ -15,6 +15,7 @@ path = [
   "pins.toml",
   "watches.toml",
   "systemd/**",
+  "docs/**",
   "completions/**",
   ".gitignore",
   ".gitattributes",
