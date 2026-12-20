@@ -11,6 +11,7 @@ from pathlib import Path
 
 from aur_packages import (
     aur,
+    aurstatus,
     build,
     checks,
     hooks,
@@ -480,6 +481,20 @@ for _command in (
         run=lambda checkout, args: unneeded.run_unneeded(args.remove),
     ),
     Command(
+        "aur-status",
+        "",
+        "The AUR's packages of the system's aurutils repository that need a look, apart from ours: "
+        "orphaned, flagged out of date (since when), not on the AUR any more, or newer in the "
+        "repository than on the AUR, built from a changed PKGBUILD, which a rebuild from the AUR "
+        "would downgrade (not VCS packages, whose pkgver() makes theirs newer as a rule). One "
+        "request to the AUR for all of them.\n\n"
+        "How long ago a package was last updated isn't one of them: many just had no release since. "
+        "One that is orphaned or out of date can be adopted, in local/ until the AUR hands it over; "
+        "one newer here keeps its changed PKGBUILD in local/.",
+        brief="Find the aurutils repository's AUR packages to look at",
+        run=lambda checkout, args: aurstatus.run_aur_status(checkout),
+    ),
+    Command(
         "sync",
         "",
         "Copy templates/package into the packages and write the configuration at the top level, or "
@@ -808,7 +823,7 @@ GROUPS = (
     ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),
     ("Packages outside the AUR", ("local", "overrides")),
     ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
-    ("Building and installing", ("build", "sysupgrade", "unneeded")),
+    ("Building and installing", ("build", "sysupgrade", "unneeded", "aur-status")),
     (
         "Checks and git hooks",
         (
