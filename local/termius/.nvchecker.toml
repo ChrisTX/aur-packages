@@ -1,0 +1,4 @@
+[termius]
+source = "snapcraft"
+snap = "termius-app"
+channel = "stable"

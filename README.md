@@ -177,6 +177,7 @@ Packages built here for our own use, with `./aur-packages build`, and never publ
 | [python-webargs](local/python-webargs) | Declarative parsing and validation of HTTP request objects, with built-in support for popular web frameworks | A fix of the [AUR package](https://aur.archlinux.org/packages/python-webargs), which doesn't build with flit_core 4, for sogo6-server; goes once the AUR's is fixed |
 | [sqls](local/sqls) | Language Server Protocol implementation for SQL | An update of the [AUR package](https://aur.archlinux.org/packages/sqls), which is out of date at 0.2.45 |
 | [steamworks-sdk](local/steamworks-sdk) | Valve's Steamworks SDK: the headers and libraries of the Steam API, its tools and examples | Built from a copy of the SDK downloaded with a Steamworks login, which Valve gives to its partners under the Steamworks SDK Access Agreement, so not ours to publish; replaces the [AUR package](https://aur.archlinux.org/packages/steamworks-sdk) (1.58) with the latest SDK |
+| [termius](local/termius) | Desktop SSH Client | An update of the [AUR package](https://aur.archlinux.org/packages/termius), which is out of date at 9.41.1, to the newest snap, whose files moved to app/ with 10.0 |
 
 `overrides/` has Arch Linux's packages with changes of ours, as subtrees of Arch's packaging in Arch's style, versioned below Arch's next release (e.g. `12.2-0.1`), which replaces them. `./aur-packages overrides` says when Arch has caught up and one can go:
 
