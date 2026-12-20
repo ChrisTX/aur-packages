@@ -28,6 +28,8 @@ class Entry:
     version: str
     desc: str = ""
     filename: str = ""
+    # When it was built (seconds since the epoch), 0 if the desc has none
+    builddate: int = 0
     provides: list[str] = field(default_factory=list)
     dependencies: list[str] = field(default_factory=list)
 
@@ -54,6 +56,7 @@ def parse_desc(text: str) -> Entry:
         version=sections["VERSION"][0],
         desc=(sections.get("DESC") or [""])[0],
         filename=(sections.get("FILENAME") or [""])[0],
+        builddate=int((sections.get("BUILDDATE") or ["0"])[0]),
         provides=sections.get("PROVIDES", []),
         dependencies=[d for key in DEPENDENCIES for d in sections.get(key, [])],
     )

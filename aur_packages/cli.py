@@ -19,6 +19,7 @@ from aur_packages import (
     local,
     overrides,
     pins,
+    reinstall,
     tray,
     unneeded,
     updates,
@@ -485,6 +486,21 @@ for _command in (
         run=lambda checkout, args: unneeded.run_unneeded(args.remove),
     ),
     Command(
+        "reinstall",
+        "[-n]",
+        "Reinstall the installed packages that the system's aurutils repository has a newer build "
+        "of at the same version, as sysupgrade --rebuild-all and build --dependants --add leave "
+        "them: pacman only upgrades to a newer version, and keeps the old builds otherwise. It runs "
+        "pacman -Syu with them as targets (as root, like aurutils: $AUR_PACMAN_AUTH, else sudo), "
+        "which reinstalls a target at the same version and upgrades the rest with it, so nothing is "
+        "left half upgraded.\n\n"
+        "Run it as the user that installs packages, not the repository's owner. -n prints the "
+        "command instead.",
+        brief="Reinstall packages rebuilt at the same version",
+        options=(Option(("-n", "--dry-run"), "print the pacman command"),),
+        run=lambda checkout, args: reinstall.run_reinstall(args.dry_run),
+    ),
+    Command(
         "aur-status",
         "",
         "The AUR's packages of the system's aurutils repository that need a look, apart from ours: "
@@ -827,7 +843,7 @@ GROUPS = (
     ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),
     ("Packages outside the AUR", ("local", "overrides")),
     ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
-    ("Building and installing", ("build", "sysupgrade", "unneeded", "aur-status")),
+    ("Building and installing", ("build", "sysupgrade", "reinstall", "unneeded", "aur-status")),
     (
         "Checks and git hooks",
         (
