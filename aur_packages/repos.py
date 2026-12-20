@@ -8,9 +8,7 @@ database writer of repodb under repo-add's lock, signed like the database.
 
 import sys
 from collections.abc import Sequence
-from pathlib import Path
 
-from aur_packages import repodb, signing
 from aur_packages.build import BuildError, SystemRepo
 from aur_packages.repostate import RepoState
 from aur_packages.unneeded import installed_packages, read_database
@@ -94,21 +92,11 @@ def run_autoremove(dry_run: bool) -> int:
         print(f"{name} {entry.version}" + (" (debug package)" if entry.debug else ""))
     if dry_run:
         return 0
-    signed = system.signed()
     try:
-        system.check(signed)
+        system.remove(names, system.signed())
     except BuildError as error:
         print(error, file=sys.stderr)
         return 1
-    files: list[Path] = []
-    with system.locked():
-        database = repodb.Database.load(system.db)
-        for name in names:
-            if (package := database.remove(name)) is not None and (filename := package.field("FILENAME")):
-                files += [system.root / filename, system.root / f"{filename}.sig"]
-        database.write(signing.sign if signed else None)
-        for path in files:
-            path.unlink(missing_ok=True)
     state.forget_missing(read_database(system.db))
     state.save()
     print(

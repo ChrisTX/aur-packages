@@ -481,7 +481,7 @@ for _command in (
         "split package's others and its debug package, which every build of it adds again. E.g. the "
         "dependencies of an uninstalled package, with their debug packages. An installed debug "
         "package (makepkg's, not one only called like one, e.g. java-debug) keeps only itself.\n\n"
-        "With --remove, they're removed from the repository (repo-add's lock, repo-remove -R), signed "
+        "With --remove, they're removed from the repository (pkgkiln's writer, repo-add's lock), signed "
         "like the database, with their files.",
         brief="Find the packages of the aurutils repository nothing needs",
         options=(Option(("--remove",), "remove them from the repository, with their files"),),

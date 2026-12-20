@@ -241,6 +241,21 @@ def test_system_repo_add(tmp_path: Path, remove: bool) -> None:
         assert [name for name in database.getnames() if "/" not in name] == ["libx-1.0-1.1"]
 
 
+def test_system_repo_remove(tmp_path: Path) -> None:
+    """Packages go from the database with their files and signatures; one it doesn't have is ignored."""
+    built, root = tmp_path / "built", tmp_path / "repo"
+    built.mkdir()
+    root.mkdir()
+    system = build.SystemRepo("custom", root, root / "custom.db.tar.gz")
+    system.add([package(built, "1.0-1")], signing=False)
+    file = root / "libx-1.0-1-x86_64.pkg.tar.gz"
+    Path(f"{file}.sig").touch()
+    assert system.remove(["libx", "nope"], signing=False) == ["libx"]
+    assert not file.exists() and not Path(f"{file}.sig").exists()
+    with tarfile.open(system.db) as database:
+        assert database.getnames() == []
+
+
 def test_system_repo_remove_unlisted(tmp_path: Path) -> None:
     """The files the database doesn't list go, older than it, with their signatures; the listed ones,
     and an unlisted one newer than the database (a package being added), stay."""

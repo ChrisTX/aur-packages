@@ -801,12 +801,12 @@ class SystemRepo:
         """Add package files, signed like the database (as aur build --sign does), with remove
         deleting the files of the versions they replace (repo-add -R, as aur build -R).
 
-        Not over a newer version (--prevent-downgrade), e.g. of an AUR dependency aur sync has updated
-        there since. Not pacman's copy of the database, as aur build --chroot doesn't: pacman -Syu
-        syncs it, without a sudo rule for pacsync.
+        Not over a newer version (repo-add --prevent-downgrade), e.g. of an AUR dependency aur sync
+        has updated there since. The database is written by repodb, once, under repo-add's lock. Not
+        pacman's copy of the database, as aur build --chroot doesn't: pacman -Syu syncs it.
         """
         self.check(signing)
-        added = []
+        copied = []
         for file in files:
             target = self.root / file.name
             shutil.copyfile(file, target)
@@ -815,22 +815,43 @@ class SystemRepo:
             else:
                 # One of an earlier build of the same file wouldn't match it
                 Path(f"{target}.sig").unlink(missing_ok=True)
-            added.append(str(target))
-        command = [
-            "repo-add",
-            "--wait-for-lock",
-            "--prevent-downgrade",
-            *(["--sign"] if signing else []),
-            *(["--remove"] if remove else []),
-            "--",
-            str(self.db),
-            *added,
-        ]
-        subprocess.run(command, cwd=self.root, env={**os.environ, "LANG": "C"}, check=True)
+            copied.append(target)
+        replaced = []
+        with self.locked():
+            database = repodb.Database.load(self.db)
+            for target in copied:
+                package = repodb.from_file(target)
+                old = database.packages.get(package.name)
+                added = database.add(package, prevent_downgrade=True)
+                filename = old.field("FILENAME") if old else ""
+                if added and filename and filename != target.name:
+                    replaced.append(filename)
+            database.write(signing_module.sign if signing else None)
+            for filename in replaced if remove else []:
+                for path in (self.root / filename, self.root / f"{filename}.sig"):
+                    path.unlink(missing_ok=True)
         print(
-            f"Added {len(added)} files to {self.name} ({self.root}), pacman -Syu installs them",
+            f"Added {len(copied)} files to {self.name} ({self.root}), pacman -Syu installs them",
             file=sys.stderr,
         )
+
+    def remove(self, names: Sequence[str], signing: bool) -> list[str]:
+        """Take packages out of the database, with their files and signatures, signed like the
+        database; the names it had."""
+        self.check(signing)
+        removed = []
+        with self.locked():
+            database = repodb.Database.load(self.db)
+            files = []
+            for name in names:
+                if (package := database.remove(name)) is not None:
+                    removed.append(name)
+                    if filename := package.field("FILENAME"):
+                        files += [self.root / filename, self.root / f"{filename}.sig"]
+            database.write(signing_module.sign if signing else None)
+            for path in files:
+                path.unlink(missing_ok=True)
+        return removed
 
     @contextmanager
     def locked(self, wait: float = 3, attempts: int = 200) -> Iterator[None]:

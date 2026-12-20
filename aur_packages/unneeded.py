@@ -134,15 +134,7 @@ def run_unneeded(remove: bool) -> int:
     if not remove:
         print(f"aur-packages unneeded --remove removes them from {system.name}", file=sys.stderr)
         return 0
-    signed = system.signed()
-    system.check(signed)
-    command = ["repo-remove", "--wait-for-lock", "--remove", *(["--sign"] if signed else [])]
-    subprocess.run([*command, "--", str(system.db), *names], cwd=system.root, check=True)
-    # Whatever repo-remove -R leaves of them, e.g. their signatures, and only theirs
-    for name in names:
-        filename = entries[name].filename
-        for path in (system.root / filename, system.root / f"{filename}.sig") if filename else ():
-            path.unlink(missing_ok=True)
+    system.remove(names, system.signed())
     print(
         f"Removed {len(names)} packages from {system.name}, pacman -Syu syncs its database", file=sys.stderr
     )
