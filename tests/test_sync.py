@@ -5,8 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import aurweb, sync, unneeded
+from aur_packages import aurweb, pins, sync, unneeded
 from aur_packages.registries import Registries
+from aur_packages.repo import Checkout
 from aur_packages.repostate import RepoState
 from tests.test_resolve import make_chain, system
 
@@ -102,3 +103,61 @@ def test_vcs_packages_with_new_commits(
         repo, state, chain, system, clone_of=lambda base: clone, remote=lambda source: "aaaaaaa123"
     )
     assert current.reasons == {}
+
+
+def test_upgrade_in_a_worktree_and_its_patch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = tmp_path / "checkout"
+    for folder in ("tool", "other"):
+        (root / folder).mkdir(parents=True)
+        (root / folder / "PKGBUILD").write_text(f"pkgname={folder}\npkgver=1\n")
+        (root / folder / ".SRCINFO").write_text(
+            f"pkgbase = {folder}\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = {folder}\n"
+        )
+        (root / folder / ".nvchecker.toml").write_text(f"[{folder}]\nsource = 'manual'\nmanual = '2'\n")
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+    subprocess.run(
+        [
+            "git",
+            "-C",
+            str(root),
+            "-c",
+            "user.name=a",
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "init",
+        ],
+        check=True,
+    )
+    checkout = Checkout(root, root)
+    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path / "cache"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    def run_upgrade(worktree: Checkout, folders: list[str]) -> int:
+        # What upgrade does to an outdated package: its version, here only tool's
+        for name in ("PKGBUILD", ".SRCINFO"):
+            path = worktree.root / "tool" / name
+            path.write_text(
+                path.read_text().replace("pkgver=1", "pkgver=2").replace("pkgver = 1", "pkgver = 2")
+            )
+        return 0
+
+    monkeypatch.setattr(pins, "run_upgrade", run_upgrade)
+    repo = entries(tool="1-1", other="1-1")
+    assert sync.our_folders(checkout, repo) == ["other", "tool"]
+    worktree, upgraded = sync.upgrade_in_worktree(checkout, ["other", "tool"])
+    assert worktree.root == tmp_path / "cache" / "pkgkiln" / "upgrades" and upgraded == ["tool"]
+    # The checkout itself is untouched
+    assert "pkgver=1" in (root / "tool" / "PKGBUILD").read_text()
+    [patch] = sync.write_patches(worktree, upgraded, "aur")
+    assert patch == tmp_path / "state" / "pkgkiln" / "repos" / "aur" / "patches" / "tool-2-1.patch"
+    sync.remove_worktree(checkout, worktree.root)
+    assert not worktree.root.exists()
+    # The patch applies in the checkout
+    subprocess.run(["git", "-C", str(root), "apply", str(patch)], check=True)
+    assert "pkgver=2" in (root / "tool" / "PKGBUILD").read_text()

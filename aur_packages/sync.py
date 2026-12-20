@@ -10,17 +10,18 @@ VCS revisions are recorded in the repository's state.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aur_packages import aurweb, build, resolve, review, vcs
+from aur_packages import aurweb, build, pins, resolve, review, updates, vcs
 from aur_packages.lookup import fetch
-from aur_packages.registries import Candidate, Registries
+from aur_packages.registries import AurRegistry, Candidate, LocalRegistry, Registries
 from aur_packages.repo import Checkout
-from aur_packages.repostate import RepoState
+from aur_packages.repostate import RepoState, state_dir
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.unneeded import Entry, read_database
 
@@ -127,6 +128,82 @@ def without(result: SyncPlan, left_out: set[str]) -> set[str]:
     return out
 
 
+def our_folders(checkout: Checkout, entries: dict[str, Entry]) -> list[str]:
+    """The folders of our packages the repository has, with an update check (.nvchecker.toml)."""
+    names = set(entries)
+    found = []
+    for folder in checkout.package_dirs():
+        srcinfo = Srcinfo.load(checkout.root / folder)
+        if names & set(srcinfo.packages) and (checkout.root / folder / ".nvchecker.toml").exists():
+            found.append(folder)
+    return found
+
+
+def upgrades_dir() -> Path:
+    """The worktree sync --upgrade upgrades in: a cache, dropped after the run."""
+    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
+    return Path(base) / "pkgkiln" / "upgrades"
+
+
+def remove_worktree(checkout: Checkout, folder: Path) -> None:
+    """Remove a worktree of the checkout, and whatever is left of its folder."""
+    subprocess.run(
+        ["git", "-C", str(checkout.root), "worktree", "remove", "--force", str(folder)],
+        capture_output=True,
+        check=False,
+    )
+    subprocess.run(["git", "-C", str(checkout.root), "worktree", "prune"], capture_output=True, check=False)
+    if folder.exists():
+        shutil.rmtree(folder)
+
+
+def upgrade_in_worktree(checkout: Checkout, folders: Sequence[str]) -> tuple[Checkout, list[str]]:
+    """Upgrade the outdated packages of folders in a fresh worktree of the checkout (pins.run_upgrade:
+    the new pkgver, pins, checksums, .SRCINFO); the worktree, and the folders it changed."""
+    folder = upgrades_dir()
+    remove_worktree(checkout, folder)
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run(
+        ["git", "-C", str(checkout.root), "worktree", "add", "--quiet", "--detach", str(folder), "HEAD"],
+        check=True,
+    )
+    worktree = Checkout(folder, folder)
+    pins.run_upgrade(worktree, folders)
+    changed = subprocess.run(
+        ["git", "-C", str(folder), "diff", "--name-only"], capture_output=True, text=True, check=True
+    ).stdout
+    upgraded = sorted(
+        {
+            candidate
+            for path in changed.splitlines()
+            for candidate in folders
+            if path.startswith(f"{candidate}/")
+        }
+    )
+    return worktree, upgraded
+
+
+def write_patches(worktree: Checkout, folders: Sequence[str], repository: str) -> list[Path]:
+    """Keep each upgraded package's change as a patch in the repository's state folder, for its
+    maintainer to apply in their checkout (git apply, then a commit: the prepare-commit-msg hook writes
+    its upgpkg: summary)."""
+    target = state_dir(repository) / "patches"
+    target.mkdir(parents=True, exist_ok=True)
+    written = []
+    for folder in folders:
+        srcinfo = Srcinfo.load(worktree.root / folder)
+        diff = subprocess.run(
+            ["git", "-C", str(worktree.root), "diff", "--binary", "--", folder],
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        path = target / f"{srcinfo.pkgbase}-{srcinfo.version()}.patch"
+        path.write_text(diff)
+        written.append(path)
+    return written
+
+
 def maintainers(candidate: Candidate) -> list[str]:
     """The AUR's maintainer and co-maintainers of a package."""
     record = candidate.record
@@ -141,12 +218,24 @@ def run_sync(
     settings: build.Build,
     no_review: bool = False,
     vcs_record: bool = False,
+    upgrade: bool = False,
 ) -> int:
     """Upgrade the system's aurutils repository: plan, fetch and review, build and add, record."""
     system = build.SystemRepo.find()
     entries = read_database(system.db)
     state = RepoState.load(system.name)
     chain = Registries.default(checkout)
+    # Upstream releases (--upgrade): ours with a newer upstream version, upgraded in a worktree
+    worktree: Checkout = checkout
+    upgraded: list[str] = []
+    if upgrade and settings.dry_run:
+        checks = updates.versions(checkout, our_folders(checkout, entries))
+        for check in checks if isinstance(checks, list) else []:
+            if check["out_of_date"]:
+                print(f"upstream: {check['pkgbase']} {check['local_version']} -> {check['upstream_version']}")
+    elif upgrade:
+        worktree, upgraded = upgrade_in_worktree(checkout, our_folders(checkout, entries))
+        chain = Registries([LocalRegistry("ours", worktree), AurRegistry()])
     mirror = os.environ.get("AUR_FETCH_USE_MIRROR", "0") not in ("", "0")
     clones: dict[str, Path] = {}
 
@@ -214,7 +303,7 @@ def run_sync(
     for base in queue:
         candidate = result.representative(base)
         if candidate.folder is not None:
-            folders.append(str(candidate.folder.relative_to(checkout.root)))
+            folders.append(str(candidate.folder.relative_to(worktree.root)))
         else:
             subprocess.run(
                 ["git", "-C", str(clone_of(base)), "checkout", "--quiet", "--detach", approved[base]],
@@ -224,7 +313,15 @@ def run_sync(
     settings.add = True
     if settings.system_repo is None:
         settings.system_repo = True
-    status = build.run_build(checkout, [], settings, planned=folders)
+    status = build.run_build(worktree, [], settings, planned=folders)
+    if upgraded:
+        if status == 0:
+            for patch in write_patches(worktree, upgraded, system.name):
+                print(
+                    f"Upgraded, built from {patch}: git apply it in your checkout, then commit",
+                    file=sys.stderr,
+                )
+        remove_worktree(checkout, worktree.root)
     if status == 0:
         for base in queue:
             candidate = result.representative(base)

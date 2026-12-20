@@ -650,7 +650,7 @@ for _command in (
     ),
     Command(
         "sync",
-        "[-n] [--no-review] [--vcs-record] [--sign|--no-sign] [-R] [-K] [PACKAGE...]",
+        "[OPTION...] [PACKAGE...]",
         "Upgrade the system's aurutils repository from the registries in one run "
         "(docs/design/library.md): the packages of the repository, or those named (which become "
         "explicit), that a registry has in a newer version, ours and the AUR's alike, the VCS "
@@ -663,12 +663,17 @@ for _command in (
         "Without a terminal, what isn't reviewed at its current commit is left out. -n shows the "
         "plan only; --no-review approves without asking, for a run you vouch for; --vcs-record "
         "records the remotes' revisions of the VCS packages without building, for a repository whose "
-        "VCS packages are current. Run it as the repository's owner.",
+        "VCS packages are current. --upgrade first upgrades our packages the repository has to newer "
+        "upstream releases (nvchecker, as upgrade does) in a worktree of this checkout and builds "
+        "them from there, keeping each change as a patch in the repository's state folder "
+        "($XDG_STATE_HOME/pkgkiln/repos/REPO/patches) to apply in your checkout and commit; nothing "
+        "is committed or pushed. Run it as the repository's owner.",
         brief="Upgrade the aurutils repository from the registries",
         options=(
             DRY_RUN,
             Option(("--no-review",), "approve without asking"),
             Option(("--vcs-record",), "record the VCS packages' remote revisions, build nothing"),
+            Option(("--upgrade",), "upgrade ours to newer upstream releases first (nvchecker)"),
             Option(("-S", "--sign"), "sign the packages added"),
             Option(("--no-sign",), "don't sign the packages added"),
             Option(("-R", "--remove"), "delete the files of the versions replaced"),
@@ -686,6 +691,7 @@ for _command in (
             ),
             a.no_review,
             a.vcs_record,
+            a.upgrade,
         ),
     ),
     Command(
