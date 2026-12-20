@@ -1,0 +1,5 @@
+[sqls]
+source = "github"
+github = "sqls-server/sqls"
+use_max_tag = true
+prefix = "v"
