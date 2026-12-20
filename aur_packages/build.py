@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from aur_packages import keys, maintainers, overrides, plugins, repodb, sources
+from aur_packages import signing as signing_module
 from aur_packages.repo import OUTSIDE_AUR, Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.tools import require
@@ -810,22 +811,7 @@ class SystemRepo:
             target = self.root / file.name
             shutil.copyfile(file, target)
             if signing:
-                key = ["-u", os.environ["GPGKEY"]] if os.environ.get("GPGKEY") else []
-                subprocess.run(
-                    [
-                        "gpg",
-                        "--detach-sign",
-                        "--no-armor",
-                        "--batch",
-                        "--yes",
-                        *key,
-                        "--output",
-                        f"{target}.sig",
-                        "--",
-                        str(target),
-                    ],
-                    check=True,
-                )
+                signing_module.sign(target)
             else:
                 # One of an earlier build of the same file wouldn't match it
                 Path(f"{target}.sig").unlink(missing_ok=True)
