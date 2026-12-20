@@ -1,0 +1,85 @@
+# Maintainer: Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# shellcheck disable=SC2034,SC2154
+# shellcheck shell=bash
+
+pkgname=pkgkiln-git
+_repo=aur-packages
+pkgver=0.1.0.dev0.r2501.geab4e49
+pkgrel=1
+pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
+arch=(any)
+url="https://github.com/ChrisTX/aur-packages"
+license=(0BSD)
+depends=(
+  aurutils
+  devtools
+  git
+  pacman
+  python
+)
+makedepends=(
+  git
+  python-build
+  python-installer
+  python-setuptools
+  python-wheel
+)
+checkdepends=(python-pytest)
+optdepends=(
+  'aurpublish: to pull and push packages of the AUR'
+  'nvchecker: for updates, upgrade and the daily check'
+  'pacman-contrib: for upgrade (updpkgsums)'
+  'jq: for the update checks of some packages'
+  'github-cli: for its token, in pins and upgrade'
+  'python-gobject: for the tray icon'
+  'wl-clipboard: for the tray icon to copy commands'
+  'qemu-user-static-binfmt: for builds for aarch64'
+  'namcap: to lint packages'
+  'prek: for check and the git hooks'
+  'shfmt: for check'
+  'shellcheck: for check'
+  'shellharden: for check'
+  'ruff: for check'
+  'biome: for check'
+  'tombi: for check'
+  'rumdl: for check'
+  'typos: for check'
+  'systemd-lsp: for check'
+  'editorconfig-checker: for check'
+  'reuse: for check'
+  'mypy: for check'
+  'bats: for check'
+)
+provides=(pkgkiln aur-packages)
+conflicts=(pkgkiln aur-packages)
+source=("git+$url.git")
+sha512sums=('SKIP')
+b2sums=('SKIP')
+
+pkgver() {
+  cd "$_repo" || exit
+  local version
+  version=$(sed -n 's/^version = "\(.*\)"$/\1/p' pyproject.toml)
+  printf '%s.r%s.g%s' "$version" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cd "$_repo" || exit
+  python -m build --wheel --no-isolation
+  ./aur-packages man install --dir "$srcdir/man1"
+}
+
+check() {
+  cd "$_repo" || exit
+  python -m pytest
+}
+
+package() {
+  cd "$_repo" || exit
+  python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 -t "$pkgdir/usr/share/man/man1" "$srcdir"/man1/*.1
+  install -Dm644 completions/aur-packages.bash "$pkgdir/usr/share/bash-completion/completions/aur-packages"
+  install -Dm644 completions/_aur-packages -t "$pkgdir/usr/share/zsh/site-functions"
+  install -Dm644 completions/aur-packages.fish -t "$pkgdir/usr/share/fish/vendor_completions.d"
+  install -Dm644 LICENSES/0BSD.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
