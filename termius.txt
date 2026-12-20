@@ -1,0 +1,4 @@
+Termius is Copyright (c) Termius Corporation, all rights reserved. Its use is
+governed by the Termius Terms of Use (https://termius.com/terms-of-use); the
+application carries no licence text of its own. The licences of the Electron
+and Chromium components it is built on are installed next to this file.
