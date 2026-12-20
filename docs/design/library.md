@@ -422,8 +422,7 @@ What maintainers of a registry need, and those who only consume one don't, is a 
 Two executables rather than one command tree, as their users, their dependencies and where they
 work differ: `pkgkiln` works on the configured registries and repositories from anywhere, and needs
 Python, pyalpm, git and devtools; `pkgkiln-dev` works on a checkout, and needs the tools its checks
-run (nvchecker, prek, shellcheck, shfmt, reuse, ruff, …), which a host that only installs, such as
-the VPN server, should never pull in. Mixing both in one tree is what put `sysupgrade` next to `pins`
+run (nvchecker, prek, shellcheck, shfmt, reuse, ruff, …). Mixing both in one tree is what put `sysupgrade` next to `pins`
 today. `pkgkiln dev …` dispatches to `pkgkiln-dev …` as git does to `git-<command>`, and says which
 package to install when it's missing; the git hooks call `pkgkiln-dev` directly.
 
@@ -492,9 +491,10 @@ README sections, build groups (today's `powershell-core`/`powershell-full`), wat
   modules by concern: `config`, `registry` (local, AUR),
   `resolve`, `repo`, `keys`, `build` (chroots, targets), `sync`, `publish`, `dev` (checks, hooks,
   pins, upstream…), `tray`, `cli` (today's command table, help, completions, man pages).
-- A split package: `pkgkiln` (the library and `pkgkiln`: Python, pyalpm, git, devtools) and
-  `pkgkiln-dev` (`pkgkiln-dev` and the tray: `pkgkiln` of the same version, pacman-contrib for
-  `updpkgsums`, nvchecker, and the tools of the checks); no aurutils, no aurpublish.
+- One package with both executables: Python, pyalpm, git and devtools as its dependencies, and
+  the tools of `pkgkiln-dev`'s checks (pacman-contrib for `updpkgsums`, nvchecker, prek, the
+  linters) as optional ones, as each command checks for the tools it needs and names their packages
+  already; no aurutils, no aurpublish.
 - Packaged in this repository (`local/` until it is ready for the AUR), so hosts install it like
   any package; `./aur-packages` stays as a wrapper over it during the move.
 
