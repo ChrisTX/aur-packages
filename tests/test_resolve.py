@@ -1,0 +1,80 @@
+"""Resolving the dependencies of packages to build."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from aur_packages import aurweb, registries, resolve
+from aur_packages.repo import Checkout
+
+SRCINFO = {
+    # app (ours) needs lib (ours) at least 2, virtual (only the AUR provides it) and glibc (Arch's)
+    "app": "pkgbase = app\n\tpkgver = 1\n\tpkgrel = 1\n\tdepends = lib>=2\n\tdepends = virtual\n"
+    "\tdepends = glibc\n\tmakedepends = cmake\n\tcheckdepends = bats\n\npkgname = app\n",
+    "lib": "pkgbase = lib\n\tpkgver = 2.1\n\tpkgrel = 1\n\tdepends = aurdep\n\npkgname = lib\n",
+}
+
+
+@pytest.fixture
+def chain(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> registries.Registries:
+    for folder, text in SRCINFO.items():
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "PKGBUILD").write_text("")
+        (tmp_path / folder / ".SRCINFO").write_text(text)
+    aur = {
+        "aurdep": {"Name": "aurdep", "Version": "1-1", "PackageBase": "aurdep", "Depends": ["nowhere"]},
+        "prov": {
+            "Name": "prov",
+            "Version": "3-1",
+            "PackageBase": "prov",
+            "Provides": ["virtual"],
+            "Depends": ["aurdep"],
+        },
+    }
+
+    def call(path: str, data: Any = None) -> list[dict[str, Any]]:
+        if path == "info":
+            return [aur[name] for _, name in data if name in aur]
+        return [aur["prov"]] if path == "search/virtual?by=provides" else []
+
+    monkeypatch.setattr(aurweb, "call", call)
+    monkeypatch.setattr(registries, "carch", lambda: "x86_64")
+    return registries.Registries.default(Checkout(tmp_path, tmp_path))
+
+
+def system(dependency: str) -> str | None:
+    """Arch's repositories have glibc, cmake and bats."""
+    name = registries.bare(dependency)
+    return f"core/{name}" if name in {"glibc", "cmake", "bats"} else None
+
+
+def test_resolve(chain: registries.Registries) -> None:
+    plan = resolve.resolve(["app"], chain, system)
+    assert plan.system == {"glibc": "core/glibc", "cmake": "core/cmake", "bats": "core/bats"}
+    # aurdep before lib and prov, lib and prov before app; the provider's dependencies too
+    assert plan.order == ["aurdep", "lib", "prov", "app"]
+    assert plan.missing == {"nowhere": ["aurdep"]}
+    assert {c.registry for c in plan.packages.values()} == {"ours", "aur"}
+    # Without the checkdepends, bats isn't needed
+    assert "bats" not in resolve.resolve(["app"], chain, system, checkdepends=False).system
+
+
+def test_versions_and_providers(chain: registries.Registries) -> None:
+    lib = chain.lookup(["lib"])["lib"]
+    assert resolve.candidate_satisfies(lib, "lib>=2") and not resolve.candidate_satisfies(lib, "lib>3")
+    prov = chain.lookup(["prov"])["prov"]
+    # An unversioned provides only satisfies an unversioned dependency
+    assert resolve.candidate_satisfies(prov, "virtual")
+    assert not resolve.candidate_satisfies(prov, "virtual>=1")
+    assert resolve.satisfies("1:1.0-1", "x>2.0") and resolve.satisfies("2-1", "x=2-1")
+
+
+def test_unknown_target(chain: registries.Registries) -> None:
+    assert resolve.resolve(["nope"], chain, system).missing == {"nope": ["(target)"]}
+
+
+def test_dependants(chain: registries.Registries) -> None:
+    candidates = chain.lookup(["app", "lib", "aurdep"]).values()
+    assert resolve.dependants("lib", candidates) == ["app"]
+    assert resolve.dependants("aurdep", candidates) == ["lib"]

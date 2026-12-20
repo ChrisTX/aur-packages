@@ -25,9 +25,9 @@ python_version = "3.14"
 strict = true
 
 [[tool.mypy.overrides]]
-# python-gobject, for the tray icon, has no type stubs
+# python-gobject, for the tray icon, and pyalpm, for the resolver, have no type stubs
 ignore_missing_imports = true
-module = ["gi", "gi.*"]
+module = ["gi", "gi.*", "pyalpm"]
 
 [tool.pytest]
 pythonpath = ["."]
