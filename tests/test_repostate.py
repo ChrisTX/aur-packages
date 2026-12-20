@@ -28,13 +28,13 @@ def test_load_and_save(state_home: Path) -> None:
     state = repostate.RepoState.load("aur")
     assert not state.exists and state.explicit == set()
     state.mark_explicit(["app", "tool"])
-    state.reviewed["app"] = "0123abc"
+    state.reviewed["app"] = {"commit": "0123abc", "maintainers": ["someone"]}
     state.save()
     assert state.path == state_home / "pkgkiln" / "repos" / "aur" / "state.json"
     again = repostate.RepoState.load("aur")
     assert again.exists
     assert again.explicit == {"app", "tool"}
-    assert again.reviewed == {"app": "0123abc"}
+    assert again.reviewed == {"app": {"commit": "0123abc", "maintainers": ["someone"]}}
     again.mark_dependency(["tool"])
     assert again.explicit == {"app"}
 

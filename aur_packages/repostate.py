@@ -32,7 +32,8 @@ class RepoState:
 
     path: Path
     explicit: set[str] = field(default_factory=set)
-    reviewed: dict[str, str] = field(default_factory=dict)
+    # By pkgbase: the commit reviewed last, and the AUR's maintainers then (review)
+    reviewed: dict[str, dict[str, Any]] = field(default_factory=dict)
     vcs: dict[str, dict[str, str]] = field(default_factory=dict)
     # Served to other machines (repo publish): its URL and the grace period, in hours, before the
     # files of removed or replaced packages go, as clients use the database they synced last
@@ -50,7 +51,7 @@ class RepoState:
         return cls(
             path,
             explicit=set(data.get("explicit", [])),
-            reviewed=dict(data.get("reviewed", {})),
+            reviewed={base: dict(entry) for base, entry in data.get("reviewed", {}).items()},
             vcs={base: dict(sources) for base, sources in data.get("vcs", {}).items()},
             publish=dict(data.get("publish", {})),
             unlisted={name: float(when) for name, when in data.get("unlisted", {}).items()},
