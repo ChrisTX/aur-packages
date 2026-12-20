@@ -1,0 +1,33 @@
+pkgbase = tree-sitter-sql
+	pkgdesc = SQL grammar for tree-sitter
+	pkgver = 0.3.13
+	pkgrel = 0.1
+	url = https://github.com/DerekStride/tree-sitter-sql
+	arch = x86_64
+	arch = aarch64
+	license = MIT
+	checkdepends = python-pytest
+	checkdepends = python-tree-sitter
+	makedepends = python-build
+	makedepends = python-installer
+	makedepends = python-setuptools
+	makedepends = python-wheel
+	noextract = tree-sitter-sql-0.3.13.tar.gz
+	source = tree-sitter-sql-0.3.13.tar.gz::https://github.com/DerekStride/tree-sitter-sql/releases/download/v0.3.13/tree-sitter-sql-v0.3.13.tar.gz
+	source = tree-sitter-sql-0.3.13-README.md::https://raw.githubusercontent.com/DerekStride/tree-sitter-sql/v0.3.13/README.md
+	sha512sums = 4396c1d6957a6b899cdfac49b10e0dd7cdca1aa14f294c6122f36f1a8c4a181831e20f3eba9847cda00e2f5c45fee066c5daaa7c339c2d7d8c31a26ce3745adb
+	sha512sums = 4cc449c77d6ac9b464a139fb076b138c21c0ca0a6f7a17f2179f78470deae35c60d225538b7f0248b39606ed7eb32e15dcad549ccbfed925bebfc92888ff3a80
+	b2sums = 137ac62e817eaa36e7579434dfad9b365a29e251b93c5b1c4ca24c57fab8ecaa1a800fa573153d5b750bc970ac1ac127ea1da23d841cb477746383cfa091c65e
+	b2sums = f26d4ffb6774817dc2dd0c66db2a63b7cd77710ee566fa973672e99a66ff11eb8a80630f4e56b7cf5356604a9613e6c9bb621b6f320be1852e94c3f461c84ade
+
+pkgname = tree-sitter-sql
+	groups = tree-sitter-grammars
+	depends = glibc
+	optdepends = tree-sitter: core library
+	provides = libtree-sitter-sql.so
+
+pkgname = python-tree-sitter-sql
+	pkgdesc = SQL grammar for tree-sitter: Python binding
+	depends = glibc
+	depends = python
+	optdepends = python-tree-sitter: to parse with it
