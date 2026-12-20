@@ -175,6 +175,7 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
         reuse=args.repo or "",
         fetch_keys=args.auto_key_retrieve,
         system_repo=system_repo(args),
+        dependants=args.dependants,
     )
     return build.run_build(checkout, args.arguments, settings)
 
@@ -345,7 +346,9 @@ for _command in (
         "from this repository in order, in a clean chroot into a private throwaway repo (default), "
         "or --local with makepkg -fCd (--install installs each result). --dry-run prints the plan, "
         "--keep keeps the chroot repo, and --repo DIR continues in the repo of an earlier --keep, "
-        "skipping the packages already built there.\n\n"
+        "skipping the packages already built there. --dependants also builds everything of this "
+        "repository that depends on them, to run or to build, directly or through others, e.g. after "
+        "an upgrade of a library, as its users would get them.\n\n"
         "In a chroot, --dotnet-bin builds with Microsoft's .NET (the -bin selector, e.g. "
         "dotnet-build-deps-10.0-bin, with the SDK of the current .NET built by aur sync), and "
         "--nuget-bin with the libraries from nuget.org (powershell-build-deps-bin) instead of the "
@@ -379,6 +382,7 @@ for _command in (
             Option(("--local",), "build with makepkg -fCd"),
             Option(("--install",), "install each result of a local build"),
             Option(("-n", "--dry-run"), "print the plan"),
+            Option(("--dependants",), "also build what depends on them"),
             Option(("--keep",), "keep the chroot repo"),
             Option(("--add",), "add the packages to the system's aurutils repository"),
             Option(("--sign",), "sign the packages --add adds"),

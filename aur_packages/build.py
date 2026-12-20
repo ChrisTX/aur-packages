@@ -133,6 +133,23 @@ def order(checkout: Checkout, roots: Sequence[str], graph: set[tuple[str, str]])
     return ordered + [p for p in seen if p not in ordered]
 
 
+def dependants(targets: Sequence[str], graph: set[tuple[str, str]]) -> list[str]:
+    """The packages of this repository that depend on the targets, directly or through others, to run
+    or to build (the edges of edges()), sorted: what --dependants rebuilds with them, e.g. against a
+    new version of a library, as their users get it. Not a -bin package whose package built from
+    source is one of them, e.g. powershell-mmi-bin with powershell-mmi: the same, prebuilt."""
+    found: set[str] = set()
+    queue = list(targets)
+    while queue:
+        package = queue.pop()
+        for dep, dependant in graph:
+            if dep == package and dependant not in found and dependant not in targets:
+                found.add(dependant)
+                queue.append(dependant)
+    chosen = {*found, *targets}
+    return sorted(p for p in found if not (p.endswith("-bin") and p.removesuffix("-bin") in chosen))
+
+
 def multilib(checkout: Checkout, package: str, graph: set[tuple[str, str]]) -> bool:
     """Whether a package builds against multilib: it or a dependency of ours needs lib32-* packages.
 
@@ -917,6 +934,8 @@ class Build:
     target: str = ""
     reuse: str = ""
     fetch_keys: bool = False
+    # Also build what depends on the targets, as targets (dependants())
+    dependants: bool = False
     # Dependencies from the system's aurutils repository: None for the default, with --add
     system_repo: bool | None = None
     system: tuple[str, Path] | None = None
@@ -1186,6 +1205,11 @@ def build_all(checkout: Checkout, names: Sequence[str], build: Build) -> int:
 
     graph = edges(checkout, build.alias)
     build.targets = roots(checkout, names)
+    if build.dependants:
+        added = dependants(build.targets, graph)
+        if added:
+            print(f">>> With what depends on them: {', '.join(added)}", file=sys.stderr)
+        build.targets += added
     packages = order(checkout, build.targets, graph)
     if not packages:
         raise BuildError("Nothing to build")

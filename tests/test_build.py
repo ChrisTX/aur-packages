@@ -506,3 +506,24 @@ def test_held_back() -> None:
     unbuilt = {"app": ["libfoo.so", "glibc"], "other": ["xeus>=6"]}
     assert build.held_back(entries, unbuilt) == {"libfoo", "libfoo-debug", "libfoo-docs", "libbar", "xeus6"}
     assert build.held_back(entries, {}) == set()
+
+
+def test_dependants() -> None:
+    # What --dependants adds to the targets: what depends on them, through others too, to run or to
+    # build; not a -bin package whose package built from source is among them
+    graph = {
+        ("dotnet-markdig", "powershell"),
+        ("dotnet-markdig", "powershell-lts"),
+        ("powershell", "powershell-mmi"),
+        ("powershell", "powershell-mmi-bin"),
+        ("powershell", "vscode-powershell"),
+        ("dotnet-build-deps", "dotnet-markdig"),
+        ("dotnet-build-deps", "other"),
+    }
+    assert build.dependants(["dotnet-markdig"], graph) == [
+        "powershell",
+        "powershell-lts",
+        "powershell-mmi",
+        "vscode-powershell",
+    ]
+    assert build.dependants(["vscode-powershell"], graph) == []
