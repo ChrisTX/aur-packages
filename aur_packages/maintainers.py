@@ -25,8 +25,6 @@ import re
 import shlex
 import sys
 import tomllib
-import urllib.parse
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -141,17 +139,10 @@ def check(directories: list[str], author: bool) -> int:
 
 
 def aur_info(names: list[str]) -> dict[str, dict[str, Any]]:
-    """The AUR's packages by pkgbase, looked up by one of their pkgnames each."""
-    results = {}
-    for start in range(0, len(names), 100):
-        query = "&".join(f"arg[]={urllib.parse.quote(name)}" for name in names[start : start + 100])
-        with urllib.request.urlopen(f"{RPC}?{query}", timeout=60) as response:
-            answer = json.load(response)
-        if answer.get("type") == "error":
-            raise RuntimeError(answer.get("error"))
-        for package in answer["results"]:
-            results[package["PackageBase"]] = package
-    return results
+    """The AUR's packages by pkgbase, looked up by one of their pkgnames each (aurweb.info)."""
+    from aur_packages import aurweb  # here: aurweb is light, but maintainers is imported early
+
+    return {package["PackageBase"]: package for package in aurweb.info(names).values()}
 
 
 def notes(directories: list[str]) -> list[dict[str, str]]:
