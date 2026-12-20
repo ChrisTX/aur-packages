@@ -246,6 +246,50 @@ request), and builds what is newer, ours and the AUR's in one queue, ordered by 
 - `pkgkiln reinstall`: today's command, for the host's pacman.
 - `pkgkiln status`: today's `aur-status`, for the AUR's packages of the repository.
 
+### Upstream releases during sync
+
+nvchecker knows of a new release before the AUR does. `sync --upstream` (or `upstream = true` per
+registry or package) checks the repository's packages with one nvchecker run, in parallel as
+`updates` does today, and upgrades the outdated ones before it builds them, as `pkgkiln-dev
+upgrade` does: the new pkgver, the pins, the checksums.
+
+- **In a registry of one's own**: the upgrade happens in the registry's checkout, on a branch of its
+  own (`pkgkiln/upgrades`), committed as `upgpkg:` the way the maintainer would, and built from
+  there; a build or `check()` that fails reverts that package's commit and reports it. The branch is
+  for the maintainer to review, merge and publish: `sync` never pushes, neither to the registry's
+  remote nor to the AUR.
+- **A package of the AUR**: upgrading it means building a PKGBUILD the AUR doesn't have, so it
+  becomes a package of one's own: opt-in per package, it is imported into `local/` of a local
+  registry (`pkgkiln-dev local import --from-aur`), upgraded there with a pkgrel below the AUR's
+  next release (`0.1`), and goes once the AUR has caught up (`pkgkiln-dev local`), as sqls, termius
+  and memstrack did by hand. Its update check comes from the AUR's `.nvchecker.toml` where it has
+  one, else from the source's forge (GitHub, GitLab, Codeberg releases or tags), else it needs an
+  entry in the registry's `pkgkiln.toml`.
+- **What it trusts**: new checksums come from the downloads themselves, so the verification of an
+  upgraded source rests on its PGP signature (`validpgpkeys` stays) and the scanners; a package
+  without a signature says so in the plan. The review still applies to AUR imports: their first
+  build shows the diff of the upgrade, version, pins and checksums.
+
+### VCS packages
+
+aurutils can't tell whether a `-git` package has new commits without running makepkg (`aur srcver`
+downloads and runs `pkgver()` for each), so `aur sync -u` never rebuilds them. pkgkiln records, for
+each VCS source of a build (`git+…`, `hg+…`, `svn+…`, with its `#branch=`), the revision the build
+used, in the repository's state, and compares it with the remote's during `sync`:
+
+- **Cheaply**: `git ls-remote URL REF` (a request, no clone), `hg identify -r BRANCH URL`, `svn info
+  --show-item revision URL`, in parallel; only the rarer kinds (`bzr`, `fossil`) fall back to
+  `makepkg -o` and `pkgver()`, as `aur srcver` does. Sources pinned to a commit or tag never change
+  and aren't checked.
+- **A new revision rebuilds the package** in the run's queue, ordered with the others (its dependants
+  only with `--dependants`); its new pkgver makes pacman upgrade it, and where `pkgver()` doesn't
+  change it, `reinstall` does.
+- **Without a recorded revision** (packages built before pkgkiln): the commit in a pkgver like git
+  describe's (`….r84.g5b0aa72`) where it matches a git source, else unknown, which rebuilds once;
+  `sync --vcs-record` records the remotes' current revisions without building, for a repository
+  whose VCS packages are known to be current.
+- `status` and the tray list the VCS packages with new commits, like the outdated ones.
+
 ### Review
 
 aurutils shows the files of each package in a pager and builds once the pager is closed: there is
