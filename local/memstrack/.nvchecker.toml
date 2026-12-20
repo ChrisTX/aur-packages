@@ -1,0 +1,5 @@
+[memstrack]
+source = "github"
+github = "ryncsn/memstrack"
+use_max_tag = true
+prefix = "v"
