@@ -1630,7 +1630,17 @@ def run_sysupgrade(
                 f"(remove {progress} to rebuild them too)",
                 file=sys.stderr,
             )
-        targets = rebuild_targets(read_database(system.db), {*ignore, *ignored(sync_options)}, done)
+        entries = read_database(system.db)
+        targets = rebuild_targets(entries, {*ignore, *ignored(sync_options)}, done)
+        ahead = newer_than_aur(entries, targets)
+        if ahead:
+            print(
+                "Leaving out what the repository has in a newer version than the AUR's, which a "
+                "rebuild would downgrade (built from a changed PKGBUILD; local/ is for those): "
+                + ", ".join(f"{name} {version}" for name, version in ahead.items()),
+                file=sys.stderr,
+            )
+            targets = [target for target in targets if target not in ahead]
         if not targets:
             progress.unlink(missing_ok=True)
             print(f"The AUR's packages in {system.name} are rebuilt", file=sys.stderr)
@@ -1704,6 +1714,28 @@ def rebuild_targets(entries: dict[str, Any], leave_out: set[str], done: set[str]
     for base in bases:
         visit(base)
     return [names[base] for base in order]
+
+
+# The suffixes of VCS packages, as aur vercmp-devel's: their version comes from pkgver() at the build,
+# so the repository's is newer than the AUR's as a rule, and a rebuild is what updates them
+VCS_SUFFIXES = ("-git", "-hg", "-svn", "-bzr", "-darcs", "-fossil", "-cvs")
+
+
+def newer_than_aur(
+    entries: dict[str, Any],
+    targets: Sequence[str],
+    query: Callable[[str, Sequence[str], str | None], list[dict[str, Any]]] = aur_query,
+) -> dict[str, str]:
+    """The targets whose version in the repository is newer than the AUR's, with that version: built
+    from a PKGBUILD changed here, e.g. upgraded before the AUR, which aur sync --rebuild would
+    replace with the AUR's older one. Not the VCS packages, nor those the AUR doesn't have."""
+    checked = [target for target in targets if not entries[target].base.endswith(VCS_SUFFIXES)]
+    theirs = {result["Name"]: result["Version"] for result in query("info", checked, None)}
+    return {
+        target: entries[target].version
+        for target in checked
+        if target in theirs and newer(entries[target].version, theirs[target])
+    }
 
 
 def aur_answers() -> bool:

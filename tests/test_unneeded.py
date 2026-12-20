@@ -3,7 +3,9 @@
 import io
 import subprocess
 import tarfile
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -110,6 +112,34 @@ def test_rebuild_targets() -> None:
     assert build.rebuild_targets(entries, {"ours", "ignored"}, set()) == ["libfoo-bin", "tool", "app", "done"]
     # A target an earlier run rebuilt is left out with its whole pkgbase
     assert build.rebuild_targets(entries, {"ours", "ignored"}, {"done", "libfoo-bin"}) == ["tool", "app"]
+
+
+def test_newer_than_aur() -> None:
+    # What --rebuild-all leaves out: a version newer than the AUR's (built from a changed PKGBUILD),
+    # which aur sync --rebuild would downgrade; not a VCS package, whose pkgver() is newer as a rule
+    entries = {
+        entry.name: entry
+        for entry in map(
+            unneeded.parse_desc,
+            [
+                desc("ahead", version="0.2.48-1"),
+                desc("same", version="1.0-1"),
+                desc("behind", version="1.0-1"),
+                desc("tool-git", version="1.2.r50.gabc-1"),
+                desc("gone", version="3-1"),
+            ],
+        )
+    }
+    aur = {"ahead": "0.2.45-1", "same": "1.0-1", "behind": "1.1-1", "tool-git": "1.2.r10.gdef-1"}
+    asked: list[str] = []
+
+    def query(kind: str, names: Sequence[str], by: str | None) -> list[dict[str, Any]]:
+        assert (kind, by) == ("info", None)
+        asked.extend(names)
+        return [{"Name": name, "Version": aur[name]} for name in names if name in aur]
+
+    assert build.newer_than_aur(entries, list(entries), query) == {"ahead": "0.2.48-1"}
+    assert "tool-git" not in asked
 
 
 def test_ignored() -> None:
