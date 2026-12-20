@@ -59,7 +59,7 @@ MANPATH=:${HOME}/.local/share/man
 A typical change:
 
 1. Edit the PKGBUILD (and its sources), then regenerate `.SRCINFO` with `makepkg --printsrcinfo > .SRCINFO`.
-2. Build it in a clean chroot: `./aur-packages build <package>` builds it with its dependencies from this repository, `pkgctl build` works for a single package.
+2. Build it in a clean chroot: `./aur-packages build <package>` builds it with its dependencies from this repository, `pkgctl build` works for a single package. With `--dependants`, it also builds everything of this repository that depends on the package, to run or to build, e.g. powershell and its modules after an upgrade of `dotnet-markdig`, which they only need to build: what someone building them from scratch gets.
 3. Run `./aur-packages check <package>` and `namcap` on the PKGBUILD and the built package.
 4. Commit each package on its own, with a message as described in [Commits](#commits-and-aurpublish).
 
