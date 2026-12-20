@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aur_packages import keys, maintainers, overrides, plugins, sources
+from aur_packages import keys, maintainers, overrides, plugins, repodb, sources
 from aur_packages.repo import OUTSIDE_AUR, Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.tools import require
@@ -848,26 +848,12 @@ class SystemRepo:
 
     @contextmanager
     def locked(self, wait: float = 3, attempts: int = 200) -> Iterator[None]:
-        """repo-add's lock of the database (its file with .lck), as repo-add takes it: the file is
-        created exclusively with the process's id; an existing one is waited for, as repo-add
-        --wait-for-lock does, for up to ten minutes."""
-        lock = Path(f"{self.db}.lck")
-        for attempt in range(attempts):
-            try:
-                descriptor = os.open(lock, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644)
-                break
-            except FileExistsError:
-                if attempt == 0:
-                    print(f"Waiting for the lock of {self.name}, {lock}", file=sys.stderr)
-                time.sleep(wait)
-        else:
-            raise BuildError(f"{lock} is still there: remove it if no repo-add holds it")
+        """repo-add's lock of the database (repodb.locked), as a BuildError where it isn't released."""
         try:
-            os.write(descriptor, f"{os.getpid()}\n".encode())
-            os.close(descriptor)
-            yield
-        finally:
-            lock.unlink(missing_ok=True)
+            with repodb.locked(self.db, wait, attempts):
+                yield
+        except repodb.DatabaseError as error:
+            raise BuildError(str(error)) from error
 
     def remove_unlisted(self) -> list[Path]:
         """Delete the package files and signatures the database doesn't list: those of versions an
