@@ -143,5 +143,7 @@ def run_unneeded(remove: bool) -> int:
         filename = entries[name].filename
         for path in (system.root / filename, system.root / f"{filename}.sig") if filename else ():
             path.unlink(missing_ok=True)
-    print(f"Removed {len(names)} packages from {system.name}, pacman -Sy syncs its database", file=sys.stderr)
+    print(
+        f"Removed {len(names)} packages from {system.name}, pacman -Syu syncs its database", file=sys.stderr
+    )
     return 0
