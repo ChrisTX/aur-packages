@@ -20,6 +20,7 @@ from aur_packages import (
     overrides,
     pins,
     reinstall,
+    repos,
     tray,
     unneeded,
     updates,
@@ -35,6 +36,7 @@ from aur_packages.tools import MissingTools
 #   overrides       the packages of overrides/
 #   buildables      the packages and the build groups of pkgkiln.toml
 #   sections        the README's sections of pkgkiln.toml
+#   repo-packages   the packages of the system's aurutils repository
 #   files, dirs     paths
 Completer = str | tuple[str, ...] | None
 
@@ -486,6 +488,69 @@ for _command in (
         run=lambda checkout, args: unneeded.run_unneeded(args.remove),
     ),
     Command(
+        "repo",
+        "list|explicit|asdeps|autoremove|clean",
+        "The explicit packages of the system's aurutils repository, like pacman's install reasons: a "
+        "package is explicit when asked for, else only needed by others, and autoremove takes out "
+        "what no explicit package needs, to run or to build, as unneeded does from the installed "
+        "packages. The explicit packages are the repository owner's, in "
+        "$XDG_STATE_HOME/pkgkiln/repos/<repository>/state.json, outside the repository's folder.\n\n"
+        "Run it as the repository's owner. Start with repo explicit --from-installed, which marks "
+        "the packages installed on this host; autoremove refuses a repository without explicit "
+        "packages, of which it would take out everything.",
+        brief="The explicit packages of the aurutils repository",
+        subcommands=(
+            Command(
+                "list",
+                "[--explicit|--unneeded]",
+                "The packages with their reasons: explicit, dependency (needed by an explicit one), "
+                "or unneeded (what autoremove takes out)",
+                brief="List the packages with their reasons",
+                options=(
+                    Option(("--explicit",), "only the explicit ones"),
+                    Option(("--unneeded",), "only those autoremove takes out"),
+                ),
+                run=lambda c, a: repos.run_list(a.explicit, a.unneeded),
+            ),
+            Command(
+                "explicit",
+                "[--from-installed] [PACKAGE...]",
+                "Mark packages as explicit (pacman -D --asexplicit); --from-installed marks those "
+                "installed on this host",
+                brief="Mark packages as explicit",
+                options=(Option(("--from-installed",), "the packages installed on this host"),),
+                arguments="repo-packages",
+                run=lambda c, a: repos.run_mark(a.arguments, True, a.from_installed),
+            ),
+            Command(
+                "asdeps",
+                "PACKAGE...",
+                "Mark packages as only needed by others (pacman -D --asdeps): autoremove takes them "
+                "out once nothing explicit needs them",
+                brief="Mark packages as needed by others only",
+                arguments="repo-packages",
+                run=lambda c, a: repos.run_mark(a.arguments, False),
+            ),
+            Command(
+                "autoremove",
+                "[-n]",
+                "Take out the packages no explicit package needs, with their files (repo-add's lock), "
+                "signed like the database; -n lists them only",
+                brief="Remove the packages nothing explicit needs",
+                options=(DRY_RUN,),
+                run=lambda c, a: repos.run_autoremove(a.dry_run),
+            ),
+            Command(
+                "clean",
+                "",
+                "Delete the package files and signatures of the repository's folder that its database "
+                "doesn't list, older than the database (as sysupgrade -R does after its builds)",
+                brief="Delete the files the database doesn't list",
+                run=lambda c, a: repos.run_clean(),
+            ),
+        ),
+    ),
+    Command(
         "reinstall",
         "[-n]",
         "Reinstall the installed packages that the system's aurutils repository has a newer build "
@@ -846,7 +911,7 @@ GROUPS = (
     ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),
     ("Packages outside the AUR", ("local", "overrides")),
     ("Updates and upstream", ("updates", "upgrade", "upstream", "pins", "keys", "maintainers")),
-    ("Building and installing", ("build", "sysupgrade", "reinstall", "unneeded", "aur-status")),
+    ("Building and installing", ("build", "sysupgrade", "reinstall", "repo", "unneeded", "aur-status")),
     (
         "Checks and git hooks",
         (
@@ -870,6 +935,7 @@ ARGUMENTS = {
     "dirs": "DIR",
     "commands": "[COMMAND]",
     "arch-package": "PACKAGE",
+    "repo-packages": "PACKAGE...",
 }
 
 

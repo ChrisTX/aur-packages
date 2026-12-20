@@ -19,6 +19,17 @@ def find_option(command: Command, word: str) -> Option | None:
     return None
 
 
+def repo_packages() -> list[str]:
+    """The packages of the system's aurutils repository, none without one."""
+    from aur_packages.build import SystemRepo
+    from aur_packages.unneeded import read_database
+
+    try:
+        return sorted(read_database(SystemRepo.find().db))
+    except Exception:  # noqa: BLE001 (no aurutils, no repository: nothing to complete)
+        return []
+
+
 def values(checkout: Checkout, completer: Completer) -> list[str]:
     """The candidates of a kind of argument, without descriptions."""
     if isinstance(completer, tuple):
@@ -37,6 +48,8 @@ def values(checkout: Checkout, completer: Completer) -> list[str]:
             return [*checkout.config().groups, *packages]
         case "sections":
             return list(checkout.config().sections)
+        case "repo-packages":
+            return repo_packages()
         case "files":
             return [":files"]
         case "dirs":
