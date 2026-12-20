@@ -1,0 +1,23 @@
+# The configuration of this registry (docs/design/library.md): what the tooling would hard-code
+# otherwise. Read by aur_packages/registry.py.
+
+[readme]
+# The tables of AUR packages in README.md, each under a ### heading of its name: publish's --section
+sections = ["PowerShell", ".NET", "SourceMod", "Other"]
+
+[build.groups]
+# Names that build expands to their packages (build powershell-full), with their dependencies
+powershell-core = ["powershell"]
+powershell-full = [
+  "powershell",
+  "powershell-editor-services",
+  "powershell-dsc",
+  "vscode-powershell",
+  "powershell-mmi",
+  "powershell-pester-4",
+  "powershell-powershellget-v3",
+]
+
+[plugins]
+# The plugins of aur_packages/plugins/ this registry enables
+enabled = ["dotnet"]
