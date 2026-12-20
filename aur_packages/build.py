@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from aur_packages import keys, maintainers, overrides, plugins, repodb, sources
+from aur_packages import chroot, keys, maintainers, overrides, plugins, repodb, sources
 from aur_packages import signing as signing_module
 from aur_packages.repo import OUTSIDE_AUR, Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
@@ -1304,12 +1304,19 @@ def build_packages(
     chroot_args += ["--directory", str(chroot_dir)]
     # Test builds with the sanitisers take their flags from a makepkg.conf of their own
     sanitise_args: list[str] = []
+    build_makepkg = makepkg_conf
     if build.sanitise:
         sanitise_conf = repo / "makepkg-sanitise.conf"
         sanitise_args = ["--makepkg-conf", str(sanitise_conf)]
+        build_makepkg = sanitise_conf
         if not dry:
             sanitise_conf.write_text(sanitise_makepkg_conf(makepkg_conf, build.sanitise))
         chroot_args += sanitise_args
+    # The containers the packages build in (chroot.Chroot: devtools, without aur build)
+    main_chroot = chroot.Chroot(chroot_dir, conf, build_makepkg)
+    multilib_chroot = chroot.Chroot(
+        multilib_dir, repo / "pacman-multilib.conf", build_makepkg, ("base-devel", "multilib-devel")
+    )
     # A cross build builds everything for x86_64, those for aarch64 as well afterwards, in a container
     # of their own with the cross toolchain and the Arch Linux ARM root, into a repository of their own
     cross_repo, cross_conf, cross_makepkg = (
@@ -1317,10 +1324,10 @@ def build_packages(
         repo / "pacman-cross-aarch64.conf",
         repo / "makepkg-cross-aarch64.conf",
     )
-    cross_args = [
-        "--directory", str(cross_dir), "--makepkg-conf", str(cross_makepkg), "--bind", str(alarm / "root"),
-        "--base-packages", "base-devel,clang,lld,aarch64-linux-gnu-binutils,rust-aarch64-gnu",
-    ]  # fmt: skip
+    cross_chroot = chroot.Chroot(
+        cross_dir, cross_conf, cross_makepkg,
+        ("base-devel", "clang", "lld", "aarch64-linux-gnu-binutils", "rust-aarch64-gnu"), (alarm / "root",),
+    )  # fmt: skip
     if cross and not dry:
         cross_repo.mkdir(exist_ok=True)
         cross_repo.chmod(0o755)
@@ -1393,25 +1400,16 @@ def build_packages(
         if native and not builds_for(folder, carch):
             print(f">>> Skipping {package}, it isn't for {carch}", file=sys.stderr)
             continue
-        files: list[str] = []
+        preinstalled: list[str] = []
+        container: chroot.Chroot | None = None
         if build.method == "chroot":
-            package_conf, package_args = conf, chroot_args
+            container = main_chroot
             # A package against multilib builds in a multilib container, with the same repository
             if not native and multilib(checkout, package, graph):
-                package_conf = repo / "pacman-multilib.conf"
-                package_args = [
-                    "--directory",
-                    str(multilib_dir),
-                    "--base-packages",
-                    "base-devel,multilib-devel",
-                    *sanitise_args,
-                ]
-                if not dry and not package_conf.exists():
-                    package_conf.write_text(devtools_pacman_conf(multilib_conf, repo, build.system))
-            command = ["aur", "build", "--chroot", "--no-sync", "--database", REPO_NAME, "--root", str(repo),
-                       "--pacman-conf", str(package_conf), *package_args, "--force"]  # fmt: skip
+                container = multilib_chroot
+                if not dry and not container.pacman_conf.exists():
+                    container.pacman_conf.write_text(devtools_pacman_conf(multilib_conf, repo, build.system))
             # The packages to preinstall that are built by now
-            preinstalled = []
             for name in build.preinstall:
                 if name not in built:
                     continue
@@ -1422,9 +1420,7 @@ def build_packages(
                     if not found and build.system:
                         found = package_files(build.system[1], name)
                     preinstalled += [str(file) for file in found]
-            if preinstalled:
-                files = ["--cargs=" + ",".join(f"-I,{p}" for p in preinstalled)]
-            command += files
+            command = container.build_command(preinstalled)
         else:
             command = [
                 "makepkg",
@@ -1441,27 +1437,33 @@ def build_packages(
         if in_system and build.system:
             print(f">>> {package} is in {build.system[0]} already", file=sys.stderr)
         elif dry:
-            print(f"(cd {package} && {' '.join(command)})")
+            print(f"(cd {package} && {chroot.shown(command)})")
         elif build.reuse and built_already(folder, repo, makepkg_conf):
             print(f">>> {package} is in {repo} already", file=sys.stderr)
         else:
             print(f">>> Building {package}", file=sys.stderr)
             fetch_sources(folder)
-            run(command, cwd=folder)
+            if container is not None:
+                built_files = container.build(folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME"))
+                chroot.add(repo, REPO_NAME, built_files)
+            else:
+                run(command, cwd=folder)
         # By the names of its packages, which the packages to preinstall are looked up by
         built.update(Srcinfo.load(folder).packages)
 
         if cross and "aarch64" in arches:
-            command = ["aur", "build", "--chroot", "--no-sync", "--database", CROSS_NAME, "--root", str(cross_repo),
-                       "--pacman-conf", str(cross_conf), *cross_args, "--force", *files]  # fmt: skip
+            command = cross_chroot.build_command(preinstalled)
             if dry:
-                print(f"(cd {package} && {' '.join(command)})")
+                print(f"(cd {package} && {chroot.shown(command)})")
             elif build.reuse and built_already(folder, cross_repo, cross_makepkg):
                 print(f">>> {package} for aarch64 is in {cross_repo} already", file=sys.stderr)
             else:
                 print(f">>> Building {package} for aarch64", file=sys.stderr)
                 fetch_sources(folder)
-                run(command, cwd=folder)
+                built_files = cross_chroot.build(
+                    folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
+                )
+                chroot.add(cross_repo, CROSS_NAME, built_files)
                 check_cross_built(folder, cross_repo)
 
     if system is not None:
