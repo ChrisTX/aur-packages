@@ -12,6 +12,7 @@ path = [
   "tests/**",
   "pyproject.toml",
   "maintainers.toml",
+  "pkgkiln.toml",
   "pins.toml",
   "watches.toml",
   "systemd/**",
