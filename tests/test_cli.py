@@ -14,6 +14,10 @@ def checkout(tmp_path: Path) -> Checkout:
     for folder in ("alpha", "local/gamma", "overrides/delta"):
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "PKGBUILD").write_text("pkgname=x\n")
+    (tmp_path / "pkgkiln.toml").write_text(
+        '[readme]\nsections = ["Tools", "Other"]\n\n'
+        '[build.groups]\npowershell-core = ["alpha"]\npowershell-full = ["alpha", "gamma"]\n'
+    )
     return Checkout(tmp_path, tmp_path)
 
 

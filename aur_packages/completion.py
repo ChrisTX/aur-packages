@@ -8,7 +8,7 @@ shell to complete paths itself.
 from collections.abc import Sequence
 
 from aur_packages.cli import TABLE, Command, Completer, Option
-from aur_packages.repo import BUILD_TEMPLATES, Checkout
+from aur_packages.repo import Checkout
 
 
 def find_option(command: Command, word: str) -> Option | None:
@@ -34,7 +34,9 @@ def values(checkout: Checkout, completer: Completer) -> list[str]:
         case "overrides":
             return [d for d in packages if d.startswith("overrides/")]
         case "buildables":
-            return [*BUILD_TEMPLATES, *packages]
+            return [*checkout.config().groups, *packages]
+        case "sections":
+            return list(checkout.config().sections)
         case "files":
             return [":files"]
         case "dirs":

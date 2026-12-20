@@ -236,7 +236,13 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
     if not packages:
         print("Usage: aur-packages publish [--section SECTION] [--adopt] PACKAGE...", file=sys.stderr)
         return 2
-    if section == "Not on the AUR" or f"### {section}" not in readme.read_text().splitlines():
+    if section not in checkout.config().sections:
+        print(
+            f"Not a section of pkgkiln.toml: {section} ({', '.join(checkout.config().sections)})",
+            file=sys.stderr,
+        )
+        return 2
+    if f"### {section}" not in readme.read_text().splitlines():
         print(f"README.md has no table of AUR packages under ### {section}", file=sys.stderr)
         return 1
     # The commits are made from the index, and README.md is rewritten

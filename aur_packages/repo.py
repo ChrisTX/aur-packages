@@ -4,19 +4,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-# Templates of build, expanded to their root packages
-BUILD_TEMPLATES: dict[str, tuple[str, ...]] = {
-    "powershell-core": ("powershell",),
-    "powershell-full": (
-        "powershell",
-        "powershell-editor-services",
-        "powershell-dsc",
-        "vscode-powershell",
-        "powershell-mmi",
-        "powershell-pester-4",
-        "powershell-powershellget-v3",
-    ),
-}
+from aur_packages import registry
 
 # The .gitignore of every package (CONTRIBUTING.md), toptal's archlinuxpackages template, which
 # each one may add its own lines to
@@ -56,6 +44,10 @@ class Checkout:
 
     root: Path
     cwd: Path
+
+    def config(self) -> registry.Config:
+        """The checkout's pkgkiln.toml: the README's sections, the build groups, the plugins."""
+        return registry.load(self.root)
 
     def package_dirs(self) -> list[str]:
         """The folders of all packages, relative to the root: the top level, local/, overrides/."""

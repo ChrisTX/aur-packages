@@ -193,7 +193,11 @@ def test_publish(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None
     (root / "local" / "beta" / "PKGBUILD").write_text("pkgname=beta\n")
     commit(root, "beta: change it")
     fake_aur(checkout, "beta")
-    assert aur.run_publish(checkout, ["beta"], "Nope", adopt=False, dry_run=False) == 1
+    # Not a section of pkgkiln.toml (without one: Other only), and one without a table in README.md
+    assert aur.run_publish(checkout, ["beta"], "Nope", adopt=False, dry_run=False) == 2
+    (root / "pkgkiln.toml").write_text('[readme]\nsections = ["Tables", "Other"]\n')
+    assert aur.run_publish(checkout, ["beta"], "Tables", adopt=False, dry_run=False) == 1
+    (root / "pkgkiln.toml").unlink()
     assert aur.run_publish(checkout, ["beta"], "Other", adopt=False, dry_run=False) == 0
     assert "beta: moved out of local/ with a history of 2 commits" in capsys.readouterr().out
     assert (root / "beta" / "PKGBUILD").exists()

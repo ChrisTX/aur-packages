@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from aur_packages import keys, maintainers, overrides, sources
-from aur_packages.repo import BUILD_TEMPLATES, OUTSIDE_AUR, Checkout, SelectionError
+from aur_packages.repo import OUTSIDE_AUR, Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
 from aur_packages.tools import require
 
@@ -1022,8 +1022,8 @@ def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
     result: list[str] = []
     for name in names:
         name = name.rstrip("/")
-        if name in BUILD_TEMPLATES:
-            result += BUILD_TEMPLATES[name]
+        if name in (groups := checkout.config().groups):
+            result += groups[name]
         elif folder := checkout.package_dir(name):
             result.append(folder)
         else:

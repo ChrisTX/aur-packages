@@ -25,7 +25,7 @@ from aur_packages import (
     updates,
     upstream,
 )
-from aur_packages.repo import BUILD_TEMPLATES, Checkout, SelectionError
+from aur_packages.repo import Checkout, SelectionError
 from aur_packages.tools import MissingTools
 
 # What the arguments or an option's value complete to: a kind, or the choices
@@ -33,7 +33,8 @@ from aur_packages.tools import MissingTools
 #   aur-packages    the packages at the top level
 #   local-packages  the packages of local/
 #   overrides       the packages of overrides/
-#   buildables      the packages and the build templates
+#   buildables      the packages and the build groups of pkgkiln.toml
+#   sections        the README's sections of pkgkiln.toml
 #   files, dirs     paths
 Completer = str | tuple[str, ...] | None
 
@@ -99,7 +100,7 @@ class Table:
 
 def run_list(checkout: Checkout, args: argparse.Namespace) -> int:
     if args.templates:
-        names = list(BUILD_TEMPLATES)
+        names = list(checkout.config().groups)
     elif args.local:
         names = [d for d in checkout.package_dirs() if d.startswith("local/")]
     else:
@@ -181,7 +182,6 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
     return build.run_build(checkout, args.arguments, settings)
 
 
-SECTIONS = ("PowerShell", ".NET", "SourceMod", "Other")
 SANITISERS = ("undefined", "address", "address,undefined")
 TARGETS = tuple(build.TARGETS)
 
@@ -245,7 +245,7 @@ for _command in (
         "does, once the package is ours on the AUR.",
         brief="Move packages of local/ to the top level, to publish them",
         options=(
-            Option(("--section",), "the table of README.md", "SECTION", SECTIONS),
+            Option(("--section",), "the table of README.md", "SECTION", "sections"),
             Option(("--adopt",), "merge the AUR's history of a package that's ours there now"),
             DRY_RUN,
         ),
@@ -343,7 +343,7 @@ for _command in (
     Command(
         "build",
         "",
-        "Build packages or a template (powershell-core, powershell-full) and their dependencies "
+        "Build packages or a build group of pkgkiln.toml (e.g. powershell-full) and their dependencies "
         "from this repository in order, in a clean chroot into a private throwaway repo (default), "
         "or --local with makepkg -fCd (--install installs each result). --dry-run prints the plan, "
         "--keep keeps the chroot repo, and --repo DIR continues in the repo of an earlier --keep, "
@@ -755,11 +755,12 @@ for _command in (
     Command(
         "list",
         "",
-        "List the packages, with --local only those of local/, or with --templates the build templates",
-        brief="List the packages, or the build templates",
+        "List the packages, with --local only those of local/, or with --templates the build groups of "
+        "pkgkiln.toml",
+        brief="List the packages, or the build groups",
         options=(
             Option(("--local",), "only the packages of local/"),
-            Option(("--templates",), "the build templates instead"),
+            Option(("--templates",), "the build groups instead"),
         ),
         run=run_list,
     ),
