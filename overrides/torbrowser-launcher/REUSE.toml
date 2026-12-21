@@ -25,6 +25,13 @@ SPDX-License-Identifier = "0BSD"
 [[annotations]]
 path = [
     "27cb52b5cc5840a1a13d8d37910d99882f9f4738.patch",
+    "apparmor-backport.patch",
+    "apparmor-firefox-denials.patch",
 ]
 SPDX-FileCopyrightText = "torbrowser-launcher contributors"
 SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = ".gitignore"
+SPDX-FileCopyrightText = "Arch Linux contributors"
+SPDX-License-Identifier = "0BSD"

@@ -2,7 +2,9 @@
 
 pkgname=torbrowser-launcher
 pkgver=0.3.9
-pkgrel=1
+# Below Arch Linux's next release, which replaces it: AppArmor profiles that let Tor Browser 16 run
+# without denials, from upstream's main and our own additions
+pkgrel=1.1
 pkgdesc="Securely and easily download, verify, install, and launch Tor Browser in Linux"
 url="https://github.com/torproject/torbrowser-launcher"
 depends=(
@@ -32,17 +34,31 @@ backup=(
 )
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/torproject/torbrowser-launcher/archive/v${pkgver}.tar.gz"
         27cb52b5cc5840a1a13d8d37910d99882f9f4738.patch
-        pyproject.toml)
+        pyproject.toml
+        apparmor-backport.patch
+        apparmor-firefox-denials.patch)
 sha256sums=('386cb590a931772a26a1a00d4fd56169ba7967ecc598984c434e7f4bebf2361e'
             '9269dd803f5b52f1dd70dc938a3da41f7cfdf76cc57c1ecb06237187dfdcff11'
-            '11557fc869021485aeba1dd31c06405ea0fbe2290d18de21324fc6f9fcaa7922')
+            '11557fc869021485aeba1dd31c06405ea0fbe2290d18de21324fc6f9fcaa7922'
+            'de69b4ad4c9f78f0df9a54b5371b1e967d9579535fa951910d1d3170381b1467'
+            'f0152fca3724b474550fc04eadd569710222fd36456aef5c7fcc778f4c45f647')
 b2sums=('62e4b7b97e358ac25a26f235832b787cd0a5f6067b7a6341c10c6ce159a62686e79b5cbcbddf2515b97582c45c0cc6a887cc7b6784fa21d14d281e540f3341a2'
         'fe0318046337adb2d7570247a9bd350d9798d98c1cee1c8e8ba8caa9f0d349f3fadfaab7b394d1a263c014b647a893eb1ee4216f44f0bfd4bffe8da01f7ae4bf'
-        '2fe6e2efed71aaf1f976578fbb1b8f523705a3e1bf0409872c6f8e9e3846ff3c87f62cde82f16b49b2098b3d92eb48c80c5acadc754d8420cf0ca56a69b9cb98')
+        '2fe6e2efed71aaf1f976578fbb1b8f523705a3e1bf0409872c6f8e9e3846ff3c87f62cde82f16b49b2098b3d92eb48c80c5acadc754d8420cf0ca56a69b9cb98'
+        'd58ae655d0b00bb16efb7627da97eccf9095c044b2cfe06b6ed6e33d1688dded925d58b09bb6d9e041efd3043765e7a9396e5fec150d260615c69f76a916228d'
+        '9dad891f0bd4bfec62dd5a45c6bddaefd702a82aeee6e86bd079cbd218d249f7d58c402ae1d11bf91bc39066cc746c38b4ed04d26ca6c884ad293803c3879ea4')
 
 prepare() {
   cd "${pkgname}-${pkgver}"
   patch -Np1 -i ../27cb52b5cc5840a1a13d8d37910d99882f9f4738.patch
+
+  # AppArmor changes of upstream's main after 0.3.9: tor reading geoip and torrc-defaults, glycin's
+  # loaders, cpu.max of any cgroup, the portals and --allow-remote over D-Bus
+  # https://github.com/torproject/torbrowser-launcher/compare/v0.3.9...49876d899a
+  patch -Np1 -i ../apparmor-backport.patch
+  # What Tor Browser 16 still needs on top (its command line, thread names, memory pressure), and
+  # denials without logging for NVIDIA, CUDA and fontconfig; not proposed upstream yet
+  patch -Np1 -i ../apparmor-firefox-denials.patch
 
   [ ! -e pyproject.toml ] # remove our pyproject.toml if upstream already has one
   cp ../pyproject.toml .

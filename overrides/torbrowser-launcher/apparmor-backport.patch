@@ -1,0 +1,139 @@
+Upstream's AppArmor changes after v0.3.9, up to 49876d899a:
+
+  be764c5 AppArmor: Make D-Bus rules formatting consistent
+  13c3bce Remove commented out dbus rule
+  76ea790 AppArmor: allow using to the File Chooser portal
+  bb273cf AppArmor: allow connecting to the Settings portal
+  cdf6330 AppArmor: fix opening external URLs with --allow-remote
+  2cf2c2e Allow tor to read geoip, geoip6 and torrc-defaults
+  1757251 fix: Update architectures in AppArmor rules
+  7919207 AppArmor: allow using glycin-loaders via bwrap
+  ab08174 AppArmor: allow newly needed access
+  7ff7c43 AppArmor: generalize rule
+
+diff --git a/apparmor/torbrowser.Browser.firefox b/apparmor/torbrowser.Browser.firefox
+index 825e21c..bf68908 100644
+--- a/apparmor/torbrowser.Browser.firefox
++++ b/apparmor/torbrowser.Browser.firefox
+@@ -1,7 +1,7 @@
+ #include <tunables/global>
+ #include <tunables/torbrowser>
+ 
+-@{torbrowser_firefox_executable} = /home/*/.local/share/torbrowser/tbb/{i686,x86_64}/tor-browser/Browser/firefox.real
++@{torbrowser_firefox_executable} = /home/*/.local/share/torbrowser/tbb/{aarch64,x86_64}/tor-browser/Browser/firefox.real
+ 
+ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   #include <abstractions/audio>
+@@ -12,6 +12,7 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   #include <abstractions/opencl>
+   #include if exists <abstractions/vulkan>
+   #include if exists <abstractions/dbus-session-strict>
++  #include if exists <abstractions/glycin>
+ 
+   userns,
+ 
+@@ -25,7 +26,6 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   # Audio support
+   /{,usr/}bin/pulseaudio Pixr,
+ 
+-  #dbus,
+   network netlink raw,
+   network tcp,
+ 
+@@ -124,10 +124,11 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   @{sys}/devices/pci[0-9]*/**/irq r,
+   /sys/devices/system/cpu/ r,
+   /sys/devices/system/cpu/present r,
++  @{sys}/devices/system/cpu/cpu[0-9]*/cpu_capacity r,
+   /sys/devices/system/node/ r,
+   /sys/devices/system/node/node[0-9]*/meminfo r,
+   /sys/fs/cgroup/cpu,cpuacct/{,user.slice/}cpu.cfs_quota_us r,
+-  /sys/fs/cgroup/user.slice/user-[0-9]*.slice/user@[0-9]*.service/app.slice/app-gnome-torbrowser-[0-9]*.scope/cpu.max r,
++  @{sys}/fs/cgroup/**/cpu.max r,
+   deny /sys/class/input/ r,
+   deny /sys/devices/virtual/block/*/uevent r,
+ 
+@@ -191,5 +192,52 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   /etc/glvnd/egl_vendor.d/{*,.json} r,
+   /usr/share/glvnd/egl_vendor.d/{,*.json} r,
+ 
++  dbus (send)
++      bus=session
++      path=/org/freedesktop/DBus
++      interface=org.freedesktop.DBus
++      member={ReleaseName,RequestName},
++
++  # Opening URLs with --allow-remote
++  dbus (bind)
++      bus=session
++      name=org.torproject.firefox.*,
++  dbus (send,receive)
++      bus=session
++      path=/org/torproject/firefox{,/**},
++
++  # Settings portal
++  dbus (send)
++      bus=session
++      path=/org/freedesktop/portal/desktop
++      interface=org.freedesktop.portal.Settings
++      member=ReadAll,
++  dbus (receive)
++      bus=session
++      path=/org/freedesktop/portal/desktop
++      interface=org.freedesktop.portal.Settings
++      member=SettingChanged,
++
++  # File chooser portal
++  dbus (send)
++      bus=session
++      path=/org/freedesktop/portal/desktop
++      interface=org.freedesktop.DBus.Properties
++      member=GetAll,
++  dbus (send)
++      bus=session
++      path=/org/freedesktop/portal/desktop
++      interface=org.freedesktop.host.portal.Registry
++      member=Register,
++  dbus (send)
++      bus=session
++      path=/org/freedesktop/portal/desktop
++      interface=org.freedesktop.portal.FileChooser,
++  dbus (receive)
++      bus=session
++      path=/org/freedesktop/portal/desktop/request/**
++      interface=org.freedesktop.portal.Request
++      member=Response,
++
+   #include <local/torbrowser.Browser.firefox>
+ }
+diff --git a/apparmor/torbrowser.Tor.tor b/apparmor/torbrowser.Tor.tor
+index fd33a65..a1a930a 100644
+--- a/apparmor/torbrowser.Tor.tor
++++ b/apparmor/torbrowser.Tor.tor
+@@ -1,7 +1,7 @@
+ #include <tunables/global>
+ #include <tunables/torbrowser>
+ 
+-@{torbrowser_tor_executable} = /home/*/.local/share/torbrowser/tbb/{i686,x86_64}/tor-browser/Browser/TorBrowser/Tor/tor
++@{torbrowser_tor_executable} = /home/*/.local/share/torbrowser/tbb/{aarch64,x86_64}/tor-browser/Browser/TorBrowser/Tor/tor
+ 
+ profile torbrowser_tor @{torbrowser_tor_executable} {
+   #include <abstractions/base>
+@@ -15,6 +15,9 @@ profile torbrowser_tor @{torbrowser_tor_executable} {
+   /etc/passwd r,
+   /etc/resolv.conf r,
+   owner @{torbrowser_home_dir}/TorBrowser/Tor/tor mr,
++  owner @{torbrowser_home_dir}/TorBrowser/Tor/torrc-defaults r,
++  owner @{torbrowser_home_dir}/TorBrowser/Tor/geoip r,
++  owner @{torbrowser_home_dir}/TorBrowser/Tor/geoip6 r,
+   owner @{torbrowser_home_dir}/TorBrowser/Data/Tor/ rw,
+   owner @{torbrowser_home_dir}/TorBrowser/Data/Tor/** rw,
+   owner @{torbrowser_home_dir}/TorBrowser/Data/Tor/lock rwk,
+diff --git a/apparmor/tunables/torbrowser b/apparmor/tunables/torbrowser
+index 1cc43d4..35b825f 100644
+--- a/apparmor/tunables/torbrowser
++++ b/apparmor/tunables/torbrowser
+@@ -1,2 +1,2 @@
+-@{torbrowser_installation_dir}=@{HOME}/.local/share/torbrowser/tbb/{i686,x86_64}/tor-browser
++@{torbrowser_installation_dir}=@{HOME}/.local/share/torbrowser/tbb/{aarch64,x86_64}/tor-browser
+ @{torbrowser_home_dir}=@{torbrowser_installation_dir}/Browser
