@@ -621,6 +621,31 @@ run (nvchecker, prek, shellcheck, shfmt, reuse, ruff, …). Mixing both in one t
 today. `pkgkiln dev …` dispatches to `pkgkiln-dev …` as git does to `git-<command>`, and says which
 package to install when it's missing; the git hooks call `pkgkiln-dev` directly.
 
+### The registry's layout
+
+The packages lived at the top level, `local/` and `overrides/` next to them, among the folders of the
+tooling (`pkgkiln/`, `tests/`, `templates/`, `system/`, …), and the code told a package's kind by its
+path in some thirty places. They move into one folder, a subfolder per kind:
+
+- `packages/aur/<name>`: published to the AUR (`push`, `pull`, `adopt`);
+- `packages/local/<name>`: ours, not on the AUR;
+- `packages/overrides/<name>`: Arch Linux's packaging with changes of ours, a subtree of Arch's.
+
+A package's kind is the name of its folder's parent: one rule instead of the path prefixes. The
+kinds keep their behaviour, so their names are fixed; the folder they're in is the registry's
+(`[registry] packages` of `pkgkiln.toml`, `packages` by default). Commands take packages by name as
+before, commit messages keep the package's name as their scope (`upgpkg: powershell …`), and
+README.md's links point into the new folders.
+
+The move keeps the AUR's history: `push` publishes a package's history by splitting its folder out
+(`git subtree split`), which only follows that path, so a plain `git mv` would give every package a
+new root commit, which the AUR refuses. The move is one commit, then one join commit per package,
+like `publish`'s, which records the old folder's split for the new one (`git-subtree-dir`,
+`git-subtree-mainline`, `git-subtree-split`): for the AUR's packages, the overrides' subtrees of
+Arch's packaging (`overrides pull`) and the packages of `local/` alike (`publish` looks their earlier
+history up). Each AUR package's split is the same commit before and after, which proves it without
+pushing anything.
+
 ### Moving packages between local/ and overrides/
 
 Which folder a package belongs in follows what it replaces (CONTRIBUTING.md): an override replaces a
@@ -715,7 +740,8 @@ Each step keeps the tests passing and the current commands working:
    `pkgkiln/` and `./aur-packages` `./pkgkiln-dev`, at once, without aliases.
 8. The man pages only from the package: `man install` and `man remove` go, generating them stays a
    build step.
-9. The system repository: root-owned repositories and state in `/var/lib/pkgkiln/repos`, the
+9. The system repository (sub-steps 9a to 9d; the registry's layout between 9c and 9d): root-owned
+   repositories and state in `/var/lib/pkgkiln/repos`, the
    `pkgkiln` system user (sysusers.d) with its folders, the shipped sudoers rules, `repo init` with
    the repository key, `repo commit`, `repo signers`, per-person package signatures; registries'
    clones fetched as the build user. The launcher never runs a checkout's code as root or as
