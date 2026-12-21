@@ -27,3 +27,12 @@ def isolated_system_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pyt
     empty = tmp_path_factory.mktemp("system-state")
     for module in (system, repostate, commit):
         monkeypatch.setattr(module, "SYSTEM_STATE", empty)
+
+
+@pytest.fixture(autouse=True)
+def isolated_makepkg_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep signing away from the user's makepkg.conf, whose GPGKEY it would take otherwise: gpg's
+    default key of the test's keyring instead (test_signing tests the real lookup)."""
+    from pkgkiln import signing
+
+    monkeypatch.setattr(signing, "makepkg_key", lambda: "")
