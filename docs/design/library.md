@@ -393,9 +393,14 @@ its own folder without linking to anything. pkgkiln decides from the packages' m
 - **Built against an older version of ours**: every package records its build environment, every
   package installed in its chroot with its exact version, in its `.BUILDINFO` (`installed = …`;
   powershell's lists 229). A package is due for a rebuild when one of those is a package of the
-  target repository that now has another version, or the same version built later. That is
-  powershell after a new `dotnet-markdig`. Arch Linux's packages don't count: Arch rebuilds for its
-  own changes, and ours would be rebuilt after every toolchain update otherwise.
+  target repository that now has another version, or the same version built later, and its build
+  takes it in: its makedepends, and what those need to run (powershell's `powershell-build-deps`
+  and the libraries it depends on). Not every package of the chroot, which can hold more than a
+  package needs (on the desktop, ambuild and arch-manwarn turned up in a dozen unrelated ones), and
+  not a runtime dependency, whose change needs no rebuild (a library linked to is the soname
+  check's). That is powershell after a new `dotnet-markdig`. Arch Linux's packages don't count:
+  Arch rebuilds for its own changes, and ours would be rebuilt after every toolchain update
+  otherwise.
 - **A soname nothing provides any more**: makepkg records what a package links to from other
   packages as `depend = libfoo.so=1-64`. When no repository provides that soname any more, the
   package is due, as Arch's `sogrep` finds them. Game libraries were never declared, so they can't
@@ -407,11 +412,15 @@ its own folder without linking to anything. pkgkiln decides from the packages' m
   that is only a tool.
 
 `sync` plans the rebuilds with the rest, each with its reason ("built against dotnet-markdig 1.2-1,
-the repository has 1.3-1"), and builds them in dependency order in the same run. The preparation
-does them unattended: they are our packages or AUR commits reviewed already, so they need no review.
-A rebuild keeps its version, so `reinstall` installs it afterwards, as for VCS packages; the
-`.BUILDINFO` of each package added is read once and kept in the repository's state, so a plan needs
-no package file opened.
+the repository has 1.3-1"), and builds them in dependency order in the same run; with them what
+takes in a package the run upgrades (powershell when the run builds a new dotnet-markdig), but not
+what takes in one only rebuilt at the same version, which changes nothing for a package that only
+runs it (the modules, which run powershell to build). `--no-rebuild` leaves them out. The
+preparation does them unattended: they are our packages or AUR commits reviewed already, so they
+need no review. A rebuild keeps its version, so `reinstall` installs it afterwards, as for VCS
+packages. A package file never changes, so its `.BUILDINFO`, the archive's first member, is read
+once and kept in a cache of the user's by file name: no privilege, and a plan opens no package file
+twice.
 
 ### Review
 
