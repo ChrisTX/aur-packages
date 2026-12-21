@@ -74,7 +74,7 @@ pkgver() {
 build() {
   cd "$_repo" || exit
   python -m build --wheel --no-isolation
-  ./pkgkiln-dev man install --dir "$srcdir/man1"
+  python -m pkgkiln.manpage "$srcdir/man1"
 }
 
 check() {
