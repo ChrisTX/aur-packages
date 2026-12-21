@@ -35,6 +35,9 @@ def test_list(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     assert capsys.readouterr().out == "alpha\nlocal/gamma\noverrides/delta\n"
     assert run(checkout, "list", "--local") == 0
     assert capsys.readouterr().out == "local/gamma\n"
+    assert run(checkout, "list", "--groups") == 0
+    assert capsys.readouterr().out == "powershell-core\npowershell-full\n"
+    # --templates, its name before, still works
     assert run(checkout, "list", "--templates") == 0
     assert capsys.readouterr().out == "powershell-core\npowershell-full\n"
 

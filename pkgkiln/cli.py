@@ -115,7 +115,7 @@ class Table:
 
 
 def run_list(checkout: Checkout, args: argparse.Namespace) -> int:
-    if args.templates:
+    if args.groups:
         names = list(checkout.groups())
     elif args.local:
         names = [d for d in checkout.package_dirs() if kind(d) == LOCAL]
@@ -394,7 +394,7 @@ for _command in (
     Command(
         "build",
         "",
-        "Build packages or a build group of pkgkiln.toml (e.g. powershell-full) and their dependencies "
+        "Build packages or a group of the PKGBUILDs (e.g. powershell-extra) and their dependencies "
         "from this repository in order, in a clean chroot into a private throwaway repo (default), "
         "or --local with makepkg -fCd (--install installs each result). --dry-run prints the plan, "
         "--keep keeps the chroot repo, and --repo DIR continues in the repo of an earlier --keep, "
@@ -1015,12 +1015,12 @@ for _command in (
     Command(
         "list",
         "",
-        "List the packages, with --local only those of local/, or with --templates the groups of their "
+        "List the packages, with --local only those of local/, or with --groups the groups of their "
         "PKGBUILDs (groups=()), which build takes as build groups",
         brief="List the packages, or the build groups",
         options=(
             Option(("--local",), "only the packages of local/"),
-            Option(("--templates",), "the build groups instead"),
+            Option(("--groups",), "the groups instead", aliases=("--templates",)),
         ),
         run=run_list,
     ),
@@ -1113,7 +1113,7 @@ GROUPS = {
 
 # What a command's arguments are called in its synopsis, by the completer of its arguments
 ARGUMENTS = {
-    "buildables": "[PACKAGE|TEMPLATE...]",
+    "buildables": "[PACKAGE|GROUP...]",
     "files": "FILE",
     "dirs": "DIR",
     "commands": "[COMMAND]",

@@ -1051,7 +1051,7 @@ def provided_names(checkout: Checkout, folder: str) -> set[str]:
 def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
     """Each argument a group of the PKGBUILDs (groups=()), expanded to its packages, or a package. A
     group's member that a package given provides is left out, and what the members depend on comes
-    from the build's dependencies, so build powershell-full powershell-lts builds the modules
+    from the build's dependencies, so build powershell-extra powershell-lts builds PSES and DSC
     against LTS, and no powershell next to it (pacman's rules for providers)."""
     groups = checkout.groups()
     given: list[str] = []
@@ -1060,7 +1060,7 @@ def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
         if name in groups:
             continue
         if (folder := checkout.package_dir(name)) is None:
-            raise SelectionError(f"Not a template or package: {name}")
+            raise SelectionError(f"Not a group or package: {name}")
         given.append(folder)
     provided = {provided for folder in given for provided in provided_names(checkout, folder)}
     result: list[str] = []
@@ -1198,10 +1198,10 @@ def run(command: list[str], cwd: Path | None = None) -> None:
 def run_build(
     checkout: Checkout, names: Sequence[str], build: Build, planned: Sequence[str] | None = None
 ) -> int:
-    """Build packages or templates and their dependencies in order: see the module's docstring; with
+    """Build packages or groups and their dependencies in order: see the module's docstring; with
     planned, those folders in that order (build_all)."""
     if not names and planned is None:
-        print("pkgkiln build: expected templates or packages (pkgkiln help build)", file=sys.stderr)
+        print("pkgkiln build: expected groups or packages (pkgkiln help build)", file=sys.stderr)
         return 2
     # The private repository's files, the packages, and the copies --add puts into the system's
     # repository are read by pacman's DownloadUser (alpm), whatever the user's umask (027 for a

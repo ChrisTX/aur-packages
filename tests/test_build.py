@@ -85,7 +85,7 @@ def test_multilib_through_a_dependency(checkout: Checkout) -> None:
 
 def test_roots(checkout: Checkout) -> None:
     assert build.roots(checkout, ["app/", "lone"]) == ["app", "lone"]
-    with pytest.raises(SelectionError, match="Not a template or package: nope"):
+    with pytest.raises(SelectionError, match="Not a group or package: nope"):
         build.roots(checkout, ["nope"])
 
 
