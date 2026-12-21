@@ -1,7 +1,10 @@
 """The repository's key and its signers, with throwaway keyrings: repo init, signers, export,
 checking the packages' signatures, and the keyring helpers."""
 
+import os
+import shutil
 import subprocess
+import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -41,13 +44,17 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, homes: Path) -> Iter
     database.add(repodb.from_file(package_file(root, "old", "1-1")))
     with repodb.locked(database.path):
         database.write()
-    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    # A short path: without /run/user/<uid>, as in a chroot, gpg-agent puts its socket into the
+    # keyring's folder, whose path a socket's name can't take past 107 characters, as pytest's are
+    state = Path(tempfile.mkdtemp(prefix="pkgkiln-"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
     system = build.SystemRepo("aur", root, root / "aur.db.tar.zst")
     monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
     yield system
     subprocess.run(
         ["gpgconf", "--homedir", str(RepoState.load("aur").keyring), "--kill", "gpg-agent"], check=False
     )
+    shutil.rmtree(state)
 
 
 def test_helpers(homes: Path) -> None:
@@ -161,3 +168,14 @@ def test_migrate(
     with pytest.raises(build.BuildError, match="belongs to root already"):
         commit.apply(commit.Change("aur", migrate=str(owners)), system)
     subprocess.run(["gpgconf", "--homedir", str(state.keyring), "--kill", "gpg-agent"], check=False)
+
+
+def test_root_trusts_its_keys(system: build.SystemRepo, person: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Applied as root, the change that creates the key adds it to the host's pacman keyring, with the
+    signers, so pacman takes the database it signs from now on."""
+    trusted: list[list[str]] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(commit, "trust_locally", lambda armoured, keys: trusted.append(keys))
+    assert repos.run_init("") == 0
+    state = RepoState.load("aur")
+    assert trusted == [[state.key, person]]

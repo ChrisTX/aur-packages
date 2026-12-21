@@ -141,6 +141,18 @@ def database_signer(system: SystemRepo, state: RepoState) -> Callable[[Path], No
     return signing_module.sign
 
 
+def trust_locally(armoured: str, fingerprints: list[str]) -> None:
+    """Add keys to pacman's keyring of this host and sign them locally, as repo use does on a client:
+    the repository's own key, which signs its database from now on, and its signers, whose packages
+    pacman checks with SigLevel = Required TrustedOnly."""
+    with tempfile.NamedTemporaryFile("w", suffix=".asc", prefix="pkgkiln-") as file:
+        file.write(armoured)
+        file.flush()
+        subprocess.run(["pacman-key", "--add", file.name], check=True, stdout=subprocess.DEVNULL)
+    for fingerprint in fingerprints:
+        subprocess.run(["pacman-key", "--lsign-key", fingerprint], check=True, stdout=subprocess.DEVNULL)
+
+
 def update_keys(change: Change, system: SystemRepo, state: RepoState) -> None:
     """The repository's key and its signers: generated, imported and certified, or removed."""
     if change.create_key and not state.key:
@@ -156,6 +168,9 @@ def update_keys(change: Change, system: SystemRepo, state: RepoState) -> None:
         if fingerprint in state.signers:
             state.signers.remove(fingerprint)
             repokeys.remove(state.keyring, fingerprint)
+    created = ([state.key] if change.create_key and state.key else []) + list(change.signers_add)
+    if created and os.geteuid() == 0:
+        trust_locally(repokeys.export(state.keyring, created), created)
     changed = change.create_key or change.signers_add or change.signers_remove
     if state.key and (changed or not state.public_keys.exists()):
         # Readable by everyone, unlike the keyring: repo signers export and repo publish need no rights
