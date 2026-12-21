@@ -1,0 +1,4 @@
+# The build user of pkgkiln (docs/design/library.md, Who owns what): it runs everything that touches
+# untrusted code or data outside the chroot (the AUR's clones, makepkg reading PKGBUILDs,
+# makechrootpkg's download of the sources), so none of it reaches a person's home or keys.
+u pkgkiln - "pkgkiln build user" /var/lib/pkgkiln/home

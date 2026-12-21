@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pkgkiln import system
+
 Ask = Callable[[str], str]
 Show = Callable[[str], None]
 
@@ -54,16 +56,15 @@ class Pending:
 
 
 def git(clone: Path, *arguments: str) -> str:
-    return subprocess.run(
-        ["git", "-C", str(clone), *arguments], capture_output=True, text=True, check=True
-    ).stdout
+    """git in a clone, also one of the build user's, which the review only reads."""
+    return subprocess.run(system.git(clone, *arguments), capture_output=True, text=True, check=True).stdout
 
 
 def fetched_head(clone: Path) -> str:
     """The commit fetched last: the remote's branch of the clone (origin/HEAD, else its branch)."""
     for ref in ("origin/HEAD", f"origin/{git(clone, 'rev-parse', '--abbrev-ref', 'HEAD').strip()}"):
         result = subprocess.run(
-            ["git", "-C", str(clone), "rev-parse", "--verify", "--quiet", ref],
+            system.git(clone, "rev-parse", "--verify", "--quiet", ref),
             capture_output=True,
             text=True,
             check=False,
@@ -84,7 +85,7 @@ def pending(
     descends = True
     if commit:
         result = subprocess.run(
-            ["git", "-C", str(clone), "merge-base", "--is-ancestor", commit, head],
+            system.git(clone, "merge-base", "--is-ancestor", commit, head),
             capture_output=True,
             check=False,
         )
@@ -130,16 +131,15 @@ def pager(text: str) -> None:
 
 
 def shell(item: Pending) -> None:
-    """A shell in a checkout of the commit to review, removed afterwards."""
+    """A shell in the files of the commit to review, a copy removed afterwards: extracted, as the
+    clone may be the build user's, which the review only reads."""
     with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
-        git(item.clone, "worktree", "add", "--detach", "--quiet", folder, item.head)
-        try:
-            print(
-                f"A shell in {item.base} at {item.head[:12]}; exit to return to the review", file=sys.stderr
-            )
-            subprocess.run([os.environ.get("SHELL") or "/bin/sh"], cwd=folder, check=False)
-        finally:
-            git(item.clone, "worktree", "remove", "--force", folder)
+        archive = subprocess.run(
+            system.git(item.clone, "archive", item.head), capture_output=True, check=True
+        ).stdout
+        subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True)
+        print(f"A shell in {item.base} at {item.head[:12]}; exit to return to the review", file=sys.stderr)
+        subprocess.run([os.environ.get("SHELL") or "/bin/sh"], cwd=folder, check=False)
 
 
 def confirm(item: Pending, ask: Ask) -> bool:

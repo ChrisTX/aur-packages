@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import repodb, repokeys
+from pkgkiln import repodb, repokeys, system
 from pkgkiln import signing as signing_module
 from pkgkiln.build import PACKAGE_FILE, BuildError, SystemRepo, package_files, repo_filenames
 from pkgkiln.repostate import RepoState
@@ -333,7 +333,7 @@ def commit(change: Change, system: SystemRepo | None = None) -> Result:
 
 def sudo() -> list[str]:
     """How to run as root: $AUR_PACMAN_AUTH, as for aurutils, else sudo."""
-    return (os.environ.get("AUR_PACMAN_AUTH") or "sudo").split()
+    return system.sudo()
 
 
 def run_commit(staging: Path) -> int:
@@ -365,8 +365,5 @@ def run_commit(staging: Path) -> int:
 
 
 def installed_module() -> bool:
-    """Whether this code is the installed package's: a root-owned folder nobody else can write to,
-    never a checkout's, which its user could change."""
-    folder = Path(__file__).resolve().parent
-    info = folder.stat()
-    return info.st_uid == 0 and not info.st_mode & 0o022 and str(folder).startswith("/usr/")
+    """Whether this code is the installed package's, never a checkout's (system.installed_module)."""
+    return system.installed_module()

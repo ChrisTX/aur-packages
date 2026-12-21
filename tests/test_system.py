@@ -1,0 +1,123 @@
+"""The system side: the build user, its folders and system files, and where only installed code runs."""
+
+import os
+import pwd
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from pkgkiln import launcher, review, system
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_as_build_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
+    monkeypatch.setattr(system, "running_as_build_user", lambda: False)
+    assert system.as_build_user(["git", "fetch"]) == ["sudo", "-u", "pkgkiln", "--", "git", "fetch"]
+    monkeypatch.setenv("AUR_PACMAN_AUTH", "doas")
+    assert system.as_build_user(["git"]) == ["doas", "-u", "pkgkiln", "--", "git"]
+    # The build user itself runs it as it is
+    monkeypatch.setattr(system, "running_as_build_user", lambda: True)
+    assert system.as_build_user(["git"]) == ["git"]
+
+
+def test_system_repository(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(system, "SYSTEM_STATE", tmp_path)
+    assert not system.system_repository("aur")
+    (tmp_path / "aur").mkdir()
+    assert system.system_repository("aur")
+
+
+def test_git_names_the_clone_safe(tmp_path: Path) -> None:
+    assert system.git(tmp_path, "log") == [
+        "git",
+        "-c",
+        f"safe.directory={tmp_path}",
+        "-C",
+        str(tmp_path),
+        "log",
+    ]
+
+
+def test_installed_module(tmp_path: Path) -> None:
+    # This checkout's code, and a folder of the user's, aren't the installed package's
+    assert not system.installed_module()
+    assert not system.installed_module(tmp_path)
+    assert not launcher.installed(tmp_path)
+
+
+def test_launcher_refuses_a_checkouts_code_as_root_or_the_build_user(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    assert launcher.runs_installed_code_only()
+    monkeypatch.setattr(os, "geteuid", lambda: 4242)
+    monkeypatch.setattr(
+        pwd, "getpwuid", lambda uid: pwd.struct_passwd(("pkgkiln", "x", uid, uid, "", "/", ""))
+    )
+    assert launcher.runs_installed_code_only()
+    monkeypatch.setattr(pwd, "getpwuid", lambda uid: pwd.struct_passwd(("alice", "x", uid, uid, "", "/", "")))
+    assert not launcher.runs_installed_code_only()
+    # This test's own module is a checkout's: run as the build user, the launcher stops
+    monkeypatch.setattr(
+        pwd, "getpwuid", lambda uid: pwd.struct_passwd(("pkgkiln", "x", uid, uid, "", "/", ""))
+    )
+    monkeypatch.setattr(sys, "argv", ["pkgkiln", "sync"])
+    with pytest.raises(SystemExit, match="only the installed package runs"):
+        launcher.main()
+
+
+def test_review_shell_reads_an_extracted_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clone = tmp_path / "clone"
+    clone.mkdir()
+    git = ["git", "-C", str(clone), "-c", "user.name=a", "-c", "user.email=a@b", "-c", "commit.gpgsign=false"]
+    subprocess.run(["git", "init", "-q", str(clone)], check=True)
+    (clone / "PKGBUILD").write_text("pkgname=x\n")
+    subprocess.run([*git, "add", "PKGBUILD"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "x"], check=True)
+    head = subprocess.run(
+        [*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True
+    ).stdout.strip()
+    seen = tmp_path / "seen"
+    script = tmp_path / "shell"
+    script.write_text(f"#!/bin/sh\nls > {seen}\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("SHELL", str(script))
+    review.shell(review.Pending("x", clone, head))
+    assert seen.read_text() == "PKGBUILD\n"
+    # Nothing was written into the clone: no worktree of the review left in it
+    assert not (clone / ".git" / "worktrees").exists()
+
+
+def entries(path: Path) -> list[list[str]]:
+    return [line.split() for line in path.read_text().splitlines() if line and not line.startswith("#")]
+
+
+def test_system_files() -> None:
+    users = entries(ROOT / "system" / "pkgkiln.sysusers")
+    assert users == [["u", "pkgkiln", "-", '"pkgkiln', "build", 'user"', "/var/lib/pkgkiln/home"]]
+    folders = {
+        path: (mode, owner)
+        for kind, path, mode, owner, group, age in entries(ROOT / "system" / "pkgkiln.tmpfiles")
+    }
+    # The build user's home is there, only its own, and so is the folder of the AUR's clones
+    assert folders["/var/lib/pkgkiln/home"] == ("0700", "pkgkiln")
+    assert folders[str(system.AUR_CLONES)] == ("0755", "pkgkiln")
+    # Root's for the repositories' state
+    assert folders["/var/lib/pkgkiln/repos"] == ("0755", "root")
+    assert all(re.fullmatch(r"0[0-7]{3}", mode) for mode, _ in folders.values())
+
+
+@pytest.mark.skipif(shutil.which("visudo") is None, reason="visudo isn't installed (sudo)")
+def test_sudoers_parses() -> None:
+    result = subprocess.run(
+        ["visudo", "-c", "-f", str(ROOT / "system" / "pkgkiln.sudoers")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert os.access(ROOT / "system" / "pkgkiln.sudoers", os.R_OK)

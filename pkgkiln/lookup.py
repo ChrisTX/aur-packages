@@ -1,8 +1,9 @@
 """Looking packages up in the registries: info, depends and fetch (docs/design/library.md, step 4).
 
 info shows a package from wherever it resolves, depends the plan to build packages (resolve), and
-fetch keeps the AUR's git repositories of packages in $XDG_DATA_HOME/pkgkiln/aur/<pkgbase>, which
-stay for the diffs a review shows; a clone there is fetched, not merged, so nothing changes before a
+fetch keeps the AUR's git repositories of packages in $XDG_DATA_HOME/pkgkiln/aur/<pkgbase>, or for a
+repository that belongs to root in the build user's /var/lib/pkgkiln/aur, fetched as it, which stay
+for the diffs a review shows; a clone there is fetched, not merged, so nothing changes before a
 review. With AUR_FETCH_USE_MIRROR=1, from the AUR's mirror on GitHub, a branch per pkgbase, as
 aurutils' aur fetch.
 """
@@ -13,17 +14,30 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import aurweb, resolve
+from pkgkiln import aurweb, resolve, system
 from pkgkiln.registries import Candidate, Registries
 from pkgkiln.repo import Checkout
 
 MIRROR = "https://github.com/archlinux/aur.git"
 
 
-def clones_dir() -> Path:
-    """Where the AUR's clones are kept: for good, the reviews diff against them."""
+def clones_dir(build_user: bool = False) -> Path:
+    """Where the AUR's clones are kept: for good, the reviews diff against them; the build user's
+    for a repository that belongs to root."""
+    if build_user:
+        return system.AUR_CLONES
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
     return Path(base) / "pkgkiln" / "aur"
+
+
+def for_build_user() -> bool:
+    """Whether the system repository belongs to root, whose clones are the build user's."""
+    from pkgkiln.build import BuildError, SystemRepo  # here: build imports this module
+
+    try:
+        return system.system_repository(SystemRepo.find().name)
+    except BuildError, OSError, subprocess.CalledProcessError:
+        return False
 
 
 def describe(candidate: Candidate) -> list[str]:
@@ -110,18 +124,23 @@ def run_depends(checkout: Checkout, names: Sequence[str], graph: bool, reverse: 
     return 1 if plan.missing else 0
 
 
-def fetch(base: str, mirror: bool) -> Path:
-    """The AUR's git repository of a pkgbase in clones_dir(): cloned, or fetched if it's there."""
-    target = clones_dir() / base
+def fetch(base: str, mirror: bool, build_user: bool = False) -> Path:
+    """The AUR's git repository of a pkgbase in clones_dir(): cloned, or fetched if it's there; as the
+    build user, in its folder, for a repository that belongs to root."""
+    target = clones_dir(build_user) / base
+
+    def run(command: list[str]) -> None:
+        subprocess.run(system.as_build_user(command) if build_user else command, check=True)
+
     if (target / ".git").is_dir():
-        subprocess.run(["git", "-C", str(target), "fetch", "--quiet", "origin"], check=True)
+        run(system.git(target, "fetch", "--quiet", "origin"))
         return target
-    target.parent.mkdir(parents=True, exist_ok=True)
+    if not build_user:
+        target.parent.mkdir(parents=True, exist_ok=True)
     if mirror:
-        command = ["git", "clone", "--quiet", "--single-branch", "--branch", base, MIRROR, str(target)]
+        run(["git", "clone", "--quiet", "--single-branch", "--branch", base, MIRROR, str(target)])
     else:
-        command = ["git", "clone", "--quiet", f"{aurweb.location()}/{base}.git", str(target)]
-    subprocess.run(command, check=True)
+        run(["git", "clone", "--quiet", f"{aurweb.location()}/{base}.git", str(target)])
     return target
 
 
@@ -133,6 +152,7 @@ def run_fetch(checkout: Checkout, names: Sequence[str]) -> int:
     chain = Registries.default(checkout)
     found = chain.lookup(names)
     mirror = os.environ.get("AUR_FETCH_USE_MIRROR", "0") not in ("", "0")
+    build_user = for_build_user()
     status = 0
     for name in names:
         candidate = found.get(name)
@@ -143,7 +163,7 @@ def run_fetch(checkout: Checkout, names: Sequence[str]) -> int:
             print(f"{candidate.folder}  ({candidate.registry}, a local registry)")
         else:
             try:
-                print(fetch(candidate.base, mirror))
+                print(fetch(candidate.base, mirror, build_user))
             except subprocess.CalledProcessError as error:
                 print(f"{name}: git failed: {error}", file=sys.stderr)
                 status = 1

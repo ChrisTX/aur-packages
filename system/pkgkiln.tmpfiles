@@ -1,0 +1,12 @@
+# The folders of pkgkiln (docs/design/library.md, Folders): root's for the repositories' state, the
+# build user's for what it fetches and builds; readable by everyone, apart from homes and keyrings.
+d /var/lib/pkgkiln 0755 root root -
+d /var/lib/pkgkiln/repos 0755 root root -
+d /var/lib/pkgkiln/home 0700 pkgkiln pkgkiln -
+d /var/lib/pkgkiln/aur 0755 pkgkiln pkgkiln -
+d /var/lib/pkgkiln/registries 0755 pkgkiln pkgkiln -
+d /var/lib/pkgkiln/keyring 0700 pkgkiln pkgkiln -
+d /var/lib/pkgkiln/sources 0755 pkgkiln pkgkiln -
+d /var/cache/pkgkiln 0755 root root -
+d /var/cache/pkgkiln/builds 0755 pkgkiln pkgkiln -
+d /var/cache/pkgkiln/staging 0755 pkgkiln pkgkiln -

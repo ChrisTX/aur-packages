@@ -1,0 +1,59 @@
+"""The system side of pkgkiln (docs/design/library.md, Who owns what): the build user, its folders,
+and which code may run where.
+
+A repository that belongs to root (its state in /var/lib/pkgkiln/repos) is built for by the build
+user, pkgkiln, from the package's sysusers.d file: it owns the AUR's clones and runs everything that
+touches untrusted code or data outside the chroot, so none of it reaches a person's home or keys. A
+repository of an owning user, as before, keeps that user's folders. As root and as the build user,
+only the installed package's code runs, never a checkout's, which its user could change.
+"""
+
+from __future__ import annotations
+
+import os
+import pwd
+from pathlib import Path
+
+from pkgkiln.repostate import SYSTEM_STATE
+
+BUILD_USER = "pkgkiln"
+# The build user's folders, from the package's tmpfiles.d file
+AUR_CLONES = Path("/var/lib/pkgkiln/aur")
+
+
+def system_repository(name: str) -> bool:
+    """Whether a repository belongs to root: its state is the system's."""
+    return (SYSTEM_STATE / name).is_dir()
+
+
+def running_as_build_user() -> bool:
+    try:
+        return pwd.getpwuid(os.geteuid()).pw_name == BUILD_USER
+    except KeyError:
+        return False
+
+
+def sudo() -> list[str]:
+    """How to change users: $AUR_PACMAN_AUTH, as for aurutils, else sudo."""
+    return (os.environ.get("AUR_PACMAN_AUTH") or "sudo").split()
+
+
+def as_build_user(command: list[str]) -> list[str]:
+    """A command as the build user, as it is when that's who runs it."""
+    if running_as_build_user():
+        return command
+    return [*sudo(), "-u", BUILD_USER, "--", *command]
+
+
+def git(clone: Path, *arguments: str) -> list[str]:
+    """git in a clone, which may be another user's: git refuses those ("dubious ownership") unless
+    they're named as safe."""
+    return ["git", "-c", f"safe.directory={clone}", "-C", str(clone), *arguments]
+
+
+def installed_module(folder: Path | None = None) -> bool:
+    """Whether code is the installed package's: a root-owned folder in /usr nobody else can write to,
+    never a checkout's, which its user could change."""
+    folder = (folder or Path(__file__).parent).resolve()
+    info = folder.stat()
+    return info.st_uid == 0 and not info.st_mode & 0o022 and str(folder).startswith("/usr/")

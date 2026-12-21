@@ -20,6 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from pkgkiln import aurweb, build, commit, pins, resolve, review, updates, vcs
+from pkgkiln import system as system_side
 from pkgkiln.lookup import fetch
 from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
 from pkgkiln.repo import Checkout
@@ -72,7 +73,7 @@ def srcinfo_of(candidate: Candidate, clone_of: Callable[[str], Path]) -> Srcinfo
     clone = clone_of(candidate.base)
     head = review.fetched_head(clone)
     text = subprocess.run(
-        ["git", "-C", str(clone), "show", f"{head}:.SRCINFO"], capture_output=True, text=True, check=True
+        system_side.git(clone, "show", f"{head}:.SRCINFO"), capture_output=True, text=True, check=True
     ).stdout
     return Srcinfo.parse(text)
 
@@ -251,10 +252,12 @@ def run_sync(
         chain = Registries([LocalRegistry("ours", worktree), AurRegistry()])
     mirror = os.environ.get("AUR_FETCH_USE_MIRROR", "0") not in ("", "0")
     clones: dict[str, Path] = {}
+    # A repository that belongs to root has the build user fetch and check out the AUR's clones
+    build_user = system_side.system_repository(system.name)
 
     def clone_of(base: str) -> Path:
         if base not in clones:
-            clones[base] = fetch(base, mirror)
+            clones[base] = fetch(base, mirror, build_user)
         return clones[base]
 
     try:
@@ -332,9 +335,11 @@ def run_sync(
         if candidate.folder is not None:
             folders.append(str(candidate.folder.relative_to(worktree.root)))
         else:
+            checkout_command = system_side.git(
+                clone_of(base), "checkout", "--quiet", "--detach", approved[base]
+            )
             subprocess.run(
-                ["git", "-C", str(clone_of(base)), "checkout", "--quiet", "--detach", approved[base]],
-                check=True,
+                system_side.as_build_user(checkout_command) if build_user else checkout_command, check=True
             )
             folders.append(str(clone_of(base)))
     settings.add = True

@@ -1,0 +1,5 @@
+# The build user of pkgkiln runs devtools' chroot tools as root, as aur-chroot(1) describes for
+# aurutils; makechrootpkg with the environment makepkg needs. People commit to a repository with
+# the sudo rights they have, so nothing else is allowed here.
+pkgkiln ALL = (root) NOPASSWD: /usr/bin/mkarchroot, /usr/bin/arch-nspawn
+pkgkiln ALL = (root) NOPASSWD:SETENV: /usr/bin/makechrootpkg

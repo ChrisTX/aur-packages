@@ -45,6 +45,8 @@ def test_fetch(checkout: Checkout, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     commands: list[list[str]] = []
     monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
     monkeypatch.delenv("AUR_FETCH_USE_MIRROR", raising=False)
+    monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
+    monkeypatch.setattr(lookup, "for_build_user", lambda: False)
     assert lookup.run_fetch(checkout, ["aurdep", "lib"]) == 0
     target = tmp_path / "data" / "pkgkiln" / "aur" / "aurdep"
     assert commands == [["git", "clone", "--quiet", "https://aur.archlinux.org/aurdep.git", str(target)]]
@@ -54,4 +56,19 @@ def test_fetch(checkout: Checkout, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert commands[-1][-4:] == ["--branch", "aurdep", lookup.MIRROR, str(target)]
     (target / ".git").mkdir(parents=True)
     lookup.fetch("aurdep", mirror=True)
-    assert commands[-1] == ["git", "-C", str(target), "fetch", "--quiet", "origin"]
+    assert commands[-1] == [
+        "git",
+        "-c",
+        f"safe.directory={target}",
+        "-C",
+        str(target),
+        "fetch",
+        "--quiet",
+        "origin",
+    ]
+    # For a repository that belongs to root: in the build user's folder, as it
+    lookup.fetch("other", mirror=False, build_user=True)
+    assert commands[-1] == [
+        "sudo", "-u", "pkgkiln", "--",
+        "git", "clone", "--quiet", "https://aur.archlinux.org/other.git", "/var/lib/pkgkiln/aur/other",
+    ]  # fmt: skip
