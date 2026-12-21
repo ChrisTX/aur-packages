@@ -1,7 +1,8 @@
 """The registry's configuration, pkgkiln.toml at its root: what the tooling would hard-code otherwise.
 
-The README's sections, the build groups and the plugins a registry enables; a registry without the
-file has one section, Other, and neither groups nor plugins.
+The registry's name and remote, the README's sections, the build groups and the plugins it enables;
+a registry without the file is called ours, has no remote and one section, Other, and neither groups
+nor plugins.
 """
 
 import functools
@@ -17,6 +18,10 @@ FILE = "pkgkiln.toml"
 class Config:
     """The settings of pkgkiln.toml."""
 
+    # The registry's name, and the remote the build user's clone of it is fetched from, for a
+    # repository that belongs to root (system.registry_clone)
+    name: str = "ours"
+    remote: str = ""
     sections: tuple[str, ...] = ("Other",)
     groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
     plugins: tuple[str, ...] = ()
@@ -41,7 +46,10 @@ def parse(path: Path, _mtime: int) -> Config:
     data = tomllib.loads(path.read_text())
     readme = data.get("readme", {})
     groups = data.get("build", {}).get("groups", {})
+    registry = data.get("registry", {})
     return Config(
+        name=str(registry.get("name", Config.name)),
+        remote=str(registry.get("remote", "")),
         sections=strings(readme["sections"], "readme.sections") if "sections" in readme else Config.sections,
         groups={name: strings(value, f"build.groups.{name}") for name, value in groups.items()},
         plugins=strings(data.get("plugins", {}).get("enabled", []), "plugins.enabled"),

@@ -146,7 +146,10 @@ def complete(checkout: Checkout, words: Sequence[str]) -> list[str]:
         return matching(values(checkout, option.complete), current, f"{name}=")
     if current.startswith("-") and not ended:
         candidates = [
-            f"{name}\t{o.help}" for o in target.options if o.repeat or o not in used for name in o.names
+            f"{name}\t{o.help}"
+            for o in target.options
+            if not o.hidden and (o.repeat or o not in used)
+            for name in o.names
         ]
         return matching(candidates, current)
     if command.subcommands and sub is None:

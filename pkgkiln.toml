@@ -1,6 +1,11 @@
 # The configuration of this registry (docs/design/library.md): what the tooling would hard-code
 # otherwise. Read by pkgkiln/registry.py.
 
+[registry]
+name = "ours"
+# What the build user's clone of the registry is fetched from, for a repository that belongs to root
+remote = "https://github.com/ChrisTX/aur-packages.git"
+
 [readme]
 # The tables of AUR packages in README.md, each under a ### heading of its name: publish's --section
 sections = ["PowerShell", ".NET", "SourceMod", "Other"]

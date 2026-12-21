@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from pkgkiln import chroot, keys, maintainers, overrides, plugins, repodb, sources
+from pkgkiln import system as system_side
 from pkgkiln.repo import OUTSIDE_AUR, Checkout, SelectionError
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
@@ -892,6 +893,43 @@ def repo_names(database: Path) -> set[str]:
     return set(read_database(database))
 
 
+def build_as_build_user(
+    system: SystemRepo, registry: Path, build: Build, names: Sequence[str] = (), planned: Sequence[str] = ()
+) -> int:
+    """For a repository that belongs to root: build as the build user, from the installed package, in
+    its clone of the registry, into the repository's staging folder (build --stage)."""
+    command = ["/usr/bin/pkgkiln", "build", "--stage"]
+    command += ["--testing"] if build.testing else []
+    command += ["-K"] if build.fetch_keys else []
+    command += [argument for folder in planned for argument in ("--planned", folder)]
+    command += list(names)
+    return subprocess.run(system_side.as_build_user(command), cwd=registry, check=False).returncode
+
+
+def publish_staged(system: SystemRepo, remove: bool) -> int:
+    """Publish what the build user staged for a repository: copies of its package files, signed by
+    the person running pkgkiln in a folder of theirs, as one change (repo commit); then the build
+    user empties its staging folder, so nothing is published twice."""
+    from pkgkiln import commit  # here: commit imports this module
+
+    staged = system_side.staging(system.name)
+    files = package_files(staged) if staged.is_dir() else []
+    if not files:
+        print(f"Nothing staged for {system.name}", file=sys.stderr)
+        return 0
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-publish-") as folder:
+        copies = []
+        for file in files:
+            copy = Path(folder) / file.name
+            shutil.copyfile(file, copy)
+            copies.append(copy)
+        commit.sign_packages(copies)
+        commit.commit(commit.Change(system.name, add=copies, remove_replaced=remove), system)
+    subprocess.run(system_side.as_build_user(["find", str(staged), "-mindepth", "1", "-delete"]), check=True)
+    print(f"Added {len(files)} files to {system.name}, pacman -Syu installs them", file=sys.stderr)
+    return 0
+
+
 def makepkg_signs() -> bool:
     """Whether makepkg signs: sign in BUILDENV, from its configuration as makepkg loads it, and as
     makepkg reads it, the last of sign and !sign winning (e.g. BUILDENV+=(sign) in the user's)."""
@@ -928,6 +966,8 @@ class Build:
     fetch_keys: bool = False
     # Also build what depends on the targets, as targets (dependants())
     dependants: bool = False
+    # Build into the system repository's staging folder, kept, nothing added (as the build user)
+    stage: bool = False
     # Dependencies from the system's aurutils repository: None for the default, with --add
     system_repo: bool | None = None
     system: tuple[str, Path] | None = None
@@ -1122,6 +1162,19 @@ def run_build(
     # dedicated aurutils user, say)
     os.umask(0o022)
     try:
+        if build.add and not build.dry_run and not system_side.running_as_build_user():
+            system = SystemRepo.find()
+            if system_side.system_repository(system.name):
+                # A repository that belongs to root: built by the build user, published by this person
+                # sync plans in the build user's clone already: the same commit, not fetched again
+                config = checkout.config()
+                registry = (
+                    checkout.root
+                    if checkout.root.is_relative_to(system_side.REGISTRY_CLONES)
+                    else system_side.registry_clone(config.name, config.remote)
+                )
+                status = build_as_build_user(system, registry, build, names, planned or ())
+                return status or publish_staged(system, build.remove)
         return build_all(checkout, names, build, planned)
     except BuildError as error:
         if str(error):
@@ -1148,6 +1201,10 @@ def build_all(
     """Build packages with their dependencies; with planned, those folders as they are, in that
     order (absolute paths for folders outside the checkout, e.g. the reviewed AUR clones of sync),
     all of them targets."""
+    if build.stage and (build.add or build.method != "chroot" or build.target or build.reuse):
+        raise BuildError(
+            "--stage builds in a chroot for x86_64, into the staging folder, without --add or --repo"
+        )
     system = validate(build)
     # A native build runs everything in the root of the target's port (Arch Linux ARM under QEMU,
     # Arch Linux 32), a cross build compiles against Arch Linux ARM's
@@ -1190,6 +1247,9 @@ def build_all(
     # (--system-repo), by default for its own packages (--add, sync)
     if build.system_repo and (build.method == "local" or build.target):
         raise BuildError("--system-repo needs a chroot build for x86_64")
+    if build.stage:
+        build.keep = True
+        build.system_repo = True if build.system_repo is None else build.system_repo
     if build.system_repo is None:
         build.system_repo = build.add
     if build.system_repo:
@@ -1207,6 +1267,10 @@ def build_all(
             archlinux32_root(native_dir)
         elif native or cross:
             alarm_root(alarm)
+        staged = system_side.staging(build.system[0]) if build.stage and build.system else None
+        if staged is not None and (staged / "pacman.conf").is_file():
+            # Prepared builds stay there until published, and a run continues with them
+            build.reuse = str(staged)
         if build.reuse:
             repo = (checkout.cwd / build.reuse).resolve()
             build.keep = True
@@ -1214,7 +1278,11 @@ def build_all(
                 raise BuildError(f"{repo} isn't a repository of ./pkgkiln-dev build --keep")
             refresh_databases(repo)
         else:
-            repo = Path(tempfile.mkdtemp(prefix="aur-build.", dir=builds_dir()))
+            if staged is not None:
+                staged.mkdir(parents=True, exist_ok=True)
+                repo = staged
+            else:
+                repo = Path(tempfile.mkdtemp(prefix="aur-build.", dir=builds_dir()))
             temporary = not build.keep
             # Readable by pacman's download user in the chroot (DownloadUser = alpm)
             repo.chmod(0o755)
@@ -1332,6 +1400,9 @@ def build_packages(
                 print(f">>> {name} is in {repo} already", file=sys.stderr)
             elif build.system and package_files(build.system[1], name):
                 print(f">>> {name} is in {build.system[0]} already", file=sys.stderr)
+            elif system_side.running_as_build_user():
+                # aur sync builds unreviewed; for a repository that belongs to root, sync reviews it
+                raise BuildError(f"{name} is only in the AUR: pkgkiln sync {name} builds it, with its review")
             else:
                 print(f">>> Building {name} (aur sync)", file=sys.stderr)
                 # 22: the dependencies have a cycle, which checkdepends can make (python-celery's on

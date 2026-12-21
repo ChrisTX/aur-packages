@@ -121,3 +121,48 @@ def test_sudoers_parses() -> None:
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert os.access(ROOT / "system" / "pkgkiln.sudoers", os.R_OK)
+
+
+def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
+    monkeypatch.setattr(system, "running_as_build_user", lambda: False)
+    monkeypatch.setattr(system, "REGISTRY_CLONES", tmp_path)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
+    with pytest.raises(RuntimeError, match="no remote"):
+        system.registry_clone("ours", "")
+    assert system.registry_clone("ours", "https://example.org/r.git") == tmp_path / "ours"
+    assert commands == [
+        [
+            "sudo",
+            "-u",
+            "pkgkiln",
+            "--",
+            "git",
+            "clone",
+            "--quiet",
+            "https://example.org/r.git",
+            str(tmp_path / "ours"),
+        ]
+    ]
+    # One that's there: fetched, and its remote's current commit checked out
+    (tmp_path / "ours" / ".git").mkdir(parents=True)
+    commands.clear()
+    system.registry_clone("ours", "https://example.org/r.git")
+    assert [command[4:] for command in commands] == [
+        system.git(tmp_path / "ours", "fetch", "--quiet", "origin"),
+        system.git(tmp_path / "ours", "checkout", "--quiet", "--force", "--detach", "origin/HEAD"),
+    ]
+
+
+def test_registry_config(tmp_path: Path) -> None:
+    from pkgkiln import registry
+
+    assert (registry.load(tmp_path).name, registry.load(tmp_path).remote) == ("ours", "")
+    (tmp_path / "pkgkiln.toml").write_text(
+        '[registry]\nname = "theirs"\nremote = "https://example.org/r.git"\n'
+    )
+    assert (registry.load(tmp_path).name, registry.load(tmp_path).remote) == (
+        "theirs",
+        "https://example.org/r.git",
+    )

@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import os
 import pwd
+import subprocess
 from pathlib import Path
 
-from pkgkiln.repostate import SYSTEM_STATE
-
 BUILD_USER = "pkgkiln"
+# The system's state of the repositories, root's
+SYSTEM_STATE = Path("/var/lib/pkgkiln/repos")
 # The build user's folders, from the package's tmpfiles.d file
 AUR_CLONES = Path("/var/lib/pkgkiln/aur")
+REGISTRY_CLONES = Path("/var/lib/pkgkiln/registries")
+STAGING = Path("/var/cache/pkgkiln/staging")
+KEYRING = Path("/var/lib/pkgkiln/keyring")
 
 
 def system_repository(name: str) -> bool:
@@ -57,3 +61,26 @@ def installed_module(folder: Path | None = None) -> bool:
     folder = (folder or Path(__file__).parent).resolve()
     info = folder.stat()
     return info.st_uid == 0 and not info.st_mode & 0o022 and str(folder).startswith("/usr/")
+
+
+def registry_clone(name: str, remote: str) -> Path:
+    """The build user's clone of a registry, at its remote's current commit: cloned, or fetched and
+    checked out, as it, in its folder. A registry is trusted as its remote has it (docs/design/
+    library.md, Open questions); a maintainer's checkout is in a home the build user can't read."""
+    if not remote:
+        raise RuntimeError(f"The registry {name} has no remote in pkgkiln.toml ([registry] remote)")
+    target = REGISTRY_CLONES / name
+    if (target / ".git").is_dir():
+        subprocess.run(as_build_user(git(target, "fetch", "--quiet", "origin")), check=True)
+        subprocess.run(
+            as_build_user(git(target, "checkout", "--quiet", "--force", "--detach", "origin/HEAD")),
+            check=True,
+        )
+    else:
+        subprocess.run(as_build_user(["git", "clone", "--quiet", remote, str(target)]), check=True)
+    return target
+
+
+def staging(repository: str) -> Path:
+    """The staging folder of a repository: what the build user built for it, until published."""
+    return STAGING / repository

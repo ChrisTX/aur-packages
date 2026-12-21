@@ -67,6 +67,8 @@ class Option:
     repeat: bool = False
     # Spellings still accepted, e.g. by the hooks of the packages, but neither documented nor completed
     aliases: tuple[str, ...] = ()
+    # What pkgkiln passes itself (build --stage for the build user), neither documented nor completed
+    hidden: bool = False
 
     def dest(self) -> str:
         """The attribute of the parsed arguments: the first long spelling's name."""
@@ -235,8 +237,9 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
         fetch_keys=args.auto_key_retrieve,
         system_repo=system_repo(args),
         dependants=args.dependants,
+        stage=args.stage,
     )
-    return build.run_build(checkout, args.arguments, settings)
+    return build.run_build(checkout, args.arguments, settings, args.planned or None)
 
 
 SANITISERS = ("undefined", "address", "address,undefined")
@@ -434,6 +437,17 @@ for _command in (
             Option(("-n", "--dry-run"), "print the plan"),
             Option(("--dependants",), "also build what depends on them"),
             Option(("--keep",), "keep the chroot repo"),
+            Option(
+                ("--stage",), "build into the repository's staging folder, as the build user", hidden=True
+            ),
+            Option(
+                ("--planned",),
+                "build these folders, in this order",
+                "FOLDER",
+                "dirs",
+                repeat=True,
+                hidden=True,
+            ),
             Option(("--add",), "add the packages to the system's aurutils repository"),
             Option(("--sign",), "sign the packages --add adds"),
             Option(("--no-sign",), "don't sign the packages --add adds"),
@@ -1147,6 +1161,7 @@ def command_help(command: Command, prog: str = "") -> str:
         entries = [
             (", ".join(option.names) + (f" {option.value}" if option.value else ""), option.help)
             for option in command.options
+            if not option.hidden
         ]
         text += "\nOptions:\n" + listing(entries) + "\n"
     return text

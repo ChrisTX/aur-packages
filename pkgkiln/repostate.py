@@ -17,10 +17,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from pkgkiln.system import SYSTEM_STATE
 from pkgkiln.unneeded import Entry, unneeded
-
-# The system's state of the repositories, root's (docs/design/library.md, Who owns what)
-SYSTEM_STATE = Path("/var/lib/pkgkiln/repos")
 
 
 def state_dir(repository: str) -> Path:

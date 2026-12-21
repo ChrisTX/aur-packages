@@ -19,6 +19,7 @@ import tempfile
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from pkgkiln import system
 from pkgkiln.repo import Checkout
 from pkgkiln.tools import require
 
@@ -94,7 +95,10 @@ def file_fingerprints(path: Path) -> list[str]:
 
 
 def keyring() -> Path:
-    """The keyring of aur sync -K, $AUR_SYNC_GNUPGHOME, which makepkg verifies chroot builds with."""
+    """The keyring of aur sync -K, $AUR_SYNC_GNUPGHOME, which makepkg verifies chroot builds with; the
+    build user's own (system.KEYRING) when it builds."""
+    if system.running_as_build_user():
+        return system.KEYRING
     if home := os.environ.get("AUR_SYNC_GNUPGHOME"):
         return Path(home)
     data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")

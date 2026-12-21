@@ -519,3 +519,100 @@ def test_pkgbuild_kept(tmp_path: Path) -> None:
         pkgbuild.write_text("pkgver=1.r9.gbbbbbbb\npkgrel=1\n")
         raise RuntimeError("the build failed")
     assert pkgbuild.read_text() == "pkgver=1.r1.gaaaaaaa\npkgrel=4\n"
+
+
+def test_build_as_build_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import system as system_side
+
+    monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
+    monkeypatch.setattr(system_side, "running_as_build_user", lambda: False)
+    calls: list[tuple[list[str], Any]] = []
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kwargs: record(
+            calls, (command, kwargs.get("cwd")), subprocess.CompletedProcess(command, 0)
+        ),
+    )
+    repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    settings = build.Build(add=True, fetch_keys=True)
+    assert (
+        build.build_as_build_user(
+            repository, tmp_path / "registry", settings, planned=["a", "/var/lib/pkgkiln/aur/b"]
+        )
+        == 0
+    )
+    ((command, cwd),) = calls
+    # The installed package's code, in the build user's clone of the registry, into the staging folder
+    assert command == [
+        "sudo", "-u", "pkgkiln", "--",
+        "/usr/bin/pkgkiln", "build", "--stage", "-K", "--planned", "a", "--planned", "/var/lib/pkgkiln/aur/b",
+    ]  # fmt: skip
+    assert cwd == tmp_path / "registry"
+
+
+def test_publish_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import commit
+    from pkgkiln import system as system_side
+    from tests.test_repodb import package_file
+
+    monkeypatch.setattr(system_side, "STAGING", tmp_path / "staging")
+    monkeypatch.setattr(system_side, "running_as_build_user", lambda: False)
+    monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
+    staged = tmp_path / "staging" / "aur"
+    staged.mkdir(parents=True)
+    package_file(staged, "new", "1-1")
+    signed: list[str] = []
+    changes: list[commit.Change] = []
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        commit, "sign_packages", lambda files: signed.extend(str(file.parent) for file in files)
+    )
+    monkeypatch.setattr(commit, "commit", lambda change, system: changes.append(change))
+    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
+    repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    assert build.publish_staged(repository, remove=True) == 0
+    # Copies signed outside the build user's folder, committed, then the staging folder emptied as it
+    assert signed and not signed[0].startswith(str(staged))
+    (change,) = changes
+    assert [path.name for path in change.add] == ["new-1-1-x86_64.pkg.tar.zst"] and change.remove_replaced
+    assert commands == [["sudo", "-u", "pkgkiln", "--", "find", str(staged), "-mindepth", "1", "-delete"]]
+
+
+def test_run_build_hands_a_root_repository_to_the_build_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pkgkiln import system as system_side
+    from pkgkiln.repo import Checkout
+
+    repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: repository))
+    monkeypatch.setattr(system_side, "running_as_build_user", lambda: False)
+    monkeypatch.setattr(system_side, "system_repository", lambda name: True)
+    monkeypatch.setattr(system_side, "registry_clone", lambda name, remote: tmp_path / "clone")
+    built: list[Any] = []
+    monkeypatch.setattr(build, "build_as_build_user", lambda *args: record(built, args, 0))
+    monkeypatch.setattr(build, "publish_staged", lambda system, remove: record(built, "published", 0))
+    checkout = Checkout(tmp_path, tmp_path)
+    assert build.run_build(checkout, ["app"], build.Build(add=True)) == 0
+    assert built[0][1] == tmp_path / "clone" and built[0][3] == ["app"] and built[1] == "published"
+    # A failed build publishes nothing
+    built.clear()
+    monkeypatch.setattr(build, "build_as_build_user", lambda *args: 1)
+    assert build.run_build(checkout, ["app"], build.Build(add=True)) == 1
+    assert built == []
+
+
+def test_stage_refuses_add() -> None:
+    from pkgkiln.repo import Checkout
+
+    with pytest.raises(build.BuildError, match="--stage"):
+        build.build_all(
+            Checkout(Path("/nonexistent"), Path("/nonexistent")), ["x"], build.Build(stage=True, add=True)
+        )
+
+
+def record(found: list[Any], item: Any, result: Any) -> Any:
+    """Note a call in a list, and answer it: for stand-ins written as lambdas."""
+    found.append(item)
+    return result

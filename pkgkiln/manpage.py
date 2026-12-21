@@ -86,7 +86,7 @@ def command_page(command: cli.Command) -> str:
             text += f".TP\n{head}\n{paragraphs(sub.help)}\n"
     if command.options:
         text += ".SH OPTIONS\n"
-        for option in command.options:
+        for option in (option for option in command.options if not option.hidden):
             names = ", ".join(f"\\fB{escape(name)}\\fR" for name in option.names)
             value = f" \\fI{escape(option.value)}\\fR" if option.value else ""
             text += f".TP\n{names}{value}\n{escape(option.help)}\n"

@@ -238,6 +238,16 @@ def run_sync(
     system = build.SystemRepo.find()
     entries = read_database(system.db)
     state = RepoState.load(system.name)
+    # A repository that belongs to root is planned and built from the build user's clone of the
+    # registry, so the plan sees what the build does
+    build_user = system_side.system_repository(system.name)
+    if build_user:
+        if upgrade:
+            print("sync --upgrade works in your checkout, which the build user can't read", file=sys.stderr)
+            return 2
+        config = checkout.config()
+        registry = system_side.registry_clone(config.name, config.remote)
+        checkout = Checkout(registry, registry)
     chain = Registries.default(checkout)
     # Upstream releases (--upgrade): ours with a newer upstream version, upgraded in a worktree
     worktree: Checkout = checkout
@@ -253,7 +263,6 @@ def run_sync(
     mirror = os.environ.get("AUR_FETCH_USE_MIRROR", "0") not in ("", "0")
     clones: dict[str, Path] = {}
     # A repository that belongs to root has the build user fetch and check out the AUR's clones
-    build_user = system_side.system_repository(system.name)
 
     def clone_of(base: str) -> Path:
         if base not in clones:

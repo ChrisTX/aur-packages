@@ -173,3 +173,10 @@ def test_command_names_are_unique() -> None:
     table.add(cli.Command("x", "", "X"))
     with pytest.raises(ValueError, match="two commands are called x"):
         table.add(cli.Command("x", "", "Another X"))
+
+
+def test_hidden_options_stay_out_of_the_help(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
+    assert run(checkout, "build", "--help", tool=cli.USER) == 0
+    page = capsys.readouterr().out
+    assert "--keep" in page and "--stage" not in page and "--planned" not in page
+    assert "--stage" not in candidates(checkout, "build", "--", tool=cli.USER)
