@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pkgkiln.git import clean_ignored, git, sign
 from pkgkiln.git import run as run_git
-from pkgkiln.repo import GITIGNORE, OVERRIDES, Checkout, SelectionError, kind
+from pkgkiln.repo import GITIGNORE, OVERRIDES, Checkout, SelectionError, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
@@ -118,15 +118,19 @@ def git_folders(srcinfo: Srcinfo) -> list[str]:
     return folders
 
 
-def add_readme_row(readme: Path, base: str) -> None:
+def add_readme_row(readme: Path, base: str, folder: str) -> None:
     """Insert the row of a new override into README.md's table of overrides, in alphabetical order."""
     lines = readme.read_text().splitlines()
-    rows = [i for i, line in enumerate(lines) if line.startswith("| [") and "](overrides/" in line]
+    rows = [
+        i
+        for i, line in enumerate(lines)
+        if line.startswith("| [") and re.search(r"\]\(([\w.-]+/)?overrides/", line)
+    ]
     if not rows:
         raise SelectionError(f"README.md: no table of overrides/ to add {base} to")
     names = {i: lines[i][3:].split("]", 1)[0] for i in rows}
     at = next((i for i in rows if base.encode() <= names[i].encode()), rows[-1] + 1)
-    lines.insert(at, f"| [{base}](overrides/{base}) | TODO: what it changes | TODO: until when it's needed |")
+    lines.insert(at, f"| [{base}]({folder}) | TODO: what it changes | TODO: until when it's needed |")
     readme.write_text("\n".join(lines) + "\n")
 
 
@@ -143,8 +147,8 @@ def run_add(checkout: Checkout, name: str, dry_run: bool) -> int:
         print(f"{name} isn't in Arch Linux's repositories", file=sys.stderr)
         return 1
     root = checkout.root
-    folder = f"overrides/{base}"
-    if any((root / f).exists() for f in (folder, base, f"local/{base}")):
+    folder = checkout.folder_for(OVERRIDES, base)
+    if (root / folder).exists() or checkout.package_dir(base) is not None:
         print(f"{base} is a package of this repository already", file=sys.stderr)
         return 1
     url = packaging_url(base)
@@ -193,7 +197,7 @@ def run_add(checkout: Checkout, name: str, dry_run: bool) -> int:
         and '".gitignore"' not in reuse.read_text()
     ):
         reuse.write_text(reuse.read_text() + GITIGNORE_ANNOTATION)
-    add_readme_row(root / "README.md", base)
+    add_readme_row(root / "README.md", base, folder)
     print(
         f"Added Arch Linux's packaging of {base} ({version}) as {folder}.\n"
         "Prepared for the first commit of your changes (not committed):\n"
@@ -213,7 +217,7 @@ def run_pull(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int:
         print("Usage: pkgkiln-dev overrides pull PACKAGE...", file=sys.stderr)
         return 2
     for folder in overrides_of(checkout, packages):
-        base = folder.removeprefix("overrides/")
+        base = package_name(folder)
         url = packaging_url(base)
         git("fetch", "-q", url, "main")
         version = Srcinfo.parse(git("show", "FETCH_HEAD:.SRCINFO")).version()
@@ -241,7 +245,7 @@ def run_remove(checkout: Checkout, packages: Sequence[str], force: bool, dry_run
         return 2
     readme = checkout.root / "README.md"
     for folder in overrides_of(checkout, packages):
-        base = folder.removeprefix("overrides/")
+        base = package_name(folder)
         if override_status(checkout, folder) != 1 and not force:
             print(
                 f"{base}: Arch Linux hasn't caught up with the override yet, --force removes it anyway",
@@ -263,7 +267,7 @@ def run_remove(checkout: Checkout, packages: Sequence[str], force: bool, dry_run
         git("rm", "-r", "-q", "--", folder)
         lines = readme.read_text().splitlines()
         readme.write_text(
-            "\n".join(line for line in lines if not line.startswith(f"| [{base}](overrides/{base}) |")) + "\n"
+            "\n".join(line for line in lines if not line.startswith(f"| [{base}]({folder}) |")) + "\n"
         )
         git("add", "README.md")
         summary = f"overrides: drop {base}" + (f", Arch Linux has {theirs[0]}" if theirs else "")

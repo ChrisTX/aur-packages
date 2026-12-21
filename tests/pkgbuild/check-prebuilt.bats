@@ -13,14 +13,30 @@ setup_file() {
   cd "$BATS_TEST_DIRNAME/../.." || exit
   local pkgbuild
   COPIES=()
-  for pkgbuild in */PKGBUILD local/*/PKGBUILD overrides/*/PKGBUILD; do
-    grep -q '^_check_prebuilt() *{' "$pkgbuild" && COPIES+=("${pkgbuild%/PKGBUILD}")
+  # In the registry's layout (packages/<kind>/<name>) or before it
+  for pkgbuild in */PKGBUILD local/*/PKGBUILD overrides/*/PKGBUILD packages/*/*/PKGBUILD; do
+    [[ -f $pkgbuild ]] && grep -q '^_check_prebuilt() *{' "$pkgbuild" && COPIES+=("${pkgbuild%/PKGBUILD}")
   done
   export COPIES_LIST="${COPIES[*]}"
 }
 
+# The groups name packages; the copies are their folders
+to_folders() {
+  local -n group=$1
+  local index copy
+  for index in "${!group[@]}"; do
+    for copy in "${COPIES[@]}"; do
+      if [[ ${copy##*/} == "${group[index]}" ]]; then
+        group[index]=$copy
+      fi
+    done
+  done
+}
+
 setup() {
   read -ra COPIES <<<"$COPIES_LIST"
+  to_folders SELECTORS
+  to_folders PLATFORM
   ROOT="$BATS_TEST_DIRNAME/../.."
   # pacman -T and uname -m as each case needs: the selectors in $INSTALLED, the host in $MACHINE
   mkdir -p "$BATS_TEST_TMPDIR/bin"

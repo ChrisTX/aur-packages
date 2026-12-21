@@ -96,7 +96,7 @@ def test_git_folders() -> None:
 def test_add_readme_row(tmp_path: Path) -> None:
     readme = tmp_path / "README.md"
     readme.write_text(README)
-    overrides.add_readme_row(readme, "tool")
+    overrides.add_readme_row(readme, "tool", "overrides/tool")
     assert readme.read_text().splitlines()[2].startswith("| [tool](overrides/tool) | TODO")
 
 

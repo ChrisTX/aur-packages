@@ -1,4 +1,5 @@
-"""The checkout and its packages: the AUR's at the top level, local/ and overrides/."""
+"""The checkout and its packages: in packages/<kind>/<name> (the registry's layout, docs/design/
+library.md), or before it the AUR's at the top level, local/ and overrides/."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -69,17 +70,43 @@ class Checkout:
         """The checkout's pkgkiln.toml: the README's sections, the build groups, the plugins."""
         return registry.load(self.root)
 
+    def layout(self) -> str | None:
+        """The folder of the packages (packages/<kind>/<name>), None before the registry's layout."""
+        packages = self.config().packages
+        return packages if (self.root / packages).is_dir() else None
+
+    def folder_for(self, of_kind: str, name: str) -> str:
+        """Where a package of a kind goes."""
+        if packages := self.layout():
+            return f"{packages}/{of_kind}/{name}"
+        return name if of_kind == AUR else f"{of_kind}/{name}"
+
+    def candidates(self, name: str) -> list[str]:
+        """The folders a package of a name can be in: in the registry's layout or before it."""
+        packages = self.config().packages
+        return [
+            name,
+            *(f"{packages}/{of_kind}/{name}" for of_kind in KINDS),
+            *(f"{outside}/{name}" for outside in OUTSIDE_AUR),
+        ]
+
     def package_dirs(self) -> list[str]:
-        """The folders of all packages, relative to the root: the top level, local/, overrides/."""
+        """The folders of all packages, relative to the root, by kind: the AUR's, local, overrides."""
         dirs = sorted(p.parent.name for p in self.root.glob("*/PKGBUILD"))
         for outside in OUTSIDE_AUR:
             dirs += sorted(f"{outside}/{p.parent.name}" for p in self.root.glob(f"{outside}/*/PKGBUILD"))
-        return dirs
+        if packages := self.layout():
+            for of_kind in KINDS:
+                dirs += sorted(
+                    f"{packages}/{of_kind}/{p.parent.name}"
+                    for p in self.root.glob(f"{packages}/{of_kind}/*/PKGBUILD")
+                )
+        return sorted(dirs, key=lambda folder: KINDS.index(kind(folder)))
 
     def package_dir(self, name: str) -> str | None:
         """The folder of a package given by folder or name, None if it isn't one."""
         name = name.rstrip("/")
-        for candidate in (name, *(f"{outside}/{name}" for outside in OUTSIDE_AUR)):
+        for candidate in self.candidates(name):
             if (self.root / candidate / "PKGBUILD").is_file():
                 return candidate
         return None

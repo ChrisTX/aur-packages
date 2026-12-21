@@ -202,7 +202,7 @@ def run_environment(checkout: Checkout, packages: Sequence[str]) -> int:
 
 # A row of README.md's tables of the packages: its link, the AUR's or a folder's
 README_ROW = re.compile(
-    r"^\| \[([^]]+)\]\((https://aur\.archlinux\.org/(packages|pkgbase)/|local/|overrides/)"
+    r"^\| \[([^]]+)\]\((https://aur\.archlinux\.org/(packages|pkgbase)/|([\w.-]+/)?(local|overrides)/)"
 )
 
 
@@ -215,9 +215,9 @@ def readme_row(srcinfo: Srcinfo, folder: str) -> str:
     """
     base = srcinfo.pkgbase
     if kind(folder) == OVERRIDES:
-        return f"| [{base}](overrides/{base}) | "
+        return f"| [{base}]({folder}) | "
     if kind(folder) == LOCAL:
-        return f"| [{base}](local/{base}) | {srcinfo.pkgdesc()} | "
+        return f"| [{base}]({folder}) | {srcinfo.pkgdesc()} | "
     names = srcinfo.pkgnames()
     first = names[0]
     if names == [base]:
@@ -363,7 +363,11 @@ def run_sync(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int:
         (root / ".typos.toml", content(template / ".typos.toml")),
         (
             root / ".pre-commit-config.yaml",
-            content(template / ".pre-commit-config.yaml", root / "templates" / "root-hooks.yaml"),
+            # The overrides keep Arch Linux's style: the template's ^overrides/ is where they are in the
+            # layout in use (packages/overrides/), which inside a package matches nothing
+            content(template / ".pre-commit-config.yaml", root / "templates" / "root-hooks.yaml").replace(
+                "^overrides/", "^" + checkout.folder_for(OVERRIDES, "")
+            ),
         ),
     ]
     status = 0

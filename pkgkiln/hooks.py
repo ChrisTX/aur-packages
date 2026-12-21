@@ -40,9 +40,7 @@ def scope_exists(checkout: Checkout, scope: str) -> bool:
     """A package (by folder or name) or top-level file or folder; removed ones exist only in HEAD."""
     if (checkout.root / scope).exists() or checkout.package_dir(scope) is not None:
         return True
-    return any(
-        git_ok("cat-file", "-e", f"HEAD:{path}") for path in (scope, f"local/{scope}", f"overrides/{scope}")
-    )
+    return any(git_ok("cat-file", "-e", f"HEAD:{path}") for path in checkout.candidates(scope))
 
 
 def check_summary(checkout: Checkout, summary: str) -> str | None:

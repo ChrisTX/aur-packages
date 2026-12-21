@@ -224,7 +224,7 @@ def test_publish(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None
 def test_readme_move_row(tmp_path: Path) -> None:
     readme = tmp_path / "README.md"
     readme.write_text(README)
-    aur.readme_move_row(readme, "beta", "Other", "| [beta](x) | B | y |")
+    aur.readme_move_row(readme, "beta", "Other", "| [beta](x) | B | y |", "local/beta")
     lines = readme.read_text().splitlines()
     assert lines[6:9] == [
         "| [alpha](https://aur.archlinux.org/packages/alpha) | A package | x |",
@@ -232,7 +232,7 @@ def test_readme_move_row(tmp_path: Path) -> None:
         "| [gamma](https://aur.archlinux.org/packages/gamma) | A package | x |",
     ]
     with pytest.raises(SelectionError):
-        aur.readme_move_row(readme, "zeta", "Not on the AUR", "| [zeta](x) |")
+        aur.readme_move_row(readme, "zeta", "Not on the AUR", "| [zeta](x) |", "local/zeta")
 
 
 def test_pull(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:

@@ -193,3 +193,35 @@ def test_kind() -> None:
         "overrides",
     ]
     assert package_name("packages/local/gamma") == package_name("local/gamma") == "gamma"
+
+
+def test_the_registry_layout(tmp_path: Path) -> None:
+    for folder in ("packages/aur/alpha", "packages/local/gamma", "packages/overrides/delta"):
+        (tmp_path / folder).mkdir(parents=True)
+        (tmp_path / folder / "PKGBUILD").write_text("pkgname=x\n")
+    checkout = Checkout(tmp_path, tmp_path)
+    assert checkout.layout() == "packages"
+    assert checkout.package_dirs() == [
+        "packages/aur/alpha",
+        "packages/local/gamma",
+        "packages/overrides/delta",
+    ]
+    # By name, as before
+    assert checkout.package_dir("gamma") == "packages/local/gamma"
+    assert checkout.package_dir("packages/aur/alpha/") == "packages/aur/alpha"
+    assert checkout.folder_for("overrides", "new") == "packages/overrides/new"
+    assert checkout.select([], aur_only=True) == ["packages/aur/alpha"]
+    # A folder of another name, from pkgkiln.toml
+    (tmp_path / "pkgkiln.toml").write_text('[registry]\npackages = "pkgs"\n')
+    assert checkout.layout() is None
+    assert checkout.folder_for("aur", "new") == "new"
+
+
+def test_readme_rows_link_the_folder() -> None:
+    from pkgkiln import checks
+    from pkgkiln.srcinfo import Srcinfo
+
+    srcinfo = Srcinfo.parse("pkgbase = gamma\n\tpkgdesc = G\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = gamma\n")
+    assert checks.readme_row(srcinfo, "packages/local/gamma") == "| [gamma](packages/local/gamma) | G | "
+    assert checks.README_ROW.match("| [gamma](packages/local/gamma) | G |")
+    assert checks.README_ROW.match("| [gamma](local/gamma) | G |")

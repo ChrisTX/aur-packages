@@ -22,6 +22,8 @@ class Config:
     # repository that belongs to root (system.registry_clone)
     name: str = "ours"
     remote: str = ""
+    # The folder of the packages, a subfolder per kind: aur, local, overrides (repo.KINDS)
+    packages: str = "packages"
     sections: tuple[str, ...] = ("Other",)
     groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
     plugins: tuple[str, ...] = ()
@@ -50,6 +52,7 @@ def parse(path: Path, _mtime: int) -> Config:
     return Config(
         name=str(registry.get("name", Config.name)),
         remote=str(registry.get("remote", "")),
+        packages=str(registry.get("packages", Config.packages)),
         sections=strings(readme["sections"], "readme.sections") if "sections" in readme else Config.sections,
         groups={name: strings(value, f"build.groups.{name}") for name, value in groups.items()},
         plugins=strings(data.get("plugins", {}).get("enabled", []), "plugins.enabled"),

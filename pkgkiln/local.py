@@ -8,7 +8,7 @@ from pkgkiln import maintainers
 from pkgkiln.git import clean_ignored, git
 from pkgkiln.git import run as run_git
 from pkgkiln.overrides import vercmp
-from pkgkiln.repo import LOCAL, Checkout, SelectionError, kind
+from pkgkiln.repo import LOCAL, Checkout, SelectionError, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
 
 
@@ -67,7 +67,7 @@ def run_remove(checkout: Checkout, packages: Sequence[str], force: bool, dry_run
     folders = local_of(checkout, packages)
     versions = aur_versions(checkout, folders)
     for folder in folders:
-        base = folder.removeprefix("local/")
+        base = package_name(folder)
         theirs = versions.get(Srcinfo.load(checkout.root / folder).pkgbase)
         if local_status(checkout, folder, theirs) != 1 and not force:
             print(
@@ -89,7 +89,7 @@ def run_remove(checkout: Checkout, packages: Sequence[str], force: bool, dry_run
         git("rm", "-r", "-q", "--", folder)
         lines = readme.read_text().splitlines()
         readme.write_text(
-            "\n".join(line for line in lines if not line.startswith(f"| [{base}](local/{base}) |")) + "\n"
+            "\n".join(line for line in lines if not line.startswith(f"| [{base}]({folder}) |")) + "\n"
         )
         git("add", "README.md")
         summary = f"local: drop {base}" + (f", the AUR has {theirs}" if theirs else "")

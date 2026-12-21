@@ -23,7 +23,7 @@ from typing import Any
 
 from pkgkiln import chroot, keys, maintainers, overrides, plugins, repodb, sources
 from pkgkiln import system as system_side
-from pkgkiln.repo import OUTSIDE_AUR, OVERRIDES, Checkout, SelectionError, kind
+from pkgkiln.repo import AUR, OVERRIDES, Checkout, SelectionError, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
@@ -1533,10 +1533,6 @@ def build_packages(
     return 0
 
 
-# The folders of our packages that replace a package of another source: Arch Linux's, the AUR's
-OUTSIDE_AUR_PREFIXES = tuple(f"{folder}/" for folder in OUTSIDE_AUR)
-
-
 def newer(version: str, than: str) -> bool:
     """Whether a version is newer than another, by pacman's comparison."""
     return (
@@ -1557,11 +1553,7 @@ def misplaced(
     once Arch Linux has the package. Each note says what to do.
     """
     found = []
-    folders = {
-        f: Srcinfo.load(checkout.root / f)
-        for f in checkout.package_dirs()
-        if f.startswith(OUTSIDE_AUR_PREFIXES)
-    }
+    folders = {f: Srcinfo.load(checkout.root / f) for f in checkout.package_dirs() if kind(f) != AUR}
     on_aur = aur([name for srcinfo in folders.values() for name in srcinfo.pkgnames()]) if folders else {}
     for folder, srcinfo in folders.items():
         ours, theirs = srcinfo.version(), arch(srcinfo.pkgbase)

@@ -9,7 +9,7 @@ from pathlib import Path
 from pkgkiln import checks, maintainers, state
 from pkgkiln.git import aur_head, aur_push_url, aur_url, git, ok, sign
 from pkgkiln.git import run as run_git
-from pkgkiln.repo import LOCAL, Checkout, SelectionError, kind
+from pkgkiln.repo import AUR, LOCAL, Checkout, SelectionError, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import hook_runner_tool, require
 
@@ -214,10 +214,11 @@ def run_adopt(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int
     return 0
 
 
-def readme_move_row(readme: Path, base: str, section: str, row: str) -> None:
-    """Move the row of a package of local/ into the table under ### section, in alphabetical order."""
+def readme_move_row(readme: Path, base: str, section: str, row: str, folder: str) -> None:
+    """Move the row of a package of local/ (in its folder) into the table under ### section, in
+    alphabetical order."""
     lines = [
-        line for line in readme.read_text().splitlines() if not line.startswith(f"| [{base}](local/{base}) |")
+        line for line in readme.read_text().splitlines() if not line.startswith(f"| [{base}]({folder}) |")
     ]
     start = lines.index(f"### {section}")
     table = []
@@ -280,11 +281,11 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
         return 1
     selected = checkout.select(packages)
     for folder in selected:
-        name = folder.removeprefix("local/")
+        name = package_name(folder)
         if kind(folder) != LOCAL:
             raise SelectionError(f"Not a package of local/: {folder}")
-        if (root / name).exists():
-            raise SelectionError(f"{name} exists at the top level already")
+        if (root / checkout.folder_for(AUR, name)).exists():
+            raise SelectionError(f"{name} exists among the AUR's packages already")
         if not ok("diff", "--quiet", "HEAD", "--", folder):
             raise SelectionError(f"{folder} has uncommitted changes")
         # Its .1 of local/, above the AUR's, has no reason on the AUR
@@ -292,15 +293,18 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
             raise SelectionError(f"{folder}: {problem}, in a commit before publishing it")
     signing = sign()
     for folder in selected:
-        name = folder.removeprefix("local/")
+        name = package_name(folder)
+        destination = checkout.folder_for(AUR, name)
         base = Srcinfo.load(root / folder).pkgbase
-        # Its earlier history at the top level: up to the last commit that had it there, the parent
-        # of the one that moved it to local/
+        # Its earlier history among the AUR's packages: up to the last commit that had it there, the
+        # parent of the one that moved it to local/; in the registry's layout, else at the top level
         old = ""
-        if last := git("log", "-1", "--format=%H", "--", name):
-            if not ok("cat-file", "-e", f"{last}:{name}/PKGBUILD"):
-                last += "^"
-            old = git("subtree", "split", "-q", "-P", name, last)
+        for earlier in dict.fromkeys((destination, name)):
+            if last := git("log", "-1", "--format=%H", "--", earlier):
+                if not ok("cat-file", "-e", f"{last}:{earlier}/PKGBUILD"):
+                    last += "^"
+                old = git("subtree", "split", "-q", "-P", earlier, last)
+                break
         split = git("subtree", "split", "-q", "-P", folder)
         head = aur_head(base)
         if head is None:
@@ -331,12 +335,15 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
             )  # fmt: skip
         else:
             head = ""
-        git("mv", folder, name)
-        readme_move_row(readme, base, section, checks.readme_row(Srcinfo.load(root / name), name))
+        (root / destination).parent.mkdir(parents=True, exist_ok=True)
+        git("mv", folder, destination)
+        readme_move_row(
+            readme, base, section, checks.readme_row(Srcinfo.load(root / destination), destination), folder
+        )
         git("add", "README.md")
         if run_git("commit", "-q", "-m", f"{name}: move out of local/ to publish it on the AUR"):
             print(f"{name}: not moved, the checks failed", file=sys.stderr)
-            git("mv", name, folder)
+            git("mv", destination, folder)
             git("restore", "--staged", "--worktree", "README.md")
             return 1
         move = git("rev-parse", "HEAD")
@@ -344,7 +351,7 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
         message = (
             f"{name}: join its history for the AUR\n\n"
             f"- push pushes the package's history: {earlier}its\n  commits in local/\n\n"
-            f"git-subtree-dir: {name}\ngit-subtree-mainline: {move}\ngit-subtree-split: {tip}\n"
+            f"git-subtree-dir: {destination}\ngit-subtree-mainline: {move}\ngit-subtree-split: {tip}\n"
         )
         rejoin = git("commit-tree", *signing, "-p", move, "-p", tip, f"{move}^{{tree}}", stdin=message)
         git("merge", "-q", "--ff-only", rejoin)
@@ -354,5 +361,5 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
             f"push it with ./pkgkiln-dev push {name}"
         )
         if head:
-            adopt_maintainers(name, head)
+            adopt_maintainers(destination, head)
     return 0
