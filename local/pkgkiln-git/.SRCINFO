@@ -1,7 +1,7 @@
 pkgbase = pkgkiln-git
 	pkgdesc = Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages
 	pkgver = 0.1.0.dev0.r2502.g8e444a1
-	pkgrel = 1
+	pkgrel = 2
 	url = https://github.com/ChrisTX/aur-packages
 	arch = any
 	license = 0BSD
@@ -20,7 +20,6 @@ pkgbase = pkgkiln-git
 	depends = git
 	depends = pacman
 	depends = python
-	optdepends = aurpublish: to pull and push packages of the AUR
 	optdepends = nvchecker: for updates, upgrade and the daily check
 	optdepends = pacman-contrib: for upgrade (updpkgsums)
 	optdepends = jq: for the update checks of some packages
