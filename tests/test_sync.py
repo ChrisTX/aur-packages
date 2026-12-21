@@ -200,3 +200,40 @@ def test_rebuilds_in_the_plan(chain_and_state: tuple[Registries, RepoState]) -> 
     # app's rebuild, with what it needs that the repository lacks (prov, for virtual)
     assert found.reasons["app"] == "rebuild: built against x" and "lib" not in found.reasons
     assert sync.plan(current, state, chain, system, remote=lambda source: None).reasons == {}
+
+
+def test_prepare_only_as_the_build_user(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from pkgkiln import build
+    from pkgkiln import system as system_side
+
+    repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: repository))
+    monkeypatch.setattr(sync, "read_database", lambda database: {})
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    monkeypatch.setattr(system_side, "system_repository", lambda name: True)
+    monkeypatch.setattr(system_side, "running_as_build_user", lambda: False)
+    checkout = Checkout(tmp_path, tmp_path)
+    assert sync.run_sync(checkout, [], build.Build(), prepare=True) == 2
+    assert "runs as the build user" in capsys.readouterr().err
+
+
+def test_write_summary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    import json
+
+    from pkgkiln import system as system_side
+    from tests.test_repodb import package_file
+
+    monkeypatch.setattr(system_side, "STAGING", tmp_path / "staging")
+    staged = tmp_path / "staging" / "aur"
+    staged.mkdir(parents=True)
+    package_file(staged, "app", "1-1")
+    result = sync.SyncPlan()
+    result.order = ["app", "aurpkg"]
+    result.reasons = {"app": "0.9-1 -> 1-1", "aurpkg": "new"}
+    path = sync.write_summary("aur", result, ["aurpkg"], 0)
+    summary = json.loads(path.read_text())
+    assert path == tmp_path / "staging" / "aur.json"
+    assert summary["ready"] == ["app-1-1-x86_64.pkg.tar.zst"] and summary["waiting"] == ["aurpkg"]
+    assert summary["planned"] == {"app": "0.9-1 -> 1-1", "aurpkg": "new"} and not summary["failed"]

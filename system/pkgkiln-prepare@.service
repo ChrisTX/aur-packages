@@ -1,0 +1,17 @@
+# The unattended part of sync for a repository that belongs to root, as the build user: what needs no
+# review is built into the repository's staging folder, nothing is signed or added, and a summary
+# says what's ready and what waits for a review. A person publishes it with pkgkiln sync. The
+# instance is the registry, whose clone of the build user's it runs in.
+[Unit]
+Description=Prepare the builds of the registry %i for publishing
+Documentation=man:pkgkiln-sync(1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=pkgkiln
+WorkingDirectory=/var/lib/pkgkiln/registries/%i
+ExecStart=/usr/bin/pkgkiln sync --prepare
+# The build user has no business in the homes
+ProtectHome=yes

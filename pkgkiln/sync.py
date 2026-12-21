@@ -11,6 +11,8 @@ everything is built and added, and the VCS revisions of what was added are recor
 another package fails.
 """
 
+import datetime
+import json
 import os
 import shutil
 import subprocess
@@ -139,6 +141,26 @@ def plan(
     return result
 
 
+def write_summary(repository: str, result: SyncPlan, waiting: Sequence[str], status: int) -> Path:
+    """What the preparation left for a person (the tray shows it): the package files ready in the
+    staging folder, the packages waiting for a review, the reasons, and whether the build failed."""
+    staged = system_side.staging(repository)
+    summary = {
+        "time": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "ready": sorted(path.name for path in build.package_files(staged)) if staged.is_dir() else [],
+        "waiting": sorted(waiting),
+        "planned": {base: result.reasons[base] for base in result.order},
+        "failed": status != 0,
+    }
+    path = staged.with_name(f"{repository}.json")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f".{path.name}.new")
+    temporary.write_text(json.dumps(summary, indent=2) + "\n")
+    temporary.chmod(0o644)
+    temporary.replace(path)
+    return path
+
+
 def without(result: SyncPlan, left_out: set[str]) -> set[str]:
     """The pkgbases left out with those left out: what needs them, to run or to build, as well."""
     out = set(left_out)
@@ -252,11 +274,21 @@ def run_sync(
     vcs_record: bool = False,
     upgrade: bool = False,
     rebuilds: bool = True,
+    prepare: bool = False,
 ) -> int:
-    """Upgrade the system's aurutils repository: plan, fetch and review, build and add, record."""
+    """Upgrade the system's aurutils repository: plan, fetch and review, build and add, record. With
+    prepare, the build user's unattended part: build what needs no review into the staging folder,
+    sign and add nothing, and write the summary (docs/design/library.md, Preparing and publishing)."""
     system = build.SystemRepo.find()
     entries = read_database(system.db)
     state = RepoState.load(system.name)
+    if prepare and not (system_side.system_repository(system.name) and system_side.running_as_build_user()):
+        print(
+            "sync --prepare runs as the build user, for a repository that belongs to root (its timer, "
+            "pkgkiln-prepare@.timer)",
+            file=sys.stderr,
+        )
+        return 2
     # A repository that belongs to root is planned and built from the build user's clone of the
     # registry, so the plan sees what the build does
     build_user = system_side.system_repository(system.name)
@@ -361,12 +393,15 @@ def run_sync(
     }
     if newly:
         commit.commit(commit.Change(system.name, reviewed=newly), system)
-    left_out = without(result, {base for base in aur_bases if base not in approved})
+    waiting = [base for base in aur_bases if base not in approved]
+    left_out = without(result, set(waiting))
     queue = [base for base in result.order if base not in left_out]
     for base in result.order:
         mark = "left out" if base in left_out else result.reasons[base]
         print(f"{result.representative(base).registry}/{base}: {mark}", file=sys.stderr)
     if not queue:
+        if prepare:
+            write_summary(system.name, result, waiting, 0)
         return 0
     folders = []
     for base in queue:
@@ -381,10 +416,15 @@ def run_sync(
                 system_side.as_build_user(checkout_command) if build_user else checkout_command, check=True
             )
             folders.append(str(clone_of(base)))
-    settings.add = True
+    settings.add = not prepare
+    settings.stage = prepare
     if settings.system_repo is None:
         settings.system_repo = True
     status = build.run_build(worktree, [], settings, planned=folders)
+    if prepare:
+        # Published by a person, with the records (sync on a terminal)
+        write_summary(system.name, result, waiting, status)
+        return status
     if upgraded:
         if status == 0:
             for patch in write_patches(worktree, upgraded, system.name):

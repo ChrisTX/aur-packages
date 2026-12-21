@@ -1,0 +1,11 @@
+# Prepares the builds of a registry daily, and after a boot that missed it
+[Unit]
+Description=Prepare the builds of the registry %i for publishing daily
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

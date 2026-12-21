@@ -723,6 +723,7 @@ for _command in (
             Option(("-K", "--auto-key-retrieve"), "fetch missing PGP keys from a keyserver"),
             Option(("--repo",), "continue in the repo of a run that failed", "DIR", "dirs"),
             Option(("--no-rebuild",), "leave out the rebuilds of packages built against older ones"),
+            Option(("--prepare",), "as the build user: build what needs no review, publish nothing"),
         ),
         arguments="packages",
         run=lambda c, a: sync.run_sync(
@@ -739,6 +740,7 @@ for _command in (
             a.vcs_record,
             a.upgrade,
             not a.no_rebuild,
+            a.prepare,
         ),
     ),
     Command(
