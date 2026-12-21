@@ -23,6 +23,8 @@ AUR_CLONES = Path("/var/lib/pkgkiln/aur")
 REGISTRY_CLONES = Path("/var/lib/pkgkiln/registries")
 STAGING = Path("/var/cache/pkgkiln/staging")
 KEYRING = Path("/var/lib/pkgkiln/keyring")
+# The build user's home (system/pkgkiln.sysusers), where its commands start
+BUILD_HOME = Path("/var/lib/pkgkiln/home")
 
 
 def system_repository(name: str) -> bool:
@@ -46,7 +48,9 @@ def as_build_user(command: list[str]) -> list[str]:
     """A command as the build user, as it is when that's who runs it."""
     if running_as_build_user():
         return command
-    return [*sudo(), "-u", BUILD_USER, "--", *command]
+    # In its home: sudo keeps the folder it's run from, which the build user can't enter as a rule
+    # (a checkout in someone's home), and git, for one, won't start there
+    return [*sudo(), "-u", BUILD_USER, "--", "env", f"--chdir={BUILD_HOME}", *command]
 
 
 def git(clone: Path, *arguments: str) -> list[str]:

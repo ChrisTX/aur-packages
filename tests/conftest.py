@@ -16,3 +16,14 @@ def isolated_git(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in list(os.environ):
         if name.startswith("GIT_"):
             monkeypatch.delenv(name)
+
+
+@pytest.fixture(autouse=True)
+def isolated_system_state(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep the tests away from the host's repositories that belong to root (/var/lib/pkgkiln/repos):
+    a test's repository named like one of them would take its state for its own."""
+    from pkgkiln import commit, repostate, system
+
+    empty = tmp_path_factory.mktemp("system-state")
+    for module in (system, repostate, commit):
+        monkeypatch.setattr(module, "SYSTEM_STATE", empty)

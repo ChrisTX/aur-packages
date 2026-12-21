@@ -70,5 +70,6 @@ def test_fetch(checkout: Checkout, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     lookup.fetch("other", mirror=False, build_user=True)
     assert commands[-1] == [
         "sudo", "-u", "pkgkiln", "--",
+        "env", "--chdir=/var/lib/pkgkiln/home",
         "git", "clone", "--quiet", "https://aur.archlinux.org/other.git", "/var/lib/pkgkiln/aur/other",
     ]  # fmt: skip

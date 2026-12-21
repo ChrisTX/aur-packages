@@ -18,9 +18,26 @@ ROOT = Path(__file__).resolve().parent.parent
 def test_as_build_user(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
     monkeypatch.setattr(system, "running_as_build_user", lambda: False)
-    assert system.as_build_user(["git", "fetch"]) == ["sudo", "-u", "pkgkiln", "--", "git", "fetch"]
+    assert system.as_build_user(["git", "fetch"]) == [
+        "sudo",
+        "-u",
+        "pkgkiln",
+        "--",
+        "env",
+        "--chdir=/var/lib/pkgkiln/home",
+        "git",
+        "fetch",
+    ]
     monkeypatch.setenv("AUR_PACMAN_AUTH", "doas")
-    assert system.as_build_user(["git"]) == ["doas", "-u", "pkgkiln", "--", "git"]
+    assert system.as_build_user(["git"]) == [
+        "doas",
+        "-u",
+        "pkgkiln",
+        "--",
+        "env",
+        "--chdir=/var/lib/pkgkiln/home",
+        "git",
+    ]
     # The build user itself runs it as it is
     monkeypatch.setattr(system, "running_as_build_user", lambda: True)
     assert system.as_build_user(["git"]) == ["git"]
@@ -138,6 +155,8 @@ def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "-u",
             "pkgkiln",
             "--",
+            "env",
+            "--chdir=/var/lib/pkgkiln/home",
             "git",
             "clone",
             "--quiet",
@@ -149,7 +168,7 @@ def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     (tmp_path / "ours" / ".git").mkdir(parents=True)
     commands.clear()
     system.registry_clone("ours", "https://example.org/r.git")
-    assert [command[4:] for command in commands] == [
+    assert [command[6:] for command in commands] == [
         system.git(tmp_path / "ours", "fetch", "--quiet", "origin"),
         system.git(tmp_path / "ours", "checkout", "--quiet", "--force", "--detach", "origin/HEAD"),
     ]
