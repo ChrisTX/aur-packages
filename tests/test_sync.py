@@ -182,3 +182,21 @@ def test_added_bases() -> None:
         )
     }
     assert sync.added_bases(before, after) == {"old", "vcs-git", "new"}
+
+
+def test_rebuilds_in_the_plan(chain_and_state: tuple[Registries, RepoState]) -> None:
+    chain, state = chain_and_state
+    # The repository has lib older than the registry; app's build takes lib in (makedepends)
+    repo = entries(app="1-1", lib="2.0-1", aurdep="1-1")
+    repo["app"].makedepends = ["lib"]
+    result = sync.plan(repo, state, chain, system, remote=lambda source: None, rebuilds={})
+    assert result.reasons["lib"] == "2.0-1 -> 2.1-1"
+    assert result.reasons["app"] == "rebuild: takes in lib, which this run upgrades"
+    # A rebuild that rebuild.due found, and none without rebuilds
+    current = entries(app="1-1", lib="2.1-1", aurdep="1-1")
+    found = sync.plan(
+        current, state, chain, system, remote=lambda source: None, rebuilds={"app": "built against x"}
+    )
+    # app's rebuild, with what it needs that the repository lacks (prov, for virtual)
+    assert found.reasons["app"] == "rebuild: built against x" and "lib" not in found.reasons
+    assert sync.plan(current, state, chain, system, remote=lambda source: None).reasons == {}

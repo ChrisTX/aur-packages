@@ -15,11 +15,11 @@ import os
 import shutil
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pkgkiln import aurweb, build, commit, pins, resolve, review, updates, vcs
+from pkgkiln import aurweb, build, commit, pins, rebuild, resolve, review, updates, vcs
 from pkgkiln import system as system_side
 from pkgkiln.lookup import fetch
 from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
@@ -86,10 +86,12 @@ def plan(
     requested: Sequence[str] = (),
     clone_of: Callable[[str], Path] = lambda base: fetch(base, mirror=False),
     remote: Callable[[vcs.VcsSource], str | None] = vcs.remote_revision,
+    rebuilds: Mapping[str, str] | None = None,
 ) -> SyncPlan:
     """What a sync builds: the requested packages, else every package of the repository, where a
     registry has a newer version or a VCS package's remote has moved on, with what the repository
-    lacks of what they need."""
+    lacks of what they need; and the rebuilds (rebuild.due), with what takes in a package this run
+    builds again (powershell after a new dotnet-markdig)."""
     result = SyncPlan()
     names = list(requested) or repository_names(entries)
     found = chain.lookup(names)
@@ -105,6 +107,22 @@ def plan(
     for item in vcs.moved(srcinfos, state.vcs, remote):
         result.moved[item.base] = item
         result.reasons.setdefault(item.base, f"new commits ({item.remote[:12]})")
+    if rebuilds is not None:
+        bases = {c.base for c in found.values()}
+        for base, reason in rebuilds.items():
+            if base in bases:
+                result.reasons.setdefault(base, f"rebuild: {reason}")
+        # What takes in a package this run builds in a new version (powershell after a new
+        # dotnet-markdig); a rebuild at the same version changes nothing for what only runs it
+        providers = {rebuild.bare(item): n for n, e in entries.items() for item in e.provides}
+        providers.update({n: n for n in entries})
+        upgraded = {base for base, reason in result.reasons.items() if not reason.startswith("rebuild:")}
+        for entry in entries.values():
+            if entry.base in result.reasons or entry.base not in bases:
+                continue
+            taken = [d for d in rebuild.needed(entry, entries, providers) if entries[d].base in upgraded]
+            if taken:
+                result.reasons[entry.base] = f"rebuild: takes in {taken[0]}, which this run upgrades"
     targets = [c.name for c in found.values() if c.base in result.reasons]
     if not targets:
         return result
@@ -233,6 +251,7 @@ def run_sync(
     no_review: bool = False,
     vcs_record: bool = False,
     upgrade: bool = False,
+    rebuilds: bool = True,
 ) -> int:
     """Upgrade the system's aurutils repository: plan, fetch and review, build and add, record."""
     system = build.SystemRepo.find()
@@ -270,7 +289,18 @@ def run_sync(
         return clones[base]
 
     try:
-        result = plan(entries, state, chain, resolve.system_satisfier(), requested, clone_of)
+        due = (
+            rebuild.due(
+                entries,
+                system.root,
+                resolve.system_satisfier(),
+                ignore=checkout.config().rebuild_ignore,
+                files_database=system.root / f"{system.name}.files",
+            )
+            if rebuilds
+            else None
+        )
+        result = plan(entries, state, chain, resolve.system_satisfier(), requested, clone_of, rebuilds=due)
     except aurweb.AurError as error:
         print(error, file=sys.stderr)
         return 1

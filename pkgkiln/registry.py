@@ -27,6 +27,8 @@ class Config:
     sections: tuple[str, ...] = ("Other",)
     groups: dict[str, tuple[str, ...]] = field(default_factory=dict)
     plugins: tuple[str, ...] = ()
+    # By package: the build dependencies a rebuild leaves out, as they never reach its output
+    rebuild_ignore: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 def strings(value: Any, where: str) -> tuple[str, ...]:
@@ -56,4 +58,8 @@ def parse(path: Path, _mtime: int) -> Config:
         sections=strings(readme["sections"], "readme.sections") if "sections" in readme else Config.sections,
         groups={name: strings(value, f"build.groups.{name}") for name, value in groups.items()},
         plugins=strings(data.get("plugins", {}).get("enabled", []), "plugins.enabled"),
+        rebuild_ignore={
+            name: strings(value, f"rebuild.ignore.{name}")
+            for name, value in data.get("rebuild", {}).get("ignore", {}).items()
+        },
     )

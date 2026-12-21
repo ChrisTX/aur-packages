@@ -704,6 +704,7 @@ for _command in (
             Option(("-R", "--remove"), "delete the files of the versions replaced"),
             Option(("-K", "--auto-key-retrieve"), "fetch missing PGP keys from a keyserver"),
             Option(("--repo",), "continue in the repo of a run that failed", "DIR", "dirs"),
+            Option(("--no-rebuild",), "leave out the rebuilds of packages built against older ones"),
         ),
         arguments="packages",
         run=lambda c, a: sync.run_sync(
@@ -719,6 +720,7 @@ for _command in (
             a.no_review,
             a.vcs_record,
             a.upgrade,
+            not a.no_rebuild,
         ),
     ),
     Command(

@@ -1,0 +1,101 @@
+"""Rebuilds from the packages' metadata: their build environments, sonames and Python folders."""
+
+from pathlib import Path
+
+import pytest
+
+from pkgkiln import rebuild
+from pkgkiln.unneeded import Entry
+
+
+def entry(
+    name: str,
+    version: str,
+    builddate: int = 10,
+    provides: list[str] | None = None,
+    depends: list[str] | None = None,
+    makedepends: list[str] | None = None,
+) -> Entry:
+    return Entry(
+        name=name,
+        base=name,
+        version=version,
+        filename=f"{name}.pkg.tar.zst",
+        builddate=builddate,
+        provides=provides or [],
+        depends=depends or [],
+        makedepends=makedepends or [],
+    )
+
+
+def cache(tmp_path: Path, environments: dict[str, dict[str, str]]) -> rebuild.BuildinfoCache:
+    """The build environments, as if read from the package files."""
+    found = rebuild.BuildinfoCache(tmp_path / "buildinfo.json")
+    found.data = {f"{name}.pkg.tar.zst": environment for name, environment in environments.items()}
+    return found
+
+
+def nothing(dependency: str) -> str | None:
+    return None
+
+
+def test_built_against_an_older_version(tmp_path: Path) -> None:
+    entries = {
+        "lib": entry("lib", "2-1", builddate=5),
+        # deps is a selector: it depends on lib, app makedepends on it and copies lib in
+        "deps": entry("deps", "1-1", builddate=5, depends=["lib"]),
+        "app": entry("app", "1-1", makedepends=["deps"]),
+        # tool needs lib only at runtime, which needs no rebuild
+        "tool": entry("tool", "1-1", depends=["lib"]),
+    }
+    environments = {"app": {"lib": "1-1", "deps": "1-1"}, "tool": {"lib": "1-1"}, "deps": {}, "lib": {}}
+    due = rebuild.due(entries, tmp_path, nothing, cache=cache(tmp_path, environments))
+    assert due == {"app": "built against lib 1-1, the repository has 2-1"}
+
+
+def test_rebuilt_since_and_ignored(tmp_path: Path) -> None:
+    entries = {
+        "lib": entry("lib", "1-1", builddate=20),
+        "app": entry("app", "1-1", builddate=10, makedepends=["lib"]),
+    }
+    environments = {"app": {"lib": "1-1"}, "lib": {}}
+    assert rebuild.due(entries, tmp_path, nothing, cache=cache(tmp_path, environments)) == {
+        "app": "built against lib 1-1, built again since"
+    }
+    # A build dependency that never reaches the output
+    assert (
+        rebuild.due(entries, tmp_path, nothing, ignore={"app": ["lib"]}, cache=cache(tmp_path, environments))
+        == {}
+    )
+
+
+def test_a_soname_nothing_provides(tmp_path: Path) -> None:
+    entries = {
+        "lib": entry("lib", "2-1", provides=["libfoo.so=2-64"]),
+        "app": entry("app", "1-1", depends=["libfoo.so=1-64"]),
+        "ok": entry("ok", "1-1", depends=["libfoo.so=2-64", "libc.so=6-64"]),
+    }
+    arch = {"libc.so=6-64": "core/glibc"}
+    due = rebuild.due(entries, tmp_path, arch.get, cache=cache(tmp_path, {}))
+    assert due == {"app": "links to libfoo.so=1-64, which nothing provides any more"}
+
+
+def test_an_old_python_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        rebuild, "python_folders", lambda database: {"tool-1-1": {"python3.13"}, "new-1-1": {"python3.14"}}
+    )
+    entries = {"tool": entry("tool", "1-1"), "new": entry("new", "1-1")}
+    due = rebuild.due(
+        entries,
+        tmp_path,
+        nothing,
+        files_database=tmp_path / "aur.files",
+        cache=cache(tmp_path, {}),
+        python="python3.14",
+    )
+    assert due == {"tool": "has files in usr/lib/python3.13, Python is 3.14"}
+
+
+def test_installed() -> None:
+    text = "format = 2\ninstalled = dotnet-markdig-1.7.0-1-any\ninstalled = gcc-libs-15.2.1+r22-1-x86_64\n"
+    assert rebuild.installed(text) == {"dotnet-markdig": "1.7.0-1", "gcc-libs": "15.2.1+r22-1"}

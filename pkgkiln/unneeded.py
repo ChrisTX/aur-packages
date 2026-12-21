@@ -31,6 +31,11 @@ class Entry:
     builddate: int = 0
     provides: list[str] = field(default_factory=list)
     dependencies: list[str] = field(default_factory=list)
+    # Its runtime dependencies alone (DEPENDS), e.g. the sonames it links to (libfoo.so=1-64), and
+    # what only its check() needs
+    depends: list[str] = field(default_factory=list)
+    makedepends: list[str] = field(default_factory=list)
+    checkdepends: list[str] = field(default_factory=list)
 
     @property
     def debug(self) -> bool:
@@ -58,6 +63,9 @@ def parse_desc(text: str) -> Entry:
         builddate=int((sections.get("BUILDDATE") or ["0"])[0]),
         provides=sections.get("PROVIDES", []),
         dependencies=[d for key in DEPENDENCIES for d in sections.get(key, [])],
+        depends=sections.get("DEPENDS", []),
+        makedepends=sections.get("MAKEDEPENDS", []),
+        checkdepends=sections.get("CHECKDEPENDS", []),
     )
 
 
