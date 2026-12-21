@@ -7,6 +7,7 @@ belongs to root); every call names it, so nothing falls back to a person's keyri
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -106,6 +107,14 @@ def signer_of(home: Path, path: Path) -> str | None:
         if line.startswith("[GNUPG:] VALIDSIG "):
             return line.split()[-1]
     return None
+
+
+def signature_key_id(home: Path, signature: Path) -> str:
+    """The long key ID a detached signature says it was made with, read with an empty keyring."""
+    ensure(home)
+    result = gpg(home, "--list-packets", str(signature))
+    match = re.search(r"keyid ([0-9A-F]{16})", result.stdout + result.stderr)
+    return match[1] if match else ""
 
 
 def certified_by(home: Path, by: str, fingerprint: str) -> bool:

@@ -6,6 +6,7 @@ autoremove takes out what no explicit package needs, to run or to build, with it
 database writer of repodb under repo-add's lock, signed like the database.
 """
 
+import pwd
 import re
 import socket
 import subprocess
@@ -17,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from pkgkiln import commit, repokeys, signing
+from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root
 from pkgkiln.repostate import RepoState
 from pkgkiln.unneeded import installed_packages, read_database
@@ -201,6 +203,78 @@ def run_init(user_id: str) -> int:
         file=sys.stderr,
     )
     return 0
+
+
+def run_migrate(owners_state: str, user_id: str, dry_run: bool) -> int:
+    """Move the repository from its owning user to root (docs/design/library.md, Who owns what): its
+    state to /var/lib/pkgkiln/repos, its folder to root, a key of its own, and you as its first
+    signer; one change, through sudo pkgkiln repo commit."""
+    system = SystemRepo.find()
+    if system_side.system_repository(system.name):
+        print(f"{system.name} belongs to root already", file=sys.stderr)
+        return 1
+    owner = system.root.owner()
+    folder = (
+        Path(owners_state)
+        if owners_state
+        else Path(pwd.getpwnam(owner).pw_dir) / ".local" / "state" / "pkgkiln" / "repos" / system.name
+    )
+    own = signing.fingerprint()
+    if not own:
+        print(
+            "Your keyring has no secret key to sign packages with: create one, or set GPGKEY", file=sys.stderr
+        )
+        return 1
+    signers = {own: signing.public_key(own)}
+    # The key the repository was signed with so far, its packages included, from the owner's keyring
+    previous = owners_signing_key(system, owner)
+    if previous is not None:
+        signers.setdefault(previous[0], previous[1])
+    from_owner = f" (the key {owner} signed it with)" if previous is not None and previous[0] != own else ""
+    print(
+        f"Moving {system.name} ({system.root}, {owner}'s) to root: its state from {folder} to "
+        f"{system_side.SYSTEM_STATE / system.name}, its folder to root, a key of its own that signs its "
+        f"database from now on, and as its signers {' and '.join(signers)}{from_owner}.",
+        file=sys.stderr,
+    )
+    if dry_run:
+        return 0
+    change = commit.Change(
+        system.name,
+        migrate=str(folder),
+        create_key=user_id or f"{system.name} repository (pkgkiln) on {socket.gethostname()}",
+        signers_add=signers,
+    )
+    try:
+        commit.commit(change, system)
+    except (BuildError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    return 0
+
+
+def owners_signing_key(system: SystemRepo, owner: str) -> tuple[str, str] | None:
+    """The fingerprint and public key of the key that signed the repository's database, exported
+    from its owner's keyring through sudo; None for an unsigned database or a key it hasn't."""
+    signature = system.root / f"{system.name}.db.sig"
+    if not signature.is_file():
+        return None
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-keys-") as folder:
+        home = Path(folder) / "gnupg"
+        try:
+            key_id = repokeys.signature_key_id(home, signature)
+            if not key_id:
+                return None
+            exported = subprocess.run(
+                [*system_side.sudo(), "-u", owner, "gpg", "--batch", "--armor", "--export", key_id],
+                capture_output=True,
+                text=True,
+                check=False,
+            ).stdout
+            found = repokeys.import_key(home, exported) if exported.strip() else []
+        finally:
+            subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
+    return (found[0], exported) if found else None
 
 
 def run_signers(action: str, fingerprints: Sequence[str]) -> int:

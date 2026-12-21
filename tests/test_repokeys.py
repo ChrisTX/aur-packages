@@ -128,3 +128,36 @@ def test_fingerprint_of_the_person(person: str) -> None:
     assert signing.fingerprint() == person
     assert signing.fingerprint("alice@example.org") == person
     assert signing.fingerprint("nobody@example.org") == ""
+
+
+def test_migrate(
+    system: build.SystemRepo, person: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pkgkiln import repostate
+    from pkgkiln import system as system_side
+
+    root_state = tmp_path / "var-lib-pkgkiln-repos"
+    root_state.mkdir()
+    for module in (commit, repostate, system_side):
+        monkeypatch.setattr(module, "SYSTEM_STATE", root_state)
+    owners = tmp_path / "owner-state"
+    owners.mkdir()
+    (owners / "state.json").write_text('{"explicit": ["old"]}\n')
+    (owners / "state.json").chmod(0o600)
+    change = commit.Change(
+        "aur",
+        migrate=str(owners),
+        create_key="aur repository (pkgkiln)",
+        signers_add={person: signing.public_key(person)},
+    )
+    commit.apply(change, system)
+    state = RepoState.load("aur")
+    # The state is the system's now, readable by everyone, with what it had
+    assert state.path == root_state / "aur" / "state.json"
+    assert oct(state.path.stat().st_mode & 0o777) == "0o644"
+    assert state.explicit == {"old"} and state.signers == [person] and state.key
+    # The repository's key signs its database from now on
+    assert repokeys.signer_of(state.keyring, system.db) == state.key
+    with pytest.raises(build.BuildError, match="belongs to root already"):
+        commit.apply(commit.Change("aur", migrate=str(owners)), system)
+    subprocess.run(["gpgconf", "--homedir", str(state.keyring), "--kill", "gpg-agent"], check=False)

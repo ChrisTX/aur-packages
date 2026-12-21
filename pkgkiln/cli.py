@@ -484,7 +484,7 @@ for _command in (
     ),
     Command(
         "repo",
-        "list|explicit|asdeps|autoremove|init|signers|publish|use|clean",
+        "list|explicit|asdeps|autoremove|init|signers|migrate|publish|use|clean",
         "The explicit packages of the system's aurutils repository, like pacman's install reasons: a "
         "package is explicit when asked for, else only needed by others, and autoremove takes out "
         "what no explicit package needs, to run or to build. The explicit packages are the repository owner's, in "
@@ -605,6 +605,24 @@ for _command in (
                 arguments="signer-actions",
                 brief="List, add or remove the repository's signers",
                 run=lambda c, a: run_signers(a.arguments),
+            ),
+            Command(
+                "migrate",
+                "[--from DIR] [--user-id TEXT] [-n]",
+                "Move the repository from its owning user (an aurutils user's) to root: its state from "
+                "the owner's $XDG_STATE_HOME/pkgkiln/repos (--from another folder) to "
+                "/var/lib/pkgkiln/repos, its folder and files to root, a key of its own that signs its "
+                "database from then on, and you as its first signer, with the key you sign with. One "
+                "change, applied through sudo pkgkiln repo commit, from the installed package. Its "
+                "packages keep their signatures; add the key that made them with repo signers add, if "
+                "it isn't yours. -n says what it would do",
+                options=(
+                    Option(("--from",), "the owner's state folder of the repository", "DIR", "dirs"),
+                    Option(("--user-id",), "the user ID of the repository's key", "TEXT"),
+                    Option(("-n", "--dry-run"), "only say what it would do"),
+                ),
+                brief="Move the repository to root, with a key of its own",
+                run=lambda c, a: repos.run_migrate(getattr(a, "from") or "", a.user_id or "", a.dry_run),
             ),
             Command(
                 "commit",

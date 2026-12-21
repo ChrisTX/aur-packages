@@ -87,6 +87,9 @@ class RepoState:
         }
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, prefix=".state.", delete=False) as file:
             file.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        # Readable by everyone, a root-owned repository's too: nothing in it is secret, and the tray
+        # and the plans of sync read it as the person running them
+        os.chmod(file.name, 0o644)
         os.replace(file.name, self.path)
 
     @property

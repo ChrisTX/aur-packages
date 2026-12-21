@@ -29,6 +29,7 @@ from pkgkiln import repodb, repokeys, system
 from pkgkiln import signing as signing_module
 from pkgkiln.build import PACKAGE_FILE, BuildError, SystemRepo, package_files, repo_filenames
 from pkgkiln.repostate import RepoState
+from pkgkiln.system import SYSTEM_STATE
 
 MANIFEST = "change.json"
 
@@ -63,6 +64,8 @@ class Change:
     publish: dict[str, Any] = field(default_factory=dict)
     # The armoured key a repository without a key of its own is signed with, for repo publish
     public_key: str = ""
+    # Move the repository to root (repo migrate): its owner's state folder, copied to the system's
+    migrate: str = ""
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -82,6 +85,7 @@ class Change:
             "signers_remove": self.signers_remove,
             "publish": self.publish,
             "public_key": self.public_key,
+            "migrate": self.migrate,
         }
 
     @classmethod
@@ -103,6 +107,7 @@ class Change:
             signers_remove=list(data.get("signers_remove", [])),
             publish=dict(data.get("publish", {})),
             public_key=str(data.get("public_key", "")),
+            migrate=str(data.get("migrate", "")),
         )
 
 
@@ -230,6 +235,8 @@ def apply(change: Change, system: SystemRepo) -> Result:
     """Apply a change, the privileged part: the files and the database under repo-add's lock, then
     the state. Not over a newer version (repo-add --prevent-downgrade)."""
     result = Result()
+    if change.migrate:
+        migrate(system, Path(change.migrate))
     state = RepoState.load(system.name)
     update_keys(change, system, state)
     signed = system.signed() or bool(state.key)
@@ -295,6 +302,30 @@ def read_entries(system: SystemRepo) -> dict[str, Any]:
     return dict(read_database(system.db))
 
 
+def migrate(system: SystemRepo, owners_state: Path) -> None:
+    """Move a repository to root (docs/design/library.md, Who owns what): its owner's state folder
+    copied to the system's, the repository's folder and files given to root. Root's side of repo
+    migrate, before the rest of its change gives the repository its key."""
+    target = SYSTEM_STATE / system.name
+    if target.exists():
+        raise BuildError(f"{system.name} belongs to root already ({target})")
+    if not (owners_state / "state.json").is_file():
+        raise BuildError(f"No state of {system.name} in {owners_state}")
+    shutil.copytree(owners_state, target, symlinks=True)
+    as_root = os.geteuid() == 0
+    for path in [target, *target.rglob("*")]:
+        if as_root:
+            os.chown(path, 0, 0, follow_symlinks=False)
+        if path.is_symlink():
+            continue
+        # The keyring only root's, as gpg wants it; the rest readable by everyone
+        in_keyring = "keyring" in path.relative_to(target).parts
+        path.chmod((0o700 if path.is_dir() else 0o600) if in_keyring else (0o755 if path.is_dir() else 0o644))
+    if as_root:
+        for path in [system.root, *system.root.iterdir()]:
+            os.chown(path, 0, 0, follow_symlinks=False)
+
+
 def writable(system: SystemRepo) -> bool:
     """Whether the running user can apply a change itself: the repository's folder and its state's."""
     state = RepoState.load(system.name).path.parent
@@ -313,7 +344,8 @@ def commit(change: Change, system: SystemRepo | None = None) -> Result:
     pkgkiln repo commit, with the change written to a staging folder."""
     system = system or SystemRepo.find(change.repository)
     change.by = change.by or person()
-    if writable(system):
+    # A move to root is root's to apply, whoever owns the repository now
+    if writable(system) and not change.migrate:
         return apply(change, system)
     with tempfile.TemporaryDirectory(prefix="pkgkiln-change-") as staging:
         folder = Path(staging)
