@@ -109,38 +109,47 @@ def test_push_needed(checkout: Checkout) -> None:
     assert aur.push_needed("alpha")
 
 
-@pytest.fixture
-def aurpublish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """A stand-in aurpublish on PATH that logs its calls."""
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    log = tmp_path / "aurpublish.log"
-    script = bin_dir / "aurpublish"
-    script.write_text(f'#!/bin/sh\necho "$@" >> "{log}"\n')
-    script.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}:{__import__('os').environ['PATH']}")
-    return log
+def aur_master(checkout: Checkout, base: str) -> str:
+    """The fake AUR's master of a package, empty if it has none."""
+    result = subprocess.run(
+        [
+            "git",
+            "--git-dir",
+            str(checkout.root.parent / "aur" / f"{base}.git"),
+            "rev-parse",
+            "-q",
+            "--verify",
+            "master",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.stdout.strip()
 
 
-def test_push(checkout: Checkout, aurpublish: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_push(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     add_package(checkout.root, "gamma")
     commit(checkout.root, "gamma: add it")
+    fake_aur(checkout, "alpha")
+    fake_aur(checkout, "gamma")
     assert aur.run_push(checkout, [], [], no_check=True, force=False, dry_run=True) == 0
     assert "Would check and push: alpha gamma" in capsys.readouterr().out
-    assert not aurpublish.exists()
+    assert aur_master(checkout, "alpha") == ""
     assert aur.run_push(checkout, [], ["gamma"], no_check=True, force=False, dry_run=False) == 0
-    assert aurpublish.read_text() == "alpha\n"
+    # The AUR's master is the package's history, HEAD's subtree, as git subtree push pushes it
+    assert aur_master(checkout, "alpha") == git(checkout.root, "subtree", "split", "-q", "-P", "alpha")
+    assert aur_master(checkout, "gamma") == ""
     assert git(checkout.root, "rev-parse", aur.pushed_ref("alpha")) == git(checkout.root, "rev-parse", "HEAD")
     assert aur.run_push(checkout, ["alpha"], [], no_check=True, force=False, dry_run=False) == 0
     assert "Nothing new since the last push of 1 package" in capsys.readouterr().out
-    assert aurpublish.read_text() == "alpha\n"
     # the excluded package that isn't one is named, not the first
     with pytest.raises(SelectionError, match="Not a package: nope"):
         aur.run_push(checkout, [], ["gamma", "nope"], no_check=True, force=False, dry_run=False)
 
 
 def test_push_refuses_a_history_without_the_package(
-    checkout: Checkout, aurpublish: Path, capsys: pytest.CaptureFixture[str]
+    checkout: Checkout, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = checkout.root
     # The package was at the top level, then in local/, and a branch moves it back while master
@@ -159,7 +168,6 @@ def test_push_refuses_a_history_without_the_package(
     git(root, "merge", "-q", "--no-ff", "-m", "Merge side", "side")
     assert aur.run_push(checkout, ["gamma"], [], no_check=True, force=False, dry_run=True) == 1
     assert "gamma: its history for the AUR has a commit without" in capsys.readouterr().err
-    assert not aurpublish.exists()
     # A join commit on top says where the package's history is, as publish's does
     split = git(root, "subtree", "split", "-q", "-P", "gamma", added)
     message = f"join\n\ngit-subtree-dir: gamma\ngit-subtree-mainline: {git(root, 'rev-parse', 'HEAD')}\n"
@@ -167,8 +175,9 @@ def test_push_refuses_a_history_without_the_package(
     joined = git(root, "commit-tree", "-p", "HEAD", "-p", split, "-m", message, "HEAD^{tree}")
     git(root, "merge", "-q", "--ff-only", joined)
     assert aur.split_problem("gamma") is None
+    fake_aur(checkout, "gamma")
     assert aur.run_push(checkout, ["gamma"], [], no_check=True, force=False, dry_run=False) == 0
-    assert aurpublish.read_text() == "gamma\n"
+    assert aur_master(checkout, "gamma") == split
 
 
 def test_adopt(
@@ -224,3 +233,30 @@ def test_readme_move_row(tmp_path: Path) -> None:
     ]
     with pytest.raises(SelectionError):
         aur.readme_move_row(readme, "zeta", "Not on the AUR", "| [zeta](x) |")
+
+
+def test_pull(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
+    root = checkout.root
+    fake_aur(checkout, "alpha")
+    assert aur.run_push(checkout, ["alpha"], [], no_check=True, force=False, dry_run=False) == 0
+    # Someone else pushes a change to the AUR
+    work = root.parent / "aur-elsewhere"
+    subprocess.run(
+        ["git", "clone", "-q", str(root.parent / "aur" / "alpha.git"), str(work)],
+        check=True,
+        capture_output=True,
+    )
+    for key, value in (
+        ("user.name", "Them"),
+        ("user.email", "them@example.org"),
+        ("commit.gpgsign", "false"),
+    ):
+        git(work, "config", key, value)
+    (work / "PKGBUILD").write_text((work / "PKGBUILD").read_text() + "# theirs\n")
+    commit(work, "their change")
+    git(work, "push", "-q", "origin", "HEAD:master")
+    assert aur.run_pull(checkout, ["alpha"], dry_run=True) == 0
+    assert "Would pull alpha from" in capsys.readouterr().out
+    assert aur.run_pull(checkout, ["alpha"], dry_run=False) == 0
+    assert "# theirs" in (root / "alpha" / "PKGBUILD").read_text()
+    assert git(root, "log", "-1", "--format=%s") == "Merge subtree 'alpha'"

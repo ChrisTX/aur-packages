@@ -58,6 +58,20 @@ def aur_url(pkgbase: str) -> str:
     return f"{os.environ.get('AUR_PACKAGES_AUR', 'https://aur.archlinux.org')}/{pkgbase}.git"
 
 
+def aur_push_url(pkgbase: str) -> str:
+    """The AUR's git repository of a package to push to, over SSH: at aurpublish's
+    aurpublish.remoteUrl if set, as aurpublish took it, else aur@aur.archlinux.org ($AUR_PACKAGES_AUR
+    for the tests, whose fake AUR takes pushes)."""
+    if test := os.environ.get("AUR_PACKAGES_AUR"):
+        return f"{test}/{pkgbase}.git"
+    configured = subprocess.run(
+        ["git", "config", "--get", "aurpublish.remoteUrl"], capture_output=True, text=True, check=False
+    ).stdout.strip()
+    if configured:
+        return f"{configured.rstrip('/')}/{pkgbase}.git"
+    return f"ssh://aur@aur.archlinux.org/{pkgbase}.git"
+
+
 def aur_head(pkgbase: str) -> str | None:
     """The AUR's master of a package, empty if the AUR doesn't have it, None if it couldn't be reached."""
     result = subprocess.run(

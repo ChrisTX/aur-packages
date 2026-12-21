@@ -201,7 +201,7 @@ for _command in (
     Command(
         "pull",
         "",
-        "Pull the packages from the AUR (aurpublish --pull)",
+        "Pull the packages from the AUR (git subtree pull, as aurpublish --pull did)",
         brief="Pull the packages from the AUR",
         options=(DRY_RUN,),
         arguments="aur-packages",
@@ -210,7 +210,7 @@ for _command in (
     Command(
         "push",
         "",
-        "Check, then push the packages to the AUR (aurpublish), or with --no-check without the "
+        "Check, then push the packages to the AUR (their git subtree split, over SSH), or with --no-check without the "
         "checks, e.g. while a linter isn't installed.\n\n"
         "Leaves out packages without commits since their last push "
         "(refs/aur-packages/pushed/PACKAGE), which --force pushes anyway; --exclude PACKAGE leaves "

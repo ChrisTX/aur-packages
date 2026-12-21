@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from aur_packages import checks, maintainers, state
-from aur_packages.git import aur_head, aur_url, git, ok, sign
+from aur_packages.git import aur_head, aur_push_url, aur_url, git, ok, sign
 from aur_packages.git import run as run_git
 from aur_packages.repo import Checkout, SelectionError
 from aur_packages.srcinfo import Srcinfo
@@ -15,12 +15,26 @@ from aur_packages.tools import hook_runner_tool, require
 
 
 def run_pull(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int:
-    """Pull the packages from the AUR (aurpublish --pull)."""
-    require("pull", [("aurpublish", "aurpublish")])
+    """Pull the packages from the AUR, as aurpublish --pull did: the subtree's history rejoined, then
+    the AUR's master merged into it (git subtree pull), signed if commits are."""
     for package in checkout.select(packages, aur_only=True):
+        pkgbase = Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).pkgbase
         if dry_run:
-            print(f"Would pull {package}")
-        elif subprocess.run(["aurpublish", "--pull", package], check=False).returncode:
+            print(f"Would pull {package} from {aur_url(pkgbase)}")
+            continue
+        if run_git("subtree", "split", "-q", "-P", package, "--rejoin", *sign()):
+            return 1
+        if run_git(
+            "subtree",
+            "pull",
+            "-P",
+            package,
+            aur_url(pkgbase),
+            "master",
+            "-m",
+            f"Merge subtree '{package}'",
+            *sign(),
+        ):
             return 1
     return 0
 
@@ -31,7 +45,7 @@ def pushed_ref(package: str) -> str:
 
 
 def push_needed(package: str) -> bool:
-    """Whether HEAD's subtree of the package, what aurpublish pushes, can differ from the last pushed.
+    """Whether HEAD's subtree of the package, what push pushes, can differ from the last pushed.
 
     No push recorded, a rewritten history, commits since that change the package, or a merge that
     joins a history to it (adopt's, publish's, git subtree's), which leaves its files as they are.
@@ -51,15 +65,20 @@ def push_needed(package: str) -> bool:
 
 
 def split_problem(package: str) -> str | None:
-    """What the AUR would refuse in the history push pushes, HEAD's subtree of the package.
+    """What the AUR would refuse in the history push pushes, HEAD's subtree of the package (split)."""
+    return split(package)[1]
+
+
+def split(package: str) -> tuple[str, str | None]:
+    """The history push pushes, HEAD's subtree of the package, and what the AUR would refuse in it.
 
     The AUR takes no commit without a PKGBUILD and a .SRCINFO. git subtree split takes a commit
     without the package's folder as it is, with the whole repository's history: one side of a merge
     without the package, e.g. of a branch that published it, if no join commit (git-subtree-split:)
     says where the package's history is.
     """
-    split = git("subtree", "split", "-q", "-P", package)
-    commits = git("rev-list", split).splitlines()
+    head = git("subtree", "split", "-q", "-P", package)
+    commits = git("rev-list", head).splitlines()
     files = (".SRCINFO", "PKGBUILD")
     objects = "".join(f"{commit}:{name}\n" for commit in commits for name in files)
     result = subprocess.run(
@@ -68,13 +87,13 @@ def split_problem(package: str) -> str | None:
     for line in result.stdout.splitlines():
         if line.endswith(" missing"):
             commit, name = line.removesuffix(" missing").split(":", 1)
-            return (
+            return head, (
                 f"{package}: its history for the AUR has a commit without {name}, which the AUR refuses: "
                 f"{git('log', '-1', '--format=%h %s', commit)}. A merge with a side without the package "
                 "brings the whole repository's history into it; a join commit (git-subtree-dir:, "
                 "git-subtree-mainline:, git-subtree-split:) on top says where the package's history is"
             )
-    return None
+    return head, None
 
 
 def run_push(
@@ -86,7 +105,6 @@ def run_push(
     dry_run: bool,
 ) -> int:
     """Check, then push the packages to the AUR, those with commits since their last push."""
-    require("push", [("aurpublish", "aurpublish")])
     if not no_check:
         require("push (the checks)", [hook_runner_tool()])
     excluded = set()
@@ -106,20 +124,26 @@ def run_push(
         )
     if not pushing:
         return 0
-    if problems := [problem for package in pushing if (problem := split_problem(package))]:
+    splits = {package: split(package) for package in pushing}
+    if problems := [problem for _, problem in splits.values() if problem]:
         print("\n".join(problems), file=sys.stderr)
         return 1
     if dry_run:
         print("Would check and push: " + " ".join(pushing))
+        for package in pushing:
+            pkgbase = Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).pkgbase
+            print(f"  {package}: {splits[package][0][:12]} to {aur_push_url(pkgbase)} master")
         return 0
     if not no_check and checks.run_check(checkout, pushing, manual=False):
         return 1
     head = git("rev-parse", "HEAD")
     for package in pushing:
-        if subprocess.run(["aurpublish", package], check=False).returncode:
+        # What git subtree push does, with the split checked above: its history as the AUR's master
+        pkgbase = Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).pkgbase
+        if run_git("push", aur_push_url(pkgbase), f"{splits[package][0]}:refs/heads/master"):
             return 1
         git("update-ref", "-m", "aur-packages push", pushed_ref(package), head)
-        # The tray's update list, which only the next check would clear otherwise; aurpublish pushes
+        # The tray's update list, which only the next check would clear otherwise; push pushes
         # HEAD's subtree, so HEAD's version
         state.forget_pushed(package, Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).version())
     return 0
