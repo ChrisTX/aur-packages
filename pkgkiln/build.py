@@ -1041,18 +1041,65 @@ def builds_for(package: Path, carch: str) -> bool:
     return carch in arches or "any" in arches
 
 
+def provided_names(checkout: Checkout, folder: str) -> set[str]:
+    """What a package provides and isn't called itself."""
+    lines = srcinfo_lines(checkout.root / folder)
+    own = {bare(value) for key, value in lines if key == "pkgname"}
+    return {bare(value) for key, value in lines if key == "provides"} - own
+
+
 def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
-    """Each argument a template, expanded to its root packages, or a package."""
+    """Each argument a template (a build group), expanded to its packages, or a package. A group's
+    member that a package given provides is left out: build powershell-full powershell-lts builds
+    the modules against LTS, and no powershell next to it (pacman's rules for providers)."""
+    groups = checkout.config().groups
+    given: list[str] = []
+    for name in names:
+        name = name.rstrip("/")
+        if name in groups:
+            continue
+        if (folder := checkout.package_dir(name)) is None:
+            raise SelectionError(f"Not a template or package: {name}")
+        given.append(folder)
+    provided = {provided for folder in given for provided in provided_names(checkout, folder)}
     result: list[str] = []
     for name in names:
         name = name.rstrip("/")
-        if name in (groups := checkout.config().groups):
-            result += groups[name]
-        elif folder := checkout.package_dir(name):
+        if name not in groups:
+            result.append(checkout.package_dir(name) or name)
+            continue
+        for member in groups[name]:
+            if member in provided:
+                continue
+            if (folder := checkout.package_dir(member)) is None:
+                raise SelectionError(f"{name}: not a package: {member}")
             result.append(folder)
-        else:
-            raise SelectionError(f"Not a template or package: {name}")
-    return result
+    return list(dict.fromkeys(result))
+
+
+def provider_aliases(
+    checkout: Checkout, targets: Sequence[str], system: tuple[str, Path] | None
+) -> dict[str, str]:
+    """Which package of ours satisfies a name it provides, by pacman's rules: a target that provides
+    it; else one the system's repository has, where it hasn't the package named like it. The package
+    named like a name takes it otherwise (edges)."""
+    alias: dict[str, str] = {}
+    for folder in targets:
+        for name in provided_names(checkout, folder):
+            alias.setdefault(name, folder)
+    if system is not None:
+        from pkgkiln.unneeded import read_database  # here: unneeded imports this module
+
+        database = system[1] / f"{system[0]}.db"
+        in_repository = set(read_database(database)) if database.exists() else set()
+        for folder in checkout.package_dirs():
+            lines = srcinfo_lines(checkout.root / folder)
+            if not {bare(value) for key, value in lines if key == "pkgname"} & in_repository:
+                continue
+            for name in provided_names(checkout, folder):
+                if name not in in_repository:
+                    alias.setdefault(name, folder)
+    return alias
 
 
 def validate(build: Build) -> SystemRepo | None:
@@ -1225,8 +1272,12 @@ def build_all(
     for plugin in enabled:
         plugin.prepare_build(checkout, build)
 
-    graph = edges(checkout, build.alias)
     build.targets = list(planned) if planned is not None else roots(checkout, names)
+    # Providers by pacman's rules (docs/design/library.md, Build groups and providers); the plugins'
+    # aliases (--dotnet-bin) come first
+    for name, folder in provider_aliases(checkout, build.targets, build.system).items():
+        build.alias.setdefault(name, folder)
+    graph = edges(checkout, build.alias)
     if build.dependants and planned is None:
         added = dependants(build.targets, graph)
         if added:

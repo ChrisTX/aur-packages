@@ -108,7 +108,7 @@ def plan(
     targets = [c.name for c in found.values() if c.base in result.reasons]
     if not targets:
         return result
-    resolved = resolve.resolve(targets, chain, system)
+    resolved = resolve.resolve(targets, chain, system, repository=set(entries))
     result.missing = resolved.missing
     for base in resolved.order:
         candidates = [c for c in resolved.packages.values() if c.base == base]

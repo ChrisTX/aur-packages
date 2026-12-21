@@ -616,3 +616,28 @@ def record(found: list[Any], item: Any, result: Any) -> Any:
     """Note a call in a list, and answer it: for stand-ins written as lambdas."""
     found.append(item)
     return result
+
+
+def test_groups_and_providers(tmp_path: Path) -> None:
+    from pkgkiln.repo import Checkout
+
+    srcinfo = {
+        "shell": "pkgbase = shell\n\tpkgver = 2\n\tpkgrel = 1\n\npkgname = shell\n",
+        "shell-lts": "pkgbase = shell-lts\n\tpkgver = 1\n\tpkgrel = 1\n\tprovides = shell=1\n\npkgname = shell-lts\n",
+        "module": "pkgbase = module\n\tpkgver = 1\n\tpkgrel = 1\n\tdepends = shell\n\npkgname = module\n",
+    }
+    for name, text in srcinfo.items():
+        folder = tmp_path / "packages" / "aur" / name
+        folder.mkdir(parents=True)
+        (folder / "PKGBUILD").write_text("")
+        (folder / ".SRCINFO").write_text(text)
+    (tmp_path / "pkgkiln.toml").write_text('[build.groups]\nfull = ["shell", "module"]\n')
+    checkout = Checkout(tmp_path, tmp_path)
+    # Group members are packages by name, in folders of the registry's layout
+    assert build.roots(checkout, ["full"]) == ["packages/aur/shell", "packages/aur/module"]
+    # A member a package given provides is left out, and that package takes its name
+    assert build.roots(checkout, ["full", "shell-lts"]) == ["packages/aur/module", "packages/aur/shell-lts"]
+    alias = build.provider_aliases(checkout, ["packages/aur/shell-lts"], None)
+    assert alias == {"shell": "packages/aur/shell-lts"}
+    assert ("packages/aur/shell-lts", "packages/aur/module") in build.edges(checkout, alias)
+    assert ("packages/aur/shell", "packages/aur/module") not in build.edges(checkout, alias)

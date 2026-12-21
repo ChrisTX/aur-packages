@@ -83,3 +83,30 @@ def test_dependants(chain: registries.Registries) -> None:
     candidates = chain.lookup(["app", "lib", "aurdep"]).values()
     assert resolve.dependants("lib", candidates) == ["app"]
     assert resolve.dependants("aurdep", candidates) == ["lib"]
+
+
+def test_a_provider_the_repository_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # module needs shell, which shell is called and shell-lts provides, as powershell-lts does
+    srcinfo = {
+        "module": "pkgbase = module\n\tpkgver = 1\n\tpkgrel = 1\n\tdepends = shell\n\npkgname = module\n",
+        "shell": "pkgbase = shell\n\tpkgver = 2\n\tpkgrel = 1\n\npkgname = shell\n",
+        "shell-lts": "pkgbase = shell-lts\n\tpkgver = 1\n\tpkgrel = 1\n\tprovides = shell=1\n\npkgname = shell-lts\n",
+    }
+    for folder, text in srcinfo.items():
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "PKGBUILD").write_text("")
+        (tmp_path / folder / ".SRCINFO").write_text(text)
+    monkeypatch.setattr(aurweb, "call", lambda path, data=None: [])
+    monkeypatch.setattr(registries, "carch", lambda: "x86_64")
+    chain = registries.Registries.default(Checkout(tmp_path, tmp_path))
+    # The package named like it, without a repository that has another provider
+    assert set(resolve.resolve(["module"], chain, system).packages) == {"module", "shell"}
+    # The repository's own provider
+    assert set(resolve.resolve(["module"], chain, system, repository={"shell-lts"}).packages) == {
+        "module",
+        "shell-lts",
+    }
+    # A target that provides it
+    assert set(resolve.resolve(["shell-lts", "module"], chain, system).packages) == {"module", "shell-lts"}
+    # A repository that has both keeps the one named like it
+    assert "shell" in resolve.resolve(["module"], chain, system, repository={"shell", "shell-lts"}).packages

@@ -23,7 +23,7 @@ from typing import Any
 from pkgkiln import plugins
 from pkgkiln.build import DEPENDS, Build, BuildError, bare, builds_for, srcinfo_lines
 from pkgkiln.pins import array_first, pin_value
-from pkgkiln.repo import Checkout
+from pkgkiln.repo import Checkout, package_name
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.web import request, request_json
 
@@ -174,15 +174,21 @@ class Plugin(plugins.Plugin):
         if build.target == "i686" and (build.dotnet_bin or build.nuget_bin):
             raise BuildError("--dotnet-bin and --nuget-bin are for .NET, which has no build for i686")
         if build.dotnet_bin:
-            for selector in sorted(p.name for p in checkout.root.glob("dotnet-build-deps-*-bin")):
-                if not (checkout.root / selector.removesuffix("-bin")).is_dir():
+            for folder in checkout.package_dirs():
+                selector = package_name(folder)
+                if not re.fullmatch(r"dotnet-build-deps-.+-bin", selector):
                     continue
-                build.alias[selector.removesuffix("-bin")] = selector
+                if checkout.package_dir(selector.removesuffix("-bin")) is None:
+                    continue
+                build.alias[selector.removesuffix("-bin")] = folder
                 build.preinstall.append(selector)
         if build.nuget_bin:
-            names = list(Srcinfo.load(checkout.root / "powershell-build-deps-bin").packages)
+            split = checkout.package_dir("powershell-build-deps-bin")
+            if split is None:
+                raise BuildError("--nuget-bin needs powershell-build-deps-bin")
+            names = list(Srcinfo.load(checkout.root / split).packages)
             for name in names:
-                build.alias[name.removesuffix("-bin")] = "powershell-build-deps-bin"
+                build.alias[name.removesuffix("-bin")] = split
             build.preinstall += list(names)
 
     def check_build(self, checkout: Checkout, build: Build, packages: Sequence[str], carch: str) -> None:

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 import subprocess
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from pkgkiln.registries import Candidate, Registries, bare
@@ -119,8 +119,11 @@ def resolve(
     registries: Registries,
     system: SystemSatisfier,
     checkdepends: bool = True,
+    repository: Collection[str] = (),
 ) -> Plan:
-    """The plan to build targets (names of packages of the registries) with what they need."""
+    """The plan to build targets (names of packages of the registries) with what they need; a
+    provider the target repository has (repository: its packages' names) comes before the package
+    named like a dependency, as pacman's rules have it."""
     plan = Plan()
     unknown = [name for name in targets if name not in registries.lookup(targets)]
     for name in unknown:
@@ -147,7 +150,7 @@ def resolve(
                 for c in plan.packages.values()
                 if dependency in (*c.depends, *c.makedepends, *(c.checkdepends if checkdepends else ()))
             )
-            chosen = choose(dependency, plan, registries, system)
+            chosen = choose(dependency, plan, registries, system, repository)
             if chosen is None:
                 plan.missing.setdefault(dependency, []).append(needer)
             elif chosen.startswith("system:"):
@@ -158,9 +161,17 @@ def resolve(
     return plan
 
 
-def choose(dependency: str, plan: Plan, registries: Registries, system: SystemSatisfier) -> str | None:
+def choose(
+    dependency: str,
+    plan: Plan,
+    registries: Registries,
+    system: SystemSatisfier,
+    repository: Collection[str] = (),
+) -> str | None:
     """What satisfies a dependency: "system:<repo>/<package>", a package's name (planned already or
-    to plan), or None."""
+    to plan), or None. By pacman's rules: a package planned (a target among them); a provider the
+    target repository has, where it hasn't the package named like it; that package; the first
+    provider."""
     if satisfier := system(dependency):
         return f"system:{satisfier}"
     for candidate in plan.packages.values():
@@ -168,12 +179,16 @@ def choose(dependency: str, plan: Plan, registries: Registries, system: SystemSa
             return candidate.name
     name = bare(dependency)
     found = registries.lookup([name]).get(name)
+    providers = [
+        provider for provider in registries.providers(name) if candidate_satisfies(provider, dependency)
+    ]
+    if not (found is not None and found.name in repository):
+        for provider in providers:
+            if provider.name in repository:
+                return provider.name
     if found is not None and candidate_satisfies(found, dependency):
         return found.name
-    for provider in registries.providers(name):
-        if candidate_satisfies(provider, dependency):
-            return provider.name
-    return None
+    return providers[0].name if providers else None
 
 
 def order_bases(plan: Plan) -> list[str]:
