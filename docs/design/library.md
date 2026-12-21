@@ -407,7 +407,7 @@ the running user) and the FHS (for a system-wide setup):
 | AUR clones | for good, diffs need them | `/var/lib/pkgkiln/aur` | `pkgkiln` |
 | Registries' clones | for good | `/var/lib/pkgkiln/registries/<name>` | `pkgkiln` |
 | Keyring for sources | for good | `/var/lib/pkgkiln/keyring` | `pkgkiln` |
-| Downloaded sources | while useful, `SRCDEST` | `/var/cache/pkgkiln/sources` | `pkgkiln` |
+| Sources, `SRCDEST` | while a package refers to them | `/var/lib/pkgkiln/sources` | `pkgkiln` |
 | Staging repositories, prepared builds | until published | `/var/cache/pkgkiln/staging/<name>` | `pkgkiln` |
 | Builds, private repositories | until done, resumable | `/var/cache/pkgkiln/builds` | `pkgkiln` |
 | Chroots | rebuilt at will | `/var/lib/pkgkiln/chroot` | root |
@@ -415,9 +415,26 @@ the running user) and the FHS (for a system-wide setup):
 A maintainer's own builds with `pkgkiln-dev build` (a checkout's packages into a private
 repository, never published) keep the XDG folders of the running user, as today.
 
-`pkgkiln clean` empties the caches by kind (`--builds`, the default; `--sources`, by age or all),
-never the clones, the state or the keyring; `pkgkiln clean --clones NAME…` drops the clones of
-packages no repository has any more, which the timer can do too.
+The sources are two kinds in makepkg's one `SRCDEST`, which cost very differently to get again:
+
+- **VCS sources** (`git+…`, `hg+…`, `svn+…`): makepkg keeps a bare clone and only fetches the new
+  commits on the next build. A clone thrown away is a full clone again, which takes long for large
+  repositories (azure-sdk-for-net, PowerShell), so they're kept like the AUR's clones.
+- **Downloads** (archives, patches, other files): fixed by their checksums and quick to fetch again,
+  and worthless once the package has moved on to another version. Only the current version's are
+  worth keeping: for a retry after a failed build, a `--dependants` rebuild, or a GitHub archive
+  that codeload refuses (rebuilt from a git fetch, which is slow).
+
+So one folder, kept in `/var/lib` as it's expensive to recreate, and tidied by what is still
+referenced: after each build and sync, pkgkiln removes what no current package's `.SRCINFO` refers
+to, a download of an older version or the clone of a package no repository has any more. A download
+lives as long as its package's version, a clone as long as some package uses it, without settings
+or ages.
+
+`pkgkiln clean` empties the caches by kind: `--builds`, the default; `--sources`, all of the
+sources, clones included, for when space matters more than time. It never touches the AUR's
+clones, the state or the keyring; `pkgkiln clean --clones NAME…` drops the AUR's clones of packages
+no repository has any more, which the timer can do too.
 
 ## Scanning
 
