@@ -1,5 +1,5 @@
 # The configuration of this registry (docs/design/library.md): what the tooling would hard-code
-# otherwise. Read by aur_packages/registry.py.
+# otherwise. Read by pkgkiln/registry.py.
 
 [readme]
 # The tables of AUR packages in README.md, each under a ### heading of its name: publish's --section
@@ -19,5 +19,5 @@ powershell-full = [
 ]
 
 [plugins]
-# The plugins of aur_packages/plugins/ this registry enables
+# The plugins of pkgkiln/plugins/ this registry enables
 enabled = ["dotnet"]

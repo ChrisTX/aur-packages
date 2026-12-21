@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import repostate, unneeded
+from pkgkiln import repostate, unneeded
 
 
 def entries(*descs: tuple[str, list[str]]) -> dict[str, unneeded.Entry]:

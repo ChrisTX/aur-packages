@@ -1,0 +1,23 @@
+#!/usr/bin/python3
+"""pkgkiln-dev of this checkout, and pkgkiln's code: ./pkgkiln-dev here, or pkgkiln and pkgkiln-dev on
+PATH, which run this script of the checkout they work on.
+
+See ./pkgkiln-dev help. The commands are in pkgkiln/, the finding of the checkout in
+pkgkiln/launcher.py.
+
+The git hooks that setup installs run this script only if it has the lines below, the names of the
+commands from when they were bash functions:
+cmd_commit_msg()
+cmd_prepare_commit_msg()
+"""
+
+import sys
+from pathlib import Path
+
+# This checkout's own pkgkiln, before any installed one
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from pkgkiln.launcher import main
+
+if __name__ == "__main__":
+    sys.exit(main())

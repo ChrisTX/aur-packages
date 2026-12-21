@@ -1,1 +1,1 @@
-"""The tests of aur_packages."""
+"""The tests of pkgkiln."""

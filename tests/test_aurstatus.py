@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from aur_packages import aurstatus, build, maintainers, tray_icon, unneeded, updates
+from pkgkiln import aurstatus, build, maintainers, tray_icon, unneeded, updates
 
 
 def desc(name: str, version: str = "1-1", base: str | None = None, text: str = "") -> str:

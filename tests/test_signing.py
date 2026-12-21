@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from aur_packages import signing
+from pkgkiln import signing
 
 
 def test_sign(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

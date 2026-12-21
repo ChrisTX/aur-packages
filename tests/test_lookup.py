@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import lookup, resolve
-from aur_packages.registries import LocalRegistry
-from aur_packages.repo import Checkout
+from pkgkiln import lookup, resolve
+from pkgkiln.registries import LocalRegistry
+from pkgkiln.repo import Checkout
 from tests.test_resolve import make_chain, system
 
 

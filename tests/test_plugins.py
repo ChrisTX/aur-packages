@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import build, plugins
-from aur_packages.plugins import dotnet
-from aur_packages.repo import Checkout
+from pkgkiln import build, plugins
+from pkgkiln.plugins import dotnet
+from pkgkiln.repo import Checkout
 
 SRCINFO = {
     "dotnet-build-deps-10.0": "pkgbase = dotnet-build-deps-10.0\n\tpkgver = 1\n\tpkgrel = 1\n\n"

@@ -2,9 +2,9 @@
 
 import pytest
 
-from aur_packages import upstream
-from aur_packages.srcinfo import Srcinfo
-from aur_packages.upstream import Reference
+from pkgkiln import upstream
+from pkgkiln.srcinfo import Srcinfo
+from pkgkiln.upstream import Reference
 
 PKGBUILD = """\
 source=("git+https://github.com/owner/project.git#tag=1.0")

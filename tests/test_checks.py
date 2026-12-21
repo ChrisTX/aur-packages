@@ -5,9 +5,9 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import checks, pins
-from aur_packages.repo import GITIGNORE, Checkout
-from aur_packages.srcinfo import Srcinfo
+from pkgkiln import checks, pins
+from pkgkiln.repo import GITIGNORE, Checkout
+from pkgkiln.srcinfo import Srcinfo
 
 SRCINFO = """\
 pkgbase = split
@@ -130,7 +130,7 @@ def test_pins(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert pins.run_pins(checkout, []) == 1
     assert capsys.readouterr().out == (
         "stale/PKGBUILD: _commit 0123456789 isn't the commit pkgver names, 4b8b3d3: "
-        "./aur-packages pins --update stale\n"
+        "./pkgkiln-dev pins --update stale\n"
     )
 
 
@@ -198,7 +198,7 @@ def test_gitignore(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert checks.run_gitignore(checkout, []) == 1
     err = capsys.readouterr().err
     assert "one/.gitignore lacks patterns of the archlinuxpackages template: *.log\n" in err
-    # overrides/ get it from ./aur-packages overrides add, and are checked as well
+    # overrides/ get it from ./pkgkiln-dev overrides add, and are checked as well
     assert "overrides/arch/.gitignore is missing" in err
     (tmp_path / "one" / ".gitignore").write_text(GITIGNORE)
     (tmp_path / "overrides" / "arch" / ".gitignore").write_text(GITIGNORE)

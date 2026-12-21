@@ -3,8 +3,8 @@
 import subprocess
 from pathlib import Path
 
-from aur_packages import vcs
-from aur_packages.srcinfo import Srcinfo
+from pkgkiln import vcs
+from pkgkiln.srcinfo import Srcinfo
 
 
 def srcinfo(pkgver: str, *sources: str) -> Srcinfo:

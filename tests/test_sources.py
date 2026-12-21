@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import sources
-from aur_packages.srcinfo import Srcinfo
+from pkgkiln import sources
+from pkgkiln.srcinfo import Srcinfo
 
 
 def git(repo: Path, *arguments: str) -> str:

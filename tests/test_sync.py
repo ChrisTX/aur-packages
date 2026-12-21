@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import aurweb, pins, sync, unneeded
-from aur_packages.registries import Registries
-from aur_packages.repo import Checkout
-from aur_packages.repostate import RepoState
+from pkgkiln import aurweb, pins, sync, unneeded
+from pkgkiln.registries import Registries
+from pkgkiln.repo import Checkout
+from pkgkiln.repostate import RepoState
 from tests.test_resolve import make_chain, system
 
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages.repo import Checkout, SelectionError
+from pkgkiln.repo import Checkout, SelectionError
 
 
 @pytest.fixture

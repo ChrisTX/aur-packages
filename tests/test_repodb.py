@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import repodb
+from pkgkiln import repodb
 
 needs_repo_add = pytest.mark.skipif(shutil.which("repo-add") is None, reason="needs repo-add (pacman)")
 

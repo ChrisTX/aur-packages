@@ -7,9 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import overrides
-from aur_packages.repo import Checkout
-from aur_packages.srcinfo import Srcinfo
+from pkgkiln import overrides
+from pkgkiln.repo import Checkout
+from pkgkiln.srcinfo import Srcinfo
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -122,7 +122,7 @@ def test_add_and_pull(checkout: Checkout, tmp_path: Path, monkeypatch: pytest.Mo
     subprocess.run(
         ["git", "clone", "-q", "--bare", str(arch / "tool.git.work"), str(arch / "tool.git")], check=True
     )
-    monkeypatch.setenv("AUR_PACKAGES_ARCH", f"file://{arch}")
+    monkeypatch.setenv("PKGKILN_ARCH", f"file://{arch}")
     # expac, which tells the pkgbase
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()

@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from aur_packages import chroot, repodb
+from pkgkiln import chroot, repodb
 from tests.test_repodb import package_file
 
 

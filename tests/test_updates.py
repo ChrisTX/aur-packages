@@ -7,8 +7,8 @@ from typing import Any
 
 import pytest
 
-from aur_packages import tray, updates
-from aur_packages.repo import Checkout
+from pkgkiln import tray, updates
+from pkgkiln.repo import Checkout
 
 
 def test_rate_limited() -> None:
@@ -80,7 +80,7 @@ def test_summary() -> None:
 
 def test_quoting_of_the_installed_files() -> None:
     assert tray.unit_value('/home/a "b"/100%') == '/home/a \\"b\\"/100%%'
-    assert tray.exec_argument("/home/a b/aur-packages") == '"/home/a b/aur-packages"'
+    assert tray.exec_argument("/home/a b/pkgkiln-dev") == '"/home/a b/pkgkiln-dev"'
     # quoted for the Exec key, then the backslashes once more for the string value
     assert tray.exec_argument('/x/$y"z') == '"/x/\\\\$y\\\\"z"'
 

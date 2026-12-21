@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import aur
-from aur_packages.repo import Checkout, SelectionError
+from pkgkiln import aur
+from pkgkiln.repo import Checkout, SelectionError
 
 
 def git(root: Path, *arguments: str) -> str:
@@ -61,7 +61,7 @@ def checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Checkout:
     (root / "README.md").write_text(README)
     commit(root, "init")
     (tmp_path / "aur").mkdir()
-    monkeypatch.setenv("AUR_PACKAGES_AUR", f"file://{tmp_path / 'aur'}")
+    monkeypatch.setenv("PKGKILN_AUR", f"file://{tmp_path / 'aur'}")
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.chdir(root)
     return Checkout(root, root)

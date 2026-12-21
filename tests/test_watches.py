@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 
-from aur_packages import updates, watches
+from pkgkiln import updates, watches
 
 ROOT = Path(__file__).resolve().parent.parent
 

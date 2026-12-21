@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import cli
-from aur_packages.completion import complete
-from aur_packages.repo import Checkout
+from pkgkiln import cli
+from pkgkiln.completion import complete
+from pkgkiln.repo import Checkout
 
 
 @pytest.fixture
@@ -21,8 +21,8 @@ def checkout(tmp_path: Path) -> Checkout:
     return Checkout(tmp_path, tmp_path)
 
 
-def run(checkout: Checkout, *argv: str) -> int:
-    return cli.run(checkout.root, checkout.cwd, list(argv))
+def run(checkout: Checkout, *argv: str, tool: str = cli.DEV) -> int:
+    return cli.run(checkout.root, checkout.cwd, list(argv), tool)
 
 
 def test_list(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
@@ -37,6 +37,19 @@ def test_list(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
 def test_usage_errors(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(checkout, "nope") == 2
     assert "unknown command: nope" in capsys.readouterr().err
+    # a command of the other program says where it is
+    assert run(checkout, "push", tool=cli.USER) == 2
+    assert "push is pkgkiln-dev's: pkgkiln dev push" in capsys.readouterr().err
+    assert run(checkout, "sync", tool=cli.DEV) == 2
+    assert "sync is pkgkiln's: pkgkiln sync" in capsys.readouterr().err
+
+
+def test_dev(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
+    # pkgkiln dev COMMAND runs pkgkiln-dev's commands, as pkgkiln-dev
+    assert run(checkout, "dev", "list", "--local", tool=cli.USER) == 0
+    assert capsys.readouterr().out == "local/gamma\n"
+    assert run(checkout, "dev", "push", "--help", tool=cli.USER) == 0
+    assert capsys.readouterr().out.startswith("Usage: pkgkiln-dev push ")
     with pytest.raises(SystemExit) as exit_info:
         run(checkout, "list", "--bogus")
     assert exit_info.value.code == 2
@@ -45,35 +58,40 @@ def test_usage_errors(checkout: Checkout, capsys: pytest.CaptureFixture[str]) ->
 def test_help(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     assert run(checkout, "help") == 0
     text = capsys.readouterr().out
-    assert text.startswith("Usage: aur-packages COMMAND")
+    assert text.startswith("Usage: pkgkiln-dev COMMAND")
     # one line per command, by its brief
     assert "  push         Check the packages, then push them to the AUR\n" in text
     assert all(len(line) <= cli.WIDTH for line in text.splitlines())
     assert run(checkout, "push", "--help") == 0
     page = capsys.readouterr().out
-    assert page.startswith("Usage: aur-packages push [OPTION...] [PACKAGE...]\n")
+    assert page.startswith("Usage: pkgkiln-dev push [OPTION...] [PACKAGE...]\n")
     # paths and options aren't broken at their hyphens, paragraphs stay apart
-    assert "refs/aur-packages/pushed/PACKAGE" in page
+    assert "refs/pkgkiln/pushed/PACKAGE" in page
     assert "\n\nRefuses, --dry-run included" in page
     assert "\nOptions:\n  --no-check " in page
     assert run(checkout, "overrides", "--help") == 0
     page = capsys.readouterr().out
-    assert page.startswith("Usage: aur-packages overrides check|add|pull|remove\n")
+    assert page.startswith("Usage: pkgkiln-dev overrides check|add|pull|remove\n")
     assert "\n  remove [--force] PACKAGE...  Remove overrides" in page
+    # pkgkiln's overview, with its own commands
+    assert run(checkout, "help", tool=cli.USER) == 0
+    text = capsys.readouterr().out
+    assert text.startswith("Usage: pkgkiln COMMAND")
+    assert "  sync " in text
+    assert "  push " not in text
 
 
 def test_every_command_has_help(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     """--help and -h show the page of every command and subcommand, help's own included."""
-    for name, command in cli.TABLE.commands.items():
-        if command.hidden:
-            continue
-        for words in ([name], *([name, sub.name] for sub in command.subcommands)):
-            for flag in ("--help", "-h"):
-                assert run(checkout, *words, flag) == 0, (words, flag)
-                assert capsys.readouterr().out.startswith(f"Usage: aur-packages {' '.join(words)}"), (
-                    words,
-                    flag,
-                )
+    for tool in (cli.USER, cli.DEV):
+        for name, command in cli.TABLE.commands.items():
+            if command.hidden or name not in cli.commands_of(tool):
+                continue
+            for words in ([name], *([name, sub.name] for sub in command.subcommands)):
+                for flag in ("--help", "-h"):
+                    assert run(checkout, *words, flag, tool=tool) == 0, (words, flag)
+                    out = capsys.readouterr().out
+                    assert out.startswith(f"Usage: {tool} {' '.join(words)}"), (words, flag)
 
 
 def test_help_pages_fit() -> None:
@@ -86,10 +104,13 @@ def test_help_pages_fit() -> None:
 
 
 def test_every_command_documented() -> None:
-    grouped = [name for _, names in cli.GROUPS for name in names]
     visible = [name for name, command in cli.TABLE.commands.items() if not command.hidden]
-    # every command that isn't hidden is in exactly one group of the overview
-    assert sorted(grouped) == sorted(visible)
+    # every command is one of a program's, and every command of a program that isn't hidden is in
+    # exactly one group of its overview
+    assert set(cli.TABLE.commands) == cli.USER_COMMANDS | cli.DEV_COMMANDS
+    for tool in (cli.USER, cli.DEV):
+        grouped = [name for _, names in cli.GROUPS[tool] for name in names]
+        assert sorted(grouped) == sorted(name for name in visible if name in cli.commands_of(tool)), tool
     for command in cli.TABLE.commands.values():
         assert command.help, command.name
         for sub in (command, *command.subcommands):
@@ -99,7 +120,8 @@ def test_every_command_documented() -> None:
             assert option.help, (command.name, option.names)
 
 
-def candidates(checkout: Checkout, *words: str) -> list[str]:
+def candidates(checkout: Checkout, *words: str, tool: str = cli.DEV) -> list[str]:
+    cli.TOOL = tool
     return [line.split("\t", 1)[0] for line in complete(checkout, list(words))]
 
 
@@ -108,6 +130,12 @@ def test_complete_commands(checkout: Checkout) -> None:
     assert candidates(checkout, "pu") == ["pull", "push", "publish"]
     assert "pins" in candidates(checkout, "p")
     assert candidates(checkout, "nope", "") == []
+    # pkgkiln's commands, and pkgkiln-dev's after dev
+    assert "push" not in candidates(checkout, "", tool=cli.USER)
+    assert candidates(checkout, "s", tool=cli.USER) == ["search", "sync"]
+    assert "dev" in candidates(checkout, "", tool=cli.USER)
+    assert candidates(checkout, "dev", "pu", tool=cli.USER) == ["pull", "push", "publish"]
+    assert candidates(checkout, "dev", "push", "--exclude", "", tool=cli.USER) == ["alpha"]
 
 
 def test_complete_options_and_values(checkout: Checkout) -> None:
@@ -136,7 +164,6 @@ def test_complete_arguments(checkout: Checkout) -> None:
     assert candidates(checkout, "overrides", "pull", "") == ["overrides/delta"]
     assert candidates(checkout, "completion", "") == ["bash", "zsh", "fish", "pwsh"]
     assert candidates(checkout, "completion", "bash", "") == []
-    assert candidates(checkout, "sysupgrade", "--", "") == []
     assert candidates(checkout, "commit-msg", "") == [":files"]
 
 

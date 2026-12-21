@@ -1,4 +1,4 @@
-# Notes for the tray once something the packages wait for exists (see aur_packages/watches.py): a
+# Notes for the tray once something the packages wait for exists (see pkgkiln/watches.py): a
 # package of Arch Linux's repositories (archpkg), looked up daily by the update check, the testing
 # repositories included; the package of ours it concerns (folder) and what to do then (note). The
 # note stays until it's dismissed in the tray's menu. Keep notes short: the menu shows a line of up to

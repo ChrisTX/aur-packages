@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import hooks
-from aur_packages.repo import Checkout
+from pkgkiln import hooks
+from pkgkiln.repo import Checkout
 
 
 def git(root: Path, *arguments: str) -> None:

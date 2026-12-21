@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from aur_packages import aurweb, search
+from pkgkiln import aurweb, search
 from tests.test_resolve import make_chain
 
 

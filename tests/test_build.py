@@ -11,9 +11,9 @@ from typing import Any
 
 import pytest
 
-from aur_packages import build
-from aur_packages.plugins import dotnet
-from aur_packages.repo import Checkout, SelectionError
+from pkgkiln import build
+from pkgkiln.plugins import dotnet
+from pkgkiln.repo import Checkout, SelectionError
 
 SRCINFO = {
     # dotnet-build-deps-10.0 is both a package and provided by the -bin selector: the package wins
@@ -329,8 +329,8 @@ def test_package_files(tmp_path: Path) -> None:
 
 def test_install_as_root_with_aur_pacman_auth(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     # env stands in for sudo or run0: it runs the command with its own options
-    monkeypatch.setenv("AUR_PACMAN_AUTH", "env AUR_PACKAGES_TEST=1")
-    assert build.auth() == ["env", "AUR_PACKAGES_TEST=1"]
+    monkeypatch.setenv("AUR_PACMAN_AUTH", "env PKGKILN_TEST=1")
+    assert build.auth() == ["env", "PKGKILN_TEST=1"]
     build.install_as_root("[options]\n", tmp_path / "pacman.conf")
     assert (tmp_path / "pacman.conf").read_text() == "[options]\n"
     monkeypatch.setenv("AUR_PACMAN_AUTH", "")
@@ -422,7 +422,7 @@ def test_run_build_reports_failed_commands(
     monkeypatch.setattr(build, "build_all", failing)
     assert build.run_build(Checkout(tmp_path, tmp_path), ["ours"], build.Build()) == 3
     err = capsys.readouterr().err
-    assert "aur-packages: pacman-conf --repo-list failed with exit code 3" in err
+    assert "pkgkiln: pacman-conf --repo-list failed with exit code 3" in err
     assert "error: no config" in err
 
 
@@ -436,7 +436,7 @@ def test_satisfies() -> None:
     assert build.satisfies("2-1", "")
 
 
-def test_aur_packages() -> None:
+def test_pkgkiln() -> None:
     aur = {
         "xeus": {"Name": "xeus", "Version": "5.2.3-1", "Provides": []},
         "xeus3": {"Name": "xeus3", "Version": "3.2.0-2", "Provides": ["xeus=3.2.0"]},
@@ -455,19 +455,19 @@ def test_aur_packages() -> None:
         return [aur[name] for name in names if name in aur]
 
     # The package of the name if its version fits, else the newest that provides one that does
-    assert build.aur_packages({"xeus": {">=6"}, "kokkos": set(), "xeus-zmq": set()}, query) == [
+    assert build.pkgkiln({"xeus": {">=6"}, "kokkos": set(), "xeus-zmq": set()}, query) == [
         "xeus6",
         "kokkos",
     ]
     provided: dict[str, str] = {}
-    build.aur_packages({"xeus": {">=6"}}, query, provided)
+    build.pkgkiln({"xeus": {">=6"}}, query, provided)
     assert provided == {"xeus": "xeus6"}
-    assert build.aur_packages({"xeus": {">=5"}}, query) == ["xeus"]
-    assert build.aur_packages({"xeus": {">=7"}, "nothing": set()}, query) == []
+    assert build.pkgkiln({"xeus": {">=5"}}, query) == ["xeus"]
+    assert build.pkgkiln({"xeus": {">=7"}, "nothing": set()}, query) == []
 
 
 def test_held_back() -> None:
-    from aur_packages.unneeded import Entry
+    from pkgkiln.unneeded import Entry
 
     entries = {
         e.name: e

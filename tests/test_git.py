@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import git
+from pkgkiln import git
 
 
 def test_paths_as_they_are(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from aur_packages import aurweb, registries, resolve
-from aur_packages.repo import Checkout
+from pkgkiln import aurweb, registries, resolve
+from pkgkiln.repo import Checkout
 
 SRCINFO = {
     # app (ours) needs lib (ours) at least 2, virtual (only the AUR provides it) and glibc (Arch's)

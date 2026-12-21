@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import pins
-from aur_packages.plugins import dotnet
-from aur_packages.repo import Checkout
-from aur_packages.srcinfo import Srcinfo
+from pkgkiln import pins
+from pkgkiln.plugins import dotnet
+from pkgkiln.repo import Checkout
+from pkgkiln.srcinfo import Srcinfo
 
 COMMIT = "5b0aa725beef33c9cf6a1b00659a010c3d9120d3"
 
@@ -107,7 +107,7 @@ def test_upgrade_moves_the_pins_to_the_new_version(
 ) -> None:
     """The lookups read the version from .SRCINFO: upgrade regenerates it before them, else they'd look up
     the old version's pins and leave them (4.93.0-1 of dotnet-microsoft-identity-client)."""
-    from aur_packages import updates, upstream
+    from pkgkiln import updates, upstream
 
     def refresh(path: Path) -> None:
         """makepkg --printsrcinfo, as far as the lookups read it: pkgver."""

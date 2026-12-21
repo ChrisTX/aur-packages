@@ -210,85 +210,85 @@ repos:
         language: system
         entry: reuse lint-file
         types: [file]
-  # Only in the repository of the packages, appended to the hooks of templates/package by ./aur-packages sync-templates
+  # Only in the repository of the packages, appended to the hooks of templates/package by ./pkgkiln-dev sync-templates
   - repo: local
     hooks:
       - id: templates
         name: package files match templates/package
         language: system
-        entry: ./aur-packages sync-templates --dry-run
+        entry: ./pkgkiln-dev sync-templates --dry-run
         pass_filenames: false
         always_run: true
       - id: gitignore
         name: .gitignore has the archlinuxpackages template
         language: system
-        entry: ./aur-packages gitignore
+        entry: ./pkgkiln-dev gitignore
         pass_filenames: false
         always_run: true
       - id: quoting
         name: quoting of the metadata arrays (shfmt)
         language: system
-        entry: ./aur-packages quoting
+        entry: ./pkgkiln-dev quoting
         files: (^|/)PKGBUILD$
         # Arch Linux's packages in overrides/ keep Arch's style
         exclude: ^overrides/
       - id: environment
         name: PKGBUILDs keep makepkg's environment (shfmt)
         language: system
-        entry: ./aur-packages environment
+        entry: ./pkgkiln-dev environment
         files: (^|/)PKGBUILD$
         # Arch Linux's packages in overrides/ keep Arch's style
         exclude: ^overrides/
       - id: pins
         name: pinned commits match pkgver
         language: system
-        entry: ./aur-packages pins
+        entry: ./pkgkiln-dev pins
         files: (^|/)PKGBUILD$
         # Arch Linux's packages in overrides/ keep Arch's style
         exclude: ^overrides/
       - id: upstream
         name: every patch has an upstream directive
         language: system
-        entry: ./aur-packages upstream --check
+        entry: ./pkgkiln-dev upstream --check
         files: (^|/)PKGBUILD$
         # Arch Linux's packages in overrides/ keep Arch's style
         exclude: ^overrides/
       - id: pkgrel
         name: the AUR's packages have a whole pkgrel
         language: system
-        entry: ./aur-packages pkgrel
+        entry: ./pkgkiln-dev pkgrel
         files: (^|/)\.SRCINFO$
         # local/ and overrides/ sit above what they replace with a .1
         exclude: ^(local|overrides)/
       - id: keys
         name: the PGP keys of validpgpkeys are shipped in keys/pgp
         language: system
-        entry: ./aur-packages keys
+        entry: ./pkgkiln-dev keys
         files: (^|/)(\.SRCINFO|keys/pgp/[^/]+\.asc)$
       - id: maintainers
         name: Maintainer and Contributor lines of the PKGBUILDs
         language: system
-        entry: ./aur-packages maintainers
+        entry: ./pkgkiln-dev maintainers
         files: (^|/)PKGBUILD$
         # Arch Linux's packages in overrides/ keep Arch's style
         exclude: ^overrides/
       - id: readme
         name: README.md lists every package with its pkgdesc
         language: system
-        entry: ./aur-packages readme
+        entry: ./pkgkiln-dev readme
         pass_filenames: false
         always_run: true
       - id: mypy
-        name: types of aur-packages (mypy)
+        name: types of pkgkiln (mypy)
         language: system
         entry: mypy
-        files: ^(aur-packages|aur_packages/.*\.py|tests/.*\.py|pyproject\.toml)$
+        files: ^(pkgkiln-dev|pkgkiln/.*\.py|tests/.*\.py|pyproject\.toml)$
         pass_filenames: false
       - id: pytest
-        name: tests of aur-packages (pytest)
+        name: tests of pkgkiln (pytest)
         language: system
         entry: pytest -q
-        files: ^(aur-packages|aur_packages/.*\.py|tests/.*\.py|pyproject\.toml)$
+        files: ^(pkgkiln-dev|pkgkiln/.*\.py|tests/.*\.py|pyproject\.toml)$
         pass_filenames: false
       # The PKGBUILDs' helpers that fail silently when they break, against every copy
       - id: bats

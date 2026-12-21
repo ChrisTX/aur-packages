@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import cli, manpage
-from aur_packages.repo import Checkout
+from pkgkiln import cli, manpage
+from pkgkiln.repo import Checkout
 
 
 def test_escape() -> None:
@@ -20,18 +20,24 @@ def test_escape() -> None:
 
 def test_pages() -> None:
     pages = manpage.pages()
-    visible = [name for name, command in cli.TABLE.commands.items() if not command.hidden]
-    assert sorted(pages) == sorted(["aur-packages.1", *(f"aur-packages-{name}.1" for name in visible)])
-    build = pages["aur-packages-build.1"]
-    assert build.startswith(".TH AUR\\-PACKAGES\\-BUILD 1 ")
-    assert ".SH NAME\naur\\-packages\\-build \\- Build packages and their dependencies" in build
+    expected = []
+    for tool in (cli.USER, cli.DEV):
+        names = [n for n, c in cli.TABLE.commands.items() if not c.hidden and n in cli.commands_of(tool)]
+        expected += [f"{tool}.1", *(f"{tool}-{name}.1" for name in names)]
+    assert sorted(pages) == sorted(expected)
+    build = pages["pkgkiln-build.1"]
+    assert build.startswith(".TH PKGKILN\\-BUILD 1 ")
+    assert ".SH NAME\npkgkiln\\-build \\- Build packages and their dependencies" in build
+    assert ".SH SYNOPSIS\n.B pkgkiln\\-dev push\n" in pages["pkgkiln-dev-push.1"]
     # the paragraphs of the help, the options with their values
     assert build.count("\n.PP\n") == cli.TABLE.commands["build"].help.count("\n\n")
     assert ".TP\n\\fB\\-\\-target\\fR \\fITARGET\\fR\n" in build
-    assert ".SH COMMANDS\n.TP\n\\fBcheck\\fR [PACKAGE...]\n" in pages["aur-packages-overrides.1"]
+    assert ".SH COMMANDS\n.TP\n\\fBcheck\\fR [PACKAGE...]\n" in pages["pkgkiln-dev-overrides.1"]
     # the overview refers to every command's page
-    for name in visible:
-        assert f".BR aur\\-packages\\-{name.replace('-', '\\-')} (1)\n" in pages["aur-packages.1"]
+    for tool in (cli.USER, cli.DEV):
+        for name in cli.commands_of(tool):
+            page = f"{tool}-{name}".replace("-", "\\-")
+            assert f".BR {page} (1)\n" in pages[f"{tool}.1"]
 
 
 @pytest.mark.skipif(shutil.which("groff") is None, reason="groff isn't installed")
@@ -50,12 +56,14 @@ def test_pages_render_cleanly() -> None:
 def test_install_and_remove(tmp_path: Path) -> None:
     folder = tmp_path / "man1"
     folder.mkdir()
-    (folder / "aur-packages-gone.1").write_text("a command that is gone\n")
+    (folder / "pkgkiln-gone.1").write_text("a command that is gone\n")
+    # aur-packages, pkgkiln's name before
+    (folder / "aur-packages-build.1").write_text("an old page\n")
     (folder / "other.1").write_text("someone else's page\n")
     assert manpage.run_install(folder) == 0
     names = {path.name for path in folder.iterdir()}
     assert names == {*manpage.pages(), "other.1"}
-    assert (folder / "aur-packages-build.1").read_text() == manpage.pages()["aur-packages-build.1"]
+    assert (folder / "pkgkiln-build.1").read_text() == manpage.pages()["pkgkiln-build.1"]
     assert manpage.run_remove(folder) == 0
     assert {path.name for path in folder.iterdir()} == {"other.1"}
 
@@ -80,7 +88,9 @@ def test_help_man(
     monkeypatch.setattr(manpage, "show", show)
     checkout = Checkout(tmp_path, tmp_path)
     assert cli.run(checkout.root, checkout.cwd, ["help", "--man", "build"]) == 0
-    assert shown[-1] == manpage.pages()["aur-packages-build.1"]
+    assert shown[-1] == manpage.pages()["pkgkiln-build.1"]
+    assert cli.run(checkout.root, checkout.cwd, ["help", "--man", "push"], cli.DEV) == 0
+    assert shown[-1] == manpage.pages()["pkgkiln-dev-push.1"]
     assert cli.run(checkout.root, checkout.cwd, ["help", "--man"]) == 0
     assert shown[-1] == manpage.overview_page()
     assert cli.run(checkout.root, checkout.cwd, ["help", "--man", "nope"]) == 2

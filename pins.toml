@@ -1,4 +1,4 @@
-# Where ./aur-packages pins --online, --update and upgrade look up the pins of the packages that need
+# Where ./pkgkiln-dev pins --online, --update and upgrade look up the pins of the packages that need
 # more than what their version says. The others need no entry: a _commit with a pkgver like git
 # describe's (….r84.g5b0aa72) is the commit it names, on GitHub (the repository of the first source
 # there); any other _commit is the repository commit of the NuGet package of the version (by

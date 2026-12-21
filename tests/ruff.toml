@@ -1,2 +1,2 @@
-# The settings of aur_packages/ruff.toml
-extend = "../aur_packages/ruff.toml"
+# The settings of pkgkiln/ruff.toml
+extend = "../pkgkiln/ruff.toml"

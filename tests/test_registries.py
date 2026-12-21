@@ -8,8 +8,8 @@ from typing import Any
 
 import pytest
 
-from aur_packages import aurweb, registries
-from aur_packages.repo import Checkout
+from pkgkiln import aurweb, registries
+from pkgkiln.repo import Checkout
 
 SRCINFO = {
     "tool": "pkgbase = tool\n\tpkgver = 2\n\tpkgrel = 1\n\tpkgdesc = A tool\n\tmakedepends = cmake\n"

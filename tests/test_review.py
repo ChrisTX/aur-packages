@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import review
+from pkgkiln import review
 
 
 def git(folder: Path, *arguments: str) -> str:

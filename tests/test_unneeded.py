@@ -4,7 +4,7 @@ import io
 import tarfile
 from pathlib import Path
 
-from aur_packages import unneeded
+from pkgkiln import unneeded
 
 
 def desc(

@@ -1,0 +1,84 @@
+"""The launcher of pkgkiln and pkgkiln-dev: the checkout to work on, and that checkout's own code.
+
+./pkgkiln-dev in a checkout runs it from there; pkgkiln or pkgkiln-dev on PATH (an installed
+package, a symlink or a copy) finds the checkout first and runs the checkout's own ./pkgkiln-dev, so
+the commands always match the checkout's version. Which of the two programs it is goes along in
+$PKGKILN_TOOL, as a script started by its shebang only sees its own path.
+"""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+USER = "pkgkiln"
+DEV = "pkgkiln-dev"
+
+
+def is_checkout(path: Path) -> bool:
+    """A checkout of a registry: a folder with the checkout's script and the package template."""
+    return (path / DEV).is_file() and (path / "templates" / "package").is_dir()
+
+
+def find_checkout(program: str, tool: str) -> Path | None:
+    """The checkout to work on, None if it has to run that checkout's own script instead.
+
+    Run from a checkout (./pkgkiln-dev, or its path), that one. Run from elsewhere, e.g. installed
+    or a symlink on PATH, the checkout of the current directory, else $PKGKILN_HOME, else the one
+    the symlink points into; then that checkout's own script runs, so the commands always match the
+    checkout's version.
+    """
+    script = Path(program).resolve()
+    if is_checkout(Path(program).parent):
+        return script.parent
+    top = subprocess.run(
+        ["git", "rev-parse", "--show-toplevel"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    home = os.environ.get("PKGKILN_HOME", "")
+    if top and is_checkout(Path(top)):
+        root = Path(top)
+    elif home:
+        if not is_checkout(Path(home)):
+            sys.exit(f"{tool}: PKGKILN_HOME isn't a checkout of a registry: {home}")
+        root = Path(home)
+    elif is_checkout(script.parent):
+        root = script.parent
+    else:
+        sys.exit(f"{tool}: not in a checkout of a registry, set PKGKILN_HOME to one")
+    # Relative paths in the arguments (--repo, commit-msg's file) are relative to where it was called
+    os.environ["PKGKILN_CWD"] = os.getcwd()
+    os.environ["PKGKILN_TOOL"] = tool
+    os.execv(root.resolve() / DEV, [DEV, *sys.argv[1:]])
+    return None
+
+
+def tool_of(program: str) -> str:
+    """Which program runs: the one the launcher passed on, else by its name (python -m pkgkiln is
+    pkgkiln)."""
+    passed = os.environ.pop("PKGKILN_TOOL", "")
+    if passed in (USER, DEV):
+        return passed
+    return DEV if Path(program).name == DEV else USER
+
+
+def main() -> int:
+    """Run pkgkiln or pkgkiln-dev, by the program's name, on its checkout."""
+    tool = tool_of(sys.argv[0])
+    root = find_checkout(sys.argv[0], tool)
+    if root is None:
+        return 1
+    cwd = Path(os.environ.pop("PKGKILN_CWD", os.getcwd()))
+    os.chdir(root)
+    sys.path.insert(0, str(root))
+    from pkgkiln.cli import run
+
+    return run(root, cwd, sys.argv[1:], tool)
+
+
+def main_dev() -> int:
+    """pkgkiln-dev's entry point: pkgkiln-dev whatever the installed script is called."""
+    os.environ.setdefault("PKGKILN_TOOL", DEV)
+    return main()

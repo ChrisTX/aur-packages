@@ -5,8 +5,8 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import keys
-from aur_packages.repo import Checkout
+from pkgkiln import keys
+from pkgkiln.repo import Checkout
 
 ROOT = Path(__file__).resolve().parent.parent
 # The key of the OWASP Core Rule Set, which modsecurity-crs ships

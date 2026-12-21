@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import build, repodb, repos, signing
-from aur_packages.repostate import RepoState
+from pkgkiln import build, repodb, repos, signing
+from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
 
 

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from aur_packages import registry
+from pkgkiln import registry
 
 
 def test_defaults_without_the_file(tmp_path: Path) -> None:

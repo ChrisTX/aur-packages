@@ -1,6 +1,6 @@
 """Reinstalling what a rebuild changed without a new version."""
 
-from aur_packages import reinstall, unneeded
+from pkgkiln import reinstall, unneeded
 
 
 def entry(name: str, version: str, builddate: int) -> unneeded.Entry:

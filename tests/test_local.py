@@ -6,8 +6,8 @@ from typing import Any
 
 import pytest
 
-from aur_packages import local, maintainers
-from aur_packages.repo import Checkout
+from pkgkiln import local, maintainers
+from pkgkiln.repo import Checkout
 
 
 def git(root: Path, *arguments: str) -> str:

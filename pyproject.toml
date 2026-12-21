@@ -1,6 +1,5 @@
-# The tooling of aur-packages (aur_packages/), on its way to pkgkiln (docs/design/library.md):
-# ./aur-packages runs it from the checkout, and installed, aur-packages finds the checkout and runs
-# that checkout's own code. ruff's settings are in aur_packages/ruff.toml, so they don't apply to
+# pkgkiln (pkgkiln/, docs/design/library.md): ./pkgkiln-dev runs it from the checkout, and
+# installed, pkgkiln and pkgkiln-dev find the checkout and run that checkout's own code. ruff's settings are in pkgkiln/ruff.toml, so they don't apply to
 # the packages.
 
 [project]
@@ -13,14 +12,15 @@ license = "0BSD"
 dependencies = []
 
 [project.scripts]
-aur-packages = "aur_packages.launcher:main"
+pkgkiln = "pkgkiln.launcher:main"
+pkgkiln-dev = "pkgkiln.launcher:main_dev"
 
 [build-system]
 requires = ["setuptools>=75"]
 build-backend = "setuptools.build_meta"
 
 [tool.mypy]
-files = ["aur-packages", "aur_packages", "tests"]
+files = ["pkgkiln-dev", "pkgkiln", "tests"]
 python_version = "3.14"
 strict = true
 
@@ -36,9 +36,9 @@ testpaths = ["tests"]
 [tool.ruff]
 # Only what the launcher needs: other settings would apply to the packages too, which have to be
 # checked as in their own AUR repositories, with ruff's defaults. The tooling's are in
-# aur_packages/ruff.toml. The table also keeps ruff from taking the settings of a checkout around
+# pkgkiln/ruff.toml. The table also keeps ruff from taking the settings of a checkout around
 # this one, e.g. for a worktree in .claude/worktrees.
-per-file-target-version = { "aur-packages" = "py314" }
+per-file-target-version = { "pkgkiln-dev" = "py314" }
 
 [tool.setuptools.packages.find]
-include = ["aur_packages", "aur_packages.*"]
+include = ["pkgkiln", "pkgkiln.*"]
