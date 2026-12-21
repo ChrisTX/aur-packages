@@ -2,6 +2,7 @@
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -53,26 +54,18 @@ def test_pages_render_cleanly() -> None:
         assert not result.stderr, (name, result.stderr)
 
 
-def test_install_and_remove(tmp_path: Path) -> None:
-    folder = tmp_path / "man1"
-    folder.mkdir()
-    (folder / "pkgkiln-gone.1").write_text("a command that is gone\n")
-    # aur-packages, pkgkiln's name before
-    (folder / "aur-packages-build.1").write_text("an old page\n")
-    (folder / "other.1").write_text("someone else's page\n")
-    assert manpage.run_install(folder) == 0
-    names = {path.name for path in folder.iterdir()}
-    assert names == {*manpage.pages(), "other.1"}
-    assert (folder / "pkgkiln-build.1").read_text() == manpage.pages()["pkgkiln-build.1"]
-    assert manpage.run_remove(folder) == 0
-    assert {path.name for path in folder.iterdir()} == {"other.1"}
-
-
-def test_install_into_a_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # install --dir, for a package: the pages, without man-db's index, which is the system's
-    monkeypatch.setattr(manpage, "update_index", lambda folder: pytest.fail("indexed"))
+def test_write(tmp_path: Path) -> None:
+    # The package's build: every page into man1 of the package
     folder = tmp_path / "pkg" / "usr" / "share" / "man" / "man1"
-    assert manpage.run_install(folder) == 0
+    assert manpage.write(folder) == 0
+    assert {path.name for path in folder.iterdir()} == set(manpage.pages())
+    assert (folder / "pkgkiln-build.1").read_text() == manpage.pages()["pkgkiln-build.1"]
+
+
+def test_write_as_a_module(tmp_path: Path) -> None:
+    # python -m pkgkiln.manpage DIR, as the PKGBUILD runs it
+    folder = tmp_path / "man1"
+    subprocess.run([sys.executable, "-m", "pkgkiln.manpage", str(folder)], check=True, capture_output=True)
     assert {path.name for path in folder.iterdir()} == set(manpage.pages())
 
 

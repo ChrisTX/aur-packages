@@ -152,7 +152,7 @@ DEV_COMMANDS = frozenset(
     {
         "pull", "push", "adopt", "publish", "updates", "upgrade", "check", "keys", "upstream", "pins",
         "setup", "commit-msg", "prepare-commit-msg", "gitignore", "pkgrel", "quoting", "environment",
-        "readme", "maintainers", "overrides", "local", "list", "sync-templates", "tray", "man",
+        "readme", "maintainers", "overrides", "local", "list", "sync-templates", "tray",
         "completion", "help", "build",
     }
 )  # fmt: skip
@@ -163,14 +163,6 @@ TOOL = USER
 def commands_of(tool: str) -> frozenset[str]:
     """The commands a program has."""
     return USER_COMMANDS if tool == USER else DEV_COMMANDS
-
-
-def manpage_command(name: str, folder: Path | None = None) -> int:
-    """Run a command of the man pages; their module imports this one, so it's imported here."""
-    from pkgkiln import manpage
-
-    run: Callable[[Path | None], int] = getattr(manpage, name)
-    return run(folder)
 
 
 def run_completion(checkout: Checkout, args: argparse.Namespace) -> int:
@@ -948,36 +940,6 @@ for _command in (
         run=run_completion,
     ),
     Command(
-        "man",
-        "install|remove",
-        "Install the man pages, made from this help, where man finds them: pkgkiln(1), "
-        "pkgkiln-COMMAND(1), pkgkiln-dev(1) and pkgkiln-dev-COMMAND(1) in man1 of $XDG_DATA_HOME/man (~/.local/share/man), which man-db "
-        "looks in for a PATH with ~/.local/bin; or remove them again. Run it again after pulling a "
-        "new version of the checkout, the pages aren't updated by themselves. help --man shows a "
-        "page without installing it.\n\n"
-        "KDE's help centre doesn't look in that folder by itself: MANPATH=:${HOME}/.local/share/man "
-        "in ~/.config/environment.d/man.conf adds it for the next login, see CONTRIBUTING.md",
-        subcommands=(
-            Command(
-                "install",
-                "",
-                "Install the man pages, replacing those of an earlier install. --dir writes them "
-                "into a folder instead, without man-db's index, e.g. man1 of a package",
-                brief="Install the man pages",
-                options=(Option(("--dir",), "write them into DIR instead", "DIR", "dirs"),),
-                run=lambda c, a: manpage_command("run_install", c.cwd / a.dir if a.dir else None),
-            ),
-            Command(
-                "remove",
-                "",
-                "Remove the man pages",
-                brief="Remove the man pages",
-                run=lambda c, a: manpage_command("run_remove"),
-            ),
-        ),
-        brief="Install or remove the man pages",
-    ),
-    Command(
         "help",
         "[--man] [COMMAND]",
         "Show this help, or a command's. On a terminal, it goes through $PAGER (less by default). "
@@ -1052,7 +1014,7 @@ GROUPS = {
                 "prepare-commit-msg",
             ),
         ),
-        ("Setup", ("setup", "sync-templates", "tray", "completion", "man", "list", "help")),
+        ("Setup", ("setup", "sync-templates", "tray", "completion", "list", "help")),
     ),
 }
 

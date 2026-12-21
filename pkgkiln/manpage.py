@@ -2,11 +2,12 @@
 
 The pages are made from the same texts as the help, so the two never drift apart: the overview of
 each program's help becomes pkgkiln(1) or pkgkiln-dev(1), each command's page pkgkiln-COMMAND(1) or
-pkgkiln-dev-COMMAND(1). They aren't kept in
-the repository; help --man shows one, man install writes them where man finds them.
+pkgkiln-dev-COMMAND(1). They aren't kept in the repository: help --man shows one, and the package
+writes them all at build time (python -m pkgkiln.manpage DIR) into /usr/share/man. There's no
+per-user install: copies in ~/.local/share/man would come before the package's in man-db's search,
+and go stale with its updates.
 """
 
-import os
 import re
 import shutil
 import subprocess
@@ -153,63 +154,13 @@ def show(page: str) -> int:
     return subprocess.run([man, "-l", "-"], input=page, text=True, check=False).returncode
 
 
-def man_dir() -> Path:
-    """Where man finds a user's pages: man1 of $XDG_DATA_HOME/man, for a PATH with ~/.local/bin."""
-    data = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
-    return Path(data) / "man" / "man1"
-
-
-def installed(folder: Path) -> list[Path]:
-    """The pages of pkgkiln in a folder, also those of commands that are gone, and those of
-    aur-packages, its name before."""
-    return sorted(
-        page
-        for name in ("pkgkiln", "aur-packages")
-        for page in (*folder.glob(f"{name}.1"), *folder.glob(f"{name}-*.1"))
-    )
-
-
-def update_index(folder: Path) -> None:
-    """Update man-db's index of the folder for apropos and whatis, if mandb is there."""
-    mandb = shutil.which("mandb")
-    if mandb is not None:
-        subprocess.run([mandb, "--quiet", "--user-db", str(folder.parent)], check=False)
-
-
-def run_install(folder: Path | None = None) -> int:
-    """Write the pages, replacing those of an earlier install and removing those of commands that
-    are gone. Into a folder given (install --dir, for a package) without man-db's index, which
-    belongs to the system's man-db then."""
-    index = folder is None
-    folder = folder or man_dir()
+def write(folder: Path) -> int:
+    """Write every page into a folder, e.g. man1 of a package."""
     folder.mkdir(parents=True, exist_ok=True)
     wanted = pages()
-    for stale in installed(folder):
-        if stale.name not in wanted:
-            stale.unlink()
     for name, page in wanted.items():
         (folder / name).write_text(page)
-    if not index:
-        print(f"Wrote {len(wanted)} man pages to {folder}", file=sys.stderr)
-        return 0
-    update_index(folder)
-    print(
-        f"Installed {len(wanted)} man pages in {folder}: man pkgkiln, man pkgkiln-sync, man pkgkiln-dev, … "
-        "Run this again after pulling a new version of the checkout.",
-        file=sys.stderr,
-    )
-    return 0
-
-
-def run_remove(folder: Path | None = None) -> int:
-    """Remove the pages again."""
-    folder = folder or man_dir()
-    removed = installed(folder)
-    for page in removed:
-        page.unlink()
-    if removed:
-        update_index(folder)
-    print(f"Removed {len(removed)} man pages from {folder}", file=sys.stderr)
+    print(f"Wrote {len(wanted)} man pages to {folder}", file=sys.stderr)
     return 0
 
 
@@ -221,3 +172,10 @@ def run_help(args: Sequence[str]) -> int:
         print(f"{cli.TOOL} help: unknown command: {names[0]}", file=sys.stderr)
         return 2
     return show(page)
+
+
+if __name__ == "__main__":
+    # The package's build: python -m pkgkiln.manpage DIR
+    if len(sys.argv) != 2:
+        sys.exit("usage: python -m pkgkiln.manpage DIR")
+    sys.exit(write(Path(sys.argv[1])))
