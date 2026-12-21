@@ -18,7 +18,7 @@ itself, and works around them where it can't:
 - `aurpublish` is used for `git subtree split` and push only; its hooks are removed, and `push`,
   `adopt` and `publish` add the bookkeeping it lacks (pushed refs, join commits).
 
-Of the 8,300 lines of `aur_packages/`, about 400–500 are specific to our package set (the .NET
+Of the 8,300 lines of `pkgkiln/`, about 400–500 are specific to our package set (the .NET
 selectors and NuGet/VMR pins, the PowerShell build templates, the README's sections). The rest is
 two general tools: the upkeep of a monorepo of AUR packages, and a front end for a local
 repository. The design makes those a library with a CLI, and our package set one user of it.
@@ -455,7 +455,7 @@ Every aurutils command, and where it goes:
 ## Publishing and the monorepo: pkgkiln-dev
 
 What maintainers of a registry need, and those who only consume one don't, is a second executable,
-`pkgkiln-dev`, which works on the registry checkout it is run in, as `./aur-packages` does today:
+`pkgkiln-dev`, which works on the registry checkout it is run in, as `./pkgkiln-dev` does today:
 
 - `pkgkiln-dev publish pull|push|adopt|move`: today's `aur.py`, with `git subtree split` and the
   push over SSH done directly, without aurpublish.
@@ -540,7 +540,7 @@ README sections, build groups (today's `powershell-core`/`powershell-full`), wat
   linters) as optional ones, as each command checks for the tools it needs and names their packages
   already; no aurutils, no aurpublish.
 - Packaged in this repository (`local/` until it is ready for the AUR), so hosts install it like
-  any package; `./aur-packages` stays as a wrapper over it during the move.
+  any package; `./aur-packages` stayed as a wrapper over it during the move, and became `./pkgkiln-dev`.
 
 ## Order of work
 
@@ -555,7 +555,9 @@ Each step keeps the tests passing and the current commands working:
 4. Registries and resolving over pyalpm; `fetch`/`info`/`depends`.
 5. Sync with review, replacing `aur sync` and `sysupgrade`; then `build` without `aur build`.
 6. Publishing to the AUR without aurpublish.
-7. Rename, document, package; drop the wrapper.
+7. Rename, document, package; drop the wrapper: `sysupgrade` and `unneeded` dropped for `sync` and
+   `repo autoremove`, the commands split into `pkgkiln` and `pkgkiln-dev`, `aur_packages/` renamed
+   `pkgkiln/` and `./aur-packages` `./pkgkiln-dev`, at once, without aliases.
 
 ## Name
 
@@ -566,4 +568,4 @@ repository and Arch's repositories in search.
 
 ## Open questions
 
-None left. The next step is step 1 of the order of work.
+None left. Steps 1 to 7 are done; what's left is switching the hosts over to the new names.
