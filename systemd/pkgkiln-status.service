@@ -1,0 +1,18 @@
+# Writes what the system repository has for the user (pkgkiln status: staged and waiting for a review,
+# to reinstall, rebuilds due, the AUR's packages to look at) to ~/.local/state/pkgkiln/status.json,
+# which the tray icon shows. Installed with pkgkiln tray install, which sets the checkout in a drop-in
+# (checkout.conf).
+[Unit]
+Description=Check what the pkgkiln repository has for you
+
+[Service]
+Type=oneshot
+# The checkout's script, run as pkgkiln
+Environment=PKGKILN_TOOL=pkgkiln
+ExecStart=/usr/bin/python3 ${PKGKILN_HOME}/pkgkiln-dev status --state
+# The user manager has no network-online.target: the AUR's notes of the last run stay if it can't be
+# asked, anything else that fails is retried
+Restart=on-failure
+RestartSec=5min
+RestartSteps=4
+RestartMaxDelaySec=6h

@@ -27,6 +27,9 @@ from typing import Any
 
 from gi.repository import Gio, GLib
 
+from pkgkiln.status import plural
+from pkgkiln.system import STAGING
+
 APP_ID = "info.rev_crew.PkgkilnTray"
 SERVICE = "pkgkiln-updates.service"
 # The status icons of Breeze that Discover's update notifier uses as well
@@ -34,6 +37,9 @@ ICON_UP_TO_DATE = "update-none"
 ICON_UPDATES = "update-low"
 STATE_DIR = Path(GLib.get_user_state_dir()) / "pkgkiln"
 STATE_FILE = STATE_DIR / "updates.json"
+# What the system repository has for the user (pkgkiln status --state, its daily timer)
+STATUS_FILE = STATE_DIR / "status.json"
+STATUS_SERVICE = "pkgkiln-status.service"
 # The package versions announced so far, so each one is announced once, across restarts as well
 NOTIFIED_FILE = STATE_DIR / "tray-notified.json"
 # The same for the notes on upstream pull requests, and the notes dismissed in the menu
@@ -144,6 +150,23 @@ def write_json(path: Path, data: dict[str, Any] | list[Any]) -> None:
     tmp = path.with_name(f".{path.name}.tmp")
     tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
     tmp.replace(path)
+
+
+def repository_lines(repo: dict[str, Any], prepared: dict[str, Any]) -> list[str]:
+    """What the system repository has for the user, a line each: what waits for a review and is
+    ready to publish (pkgkiln sync), to reinstall, rebuilds due."""
+    found = []
+    if waiting := prepared.get("waiting"):
+        found.append(f"{plural(len(waiting), 'package')} waiting for your review")
+    if prepared.get("ready"):
+        found.append("Prepared packages ready to publish")
+    if prepared.get("failed"):
+        found.append("The preparation failed")
+    if reinstall := repo.get("reinstall"):
+        found.append(f"{plural(len(reinstall), 'package')} to reinstall")
+    if rebuilds := repo.get("rebuilds"):
+        found.append(f"{plural(len(rebuilds), 'rebuild')} due")
+    return found
 
 
 def shorten(text: str, length: int = 100) -> str:
@@ -264,6 +287,10 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.reload_source = 0
         self.checking = False
         self.state: dict[str, Any] = {}
+        # status.json, and the summary of the build user's preparation of its repository
+        self.repo: dict[str, Any] = {}
+        self.prepared: dict[str, Any] = {}
+        self.staging_monitor: Gio.FileMonitor | None = None
         # The name the tray knows the item by, as the specification suggests
         self.bus_name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
         self.status = "Passive"
@@ -308,6 +335,12 @@ class Tray(Gio.Application):  # type: ignore[misc]
             Gio.FileMonitorFlags.WATCH_MOVES, None
         )
         self.monitor.connect("changed", self.on_changed)
+        # The preparation (sync --prepare) writes its summary there, for a repository of root
+        if STAGING.is_dir():
+            self.staging_monitor = Gio.File.new_for_path(str(STAGING)).monitor_directory(
+                Gio.FileMonitorFlags.WATCH_MOVES, None
+            )
+            self.staging_monitor.connect("changed", self.on_changed)
         self.reload()
 
     def do_activate(self) -> None:
@@ -448,7 +481,8 @@ class Tray(Gio.Application):  # type: ignore[misc]
         _event: int,
     ) -> None:
         names = {file.get_basename(), other.get_basename() if other else None}
-        if STATE_FILE.name in names and not self.reload_source:
+        watched = {STATE_FILE.name, STATUS_FILE.name, f"{self.repo.get('repository')}.json"}
+        if names & watched and not self.reload_source:
             # Events come in bursts, read the file once they're over
             self.reload_source = GLib.timeout_add(300, self.reload)
 
@@ -457,6 +491,12 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.checking = False
         state = read_json(STATE_FILE)
         self.state = state if isinstance(state, dict) else {}
+        repo = read_json(STATUS_FILE)
+        self.repo = repo if isinstance(repo, dict) else {}
+        prepared = (
+            read_json(STAGING / f"{self.repo['repository']}.json") if self.repo.get("repository") else None
+        )
+        self.prepared = prepared if isinstance(prepared, dict) else self.repo.get("prepared") or {}
         self.notify_new()
         if "upstream" in self.state:
             self.notify_notes(
@@ -466,7 +506,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             self.notify_notes(
                 "watches", NOTIFIED_WATCHES_FILE, "Awaited change has come", "awaited changes have come"
             )
-        if "aur" in self.state:
+        if "aur" in self.repo:
             self.notify_notes("aur", NOTIFIED_AUR_FILE, "AUR package to look at", "AUR packages to look at")
         self.update()
         return bool(GLib.SOURCE_REMOVE)
@@ -475,7 +515,11 @@ class Tray(Gio.Application):  # type: ignore[misc]
         """The notes of a kind (upstream, watches) that weren't dismissed in the menu."""
         dismissed = read_json(DISMISSED_FILE)
         gone = set(dismissed) if isinstance(dismissed, list) else set()
-        return [n for n in self.state.get(kind) or [] if note_key(n) not in gone]
+        return [n for n in self.source(kind).get(kind) or [] if note_key(n) not in gone]
+
+    def source(self, kind: str) -> dict[str, Any]:
+        """The file a kind of notes comes from: the AUR's from status.json, the rest from updates.json."""
+        return self.repo if kind == "aur" else self.state
 
     def upstream_notes(self) -> list[dict[str, Any]]:
         """The notes on upstream pull requests that weren't dismissed in the menu."""
@@ -507,7 +551,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             notification.set_body("\n".join(note_line(n) for n in new))
             notification.set_icon(Gio.ThemedIcon.new(ICON_UPDATES))
             self.send_notification(kind, notification)
-        current = {note_key(n) for n in self.state.get(kind) or []}
+        current = {note_key(n) for n in self.source(kind).get(kind) or []}
         if current != known:
             write_json(notified_file, sorted(current))
 
@@ -534,13 +578,17 @@ class Tray(Gio.Application):  # type: ignore[misc]
         updates = self.state.get("updates", [])
         error = self.state.get("error")
         count = len(updates)
+        repository = repository_lines(self.repo, self.prepared)
         if count:
             summary = f"{count} package{'s' if count != 1 else ''} outdated"
-        elif not self.state:
+        elif not self.state and not self.repo:
             summary = "Not checked yet"
+        elif not self.state:
+            summary = "Nothing to do" if not repository else repository[0]
         else:
             summary = "All packages up to date"
         lines = [f"{u['package']} {u['current']} → {u['new']}" for u in updates]
+        lines += repository if self.state or not repository else repository[1:]
         if error:
             lines.append(f"Check failed: {error}")
         rate_limited = self.state.get("rate_limited") or {}
@@ -554,18 +602,65 @@ class Tray(Gio.Application):  # type: ignore[misc]
         lines += [note_line(n) for n in watched]
         aur = self.aur_notes()
         lines += [note_line(n) for n in aur]
-        self.title = f"AUR packages: {summary.lower() if count else summary}"
+        self.title = f"pkgkiln: {summary.lower() if count else summary}"
         self.tooltip = "\n".join(lines)
         self.icon = ICON_UPDATES if count else ICON_UP_TO_DATE
         for signal in ("NewTitle", "NewIcon", "NewToolTip"):
             self.emit(ITEM_PATH, ITEM, signal)
         # Passive puts the icon into the tray's overflow; never NeedsAttention. Notes on the maintainers
         # want something done as well, e.g. moving a package adopted on the AUR out of local/
-        status = "Active" if count or notes or upstream or watched or aur else "Passive"
+        status = "Active" if count or notes or upstream or watched or aur or repository else "Passive"
         if status != self.status:
             self.status = status
             self.emit(ITEM_PATH, ITEM, "NewStatus", GLib.Variant("(s)", (status,)))
         self.build_menu(summary, updates, self.state.get("failures", []), error)
+
+    def repository_items(self) -> list[MenuItem]:
+        """The menu's part of the system repository, each with copying the command that does it."""
+        if not self.repo:
+            return []
+        name = self.repo.get("repository", "")
+        sync = MenuItem(
+            "Copy pkgkiln sync", lambda: self.copy_command("pkgkiln sync", "the sync command", self.repo)
+        )
+        items = [MenuItem(separator=True)]
+        if waiting := self.prepared.get("waiting"):
+            items.append(
+                MenuItem(
+                    f"{plural(len(waiting), 'package')} waiting for your review",
+                    children=[*(MenuItem(base) for base in waiting), MenuItem(separator=True), sync],
+                )
+            )
+        if self.prepared.get("ready"):
+            ready = [MenuItem(Path(file).name) for file in self.prepared["ready"]]
+            items.append(
+                MenuItem(
+                    "Prepared packages ready to publish", children=[*ready, MenuItem(separator=True), sync]
+                )
+            )
+        if self.prepared.get("failed"):
+            items.append(MenuItem(shorten(f"The preparation failed: {self.prepared['failed']}")))
+        if reinstall := self.repo.get("reinstall"):
+            copy = MenuItem(
+                "Copy pkgkiln reinstall",
+                lambda: self.copy_command("pkgkiln reinstall", "the reinstall command", self.repo),
+            )
+            items.append(
+                MenuItem(
+                    f"{plural(len(reinstall), 'package')} to reinstall",
+                    children=[*(MenuItem(package) for package in reinstall), MenuItem(separator=True), copy],
+                )
+            )
+        if rebuilds := self.repo.get("rebuilds"):
+            due = [MenuItem(shorten(f"{base}: {reason}")) for base, reason in sorted(rebuilds.items())]
+            items.append(
+                MenuItem(
+                    f"{plural(len(rebuilds), 'rebuild')} due",
+                    children=[*due, MenuItem(separator=True), sync],
+                )
+            )
+        items.append(MenuItem(f"{name} checked: {format_time(self.repo.get('checked'))}"))
+        return items
 
     def build_menu(
         self, summary: str, updates: list[dict[str, Any]], failures: list[dict[str, Any]], error: str | None
@@ -573,12 +668,12 @@ class Tray(Gio.Application):  # type: ignore[misc]
         """Rebuild the menu and tell the tray to read it again."""
         items = [MenuItem(summary)]
         items += [MenuItem(f"{u['package']}  {u['current']} → {u['new']}") for u in updates]
-        items += [
-            MenuItem(separator=True),
-            MenuItem(
-                "Checking…" if self.checking else f"Last check: {format_time(self.state.get('checked'))}"
-            ),
-        ]
+        items += self.repository_items()
+        items += [MenuItem(separator=True)]
+        if self.checking:
+            items.append(MenuItem("Checking…"))
+        elif self.state:
+            items.append(MenuItem(f"Last check: {format_time(self.state.get('checked'))}"))
         if error:
             items.append(MenuItem(shorten(f"Check failed: {error}")))
         rate_limited = self.state.get("rate_limited") or {}
@@ -637,7 +732,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         items += [
             MenuItem(separator=True),
             MenuItem("Check now", self.on_check, enabled=not self.checking),
-            MenuItem("Copy upgrade command", self.on_copy, enabled=bool(updates)),
+            *([MenuItem("Copy upgrade command", self.on_copy, enabled=bool(updates))] if self.state else []),
             MenuItem("Quit", self.quit),
         ]
         self.revision += 1
@@ -684,26 +779,31 @@ class Tray(Gio.Application):  # type: ignore[misc]
         )
 
     def on_check(self) -> None:
-        # --no-block: the check takes a while, the state file says when it's done
-        result = subprocess.run(
-            ["systemctl", "--user", "start", "--no-block", SERVICE],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if result.returncode:
-            self.state["error"] = result.stderr.strip() or f"systemctl failed with {result.returncode}"
-        else:
-            self.checking = True
+        # --no-block: the checks take a while, their files say when they're done. The update check of a
+        # checkout is pkgkiln-dev's (tray install there), the repository's status everyone's
+        problems = []
+        for service in (STATUS_SERVICE, SERVICE):
+            result = subprocess.run(
+                ["systemctl", "--user", "start", "--no-block", service],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if result.returncode:
+                problems.append(result.stderr.strip() or f"systemctl failed with {result.returncode}")
+            else:
+                self.checking = True
+        if not self.checking:
+            self.state["error"] = "; ".join(problems)
         self.update()
 
     def on_copy(self) -> None:
         packages = [update["package"] for update in self.state.get("updates", [])]
         self.copy_command(f"./pkgkiln-dev upgrade {shlex.join(packages)}", "the upgrade command")
 
-    def copy_command(self, command: str, what: str) -> None:
-        """Copy a command of pkgkiln-dev, run in the checkout the check ran in."""
-        checkout = self.state.get("checkout") or "."
+    def copy_command(self, command: str, what: str, source: dict[str, Any] | None = None) -> None:
+        """Copy a command, run in the checkout the check ran in (that of source, else updates.json's)."""
+        checkout = (source if source is not None else self.state).get("checkout") or "."
         problem = copy_to_clipboard(f"cd {shlex.quote(checkout)} && {command}")
         if problem:
             notification = Gio.Notification.new(f"Couldn't copy {what}")

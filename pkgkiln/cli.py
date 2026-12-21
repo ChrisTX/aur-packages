@@ -32,6 +32,7 @@ from pkgkiln import (
     reinstall,
     repos,
     search,
+    status,
     sync,
     tray,
     updates,
@@ -147,6 +148,8 @@ USER_COMMANDS = frozenset(
         "repo",
         "reinstall",
         "aur-status",
+        "status",
+        "tray",
         "completion",
         "help",
     }
@@ -773,6 +776,18 @@ for _command in (
         run=lambda checkout, args: aurstatus.run_aur_status(checkout),
     ),
     Command(
+        "status",
+        "[--state]",
+        "What the system repository has for you: what the preparation staged (sync --prepare) and "
+        "what waits for your review, which pkgkiln sync publishes; the installed packages rebuilt at "
+        "the same version (reinstall); the rebuilds due; and the AUR's packages to look at "
+        "(aur-status). --state writes it to ~/.local/state/pkgkiln/status.json as well, which the "
+        "tray shows; its user timer (pkgkiln-status.timer, tray install) runs that daily.",
+        options=(Option(("--state",), "write it for the tray as well"),),
+        brief="Show what the system repository has for you",
+        run=lambda checkout, args: status.run_status(checkout, args.state),
+    ),
+    Command(
         "sync-templates",
         "",
         "Write templates/package into the packages, each tailored to its files: the hooks they need "
@@ -795,23 +810,26 @@ for _command in (
     Command(
         "tray",
         "install|remove",
-        "Install a daily update check of this checkout's packages (the systemd user units of "
-        "systemd/, updates --state) and a tray icon (tray run, autostarted) that shows the outdated "
-        "packages and announces new versions once; or remove them again",
-        brief="Install or remove the daily update check and its tray icon",
+        "Install a tray icon (tray run, autostarted) with a daily look at what the system repository "
+        "has for you (pkgkiln status --state, the systemd user units of systemd/): what waits for "
+        "your review and is prepared to publish, what to reinstall, the rebuilds due, the AUR's "
+        "packages to look at. pkgkiln-dev's install adds the update check of this checkout's "
+        "packages (updates --state), whose outdated packages it shows and announces once. Or "
+        "remove them again",
+        brief="Install or remove the tray icon and its daily checks",
         subcommands=(
             Command(
                 "install",
                 "",
-                "Install the update check and the tray icon",
-                brief="Install the update check and the tray icon",
-                run=lambda c, a: tray.run_install(c),
+                "Install the tray icon and its daily checks",
+                brief="Install the tray icon and its daily checks",
+                run=lambda c, a: tray.run_install(c, TOOL == DEV),
             ),
             Command(
                 "remove",
                 "",
                 "Remove them",
-                brief="Remove the update check and the tray icon",
+                brief="Remove the tray icon and its daily checks",
                 run=lambda c, a: tray.run_remove(c),
             ),
             Command(
@@ -1086,8 +1104,8 @@ def wrap(text: str, initial: str = "", subsequent: str = "") -> str:
 GROUPS = {
     USER: (
         ("Finding packages", ("search", "info", "depends", "fetch")),
-        ("Building and installing", ("sync", "build", "repo", "reinstall", "aur-status")),
-        ("Setup", ("completion", "help")),
+        ("Building and installing", ("sync", "build", "repo", "reinstall", "status", "aur-status")),
+        ("Setup", ("tray", "completion", "help")),
     ),
     DEV: (
         ("Publishing to the AUR", ("pull", "push", "adopt", "publish")),

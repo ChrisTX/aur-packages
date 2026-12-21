@@ -1,0 +1,113 @@
+"""pkgkiln status: what the system repository has for the person using it (docs/design/library.md,
+Preparing and publishing): what the preparation staged and what waits for a review, the installed
+packages rebuilt at the same version (reinstall), the rebuilds due, and the AUR's packages to look at
+(aur-status). With --state the same goes to ~/.local/state/pkgkiln/status.json, which the tray shows;
+a user timer runs it daily.
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from pkgkiln import aurstatus, rebuild, reinstall, resolve
+from pkgkiln import system as system_side
+from pkgkiln.build import BuildError, SystemRepo
+from pkgkiln.repo import Checkout
+from pkgkiln.state import state_file
+from pkgkiln.unneeded import read_database
+
+
+def status_file() -> Path:
+    """The tray's file of the user's side, next to the maintainer's update check."""
+    return state_file().with_name("status.json")
+
+
+def prepared(repository: str) -> dict[str, Any] | None:
+    """The preparation's summary of a repository that belongs to root (sync --prepare), if any."""
+    path = system_side.STAGING / f"{repository}.json"
+    try:
+        found = json.loads(path.read_text())
+    except OSError, ValueError:
+        return None
+    return found if isinstance(found, dict) else None
+
+
+def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The repository's status; the AUR's notes of the previous one where the AUR can't be asked."""
+    system = SystemRepo.find()
+    entries = read_database(system.db)
+    try:
+        aur = aurstatus.notes(checkout)
+    except Exception:  # noqa: BLE001 (the AUR unreachable, whatever the error)
+        aur = (previous or {}).get("aur") or []
+    return {
+        "checked": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
+        "repository": system.name,
+        "checkout": str(checkout.root),
+        "prepared": prepared(system.name),
+        "reinstall": reinstall.rebuilt(entries, reinstall.installed_entries()),
+        "rebuilds": rebuild.due(
+            entries,
+            system.root,
+            resolve.system_satisfier(),
+            ignore=checkout.config().rebuild_ignore,
+            files_database=system.root / f"{system.name}.files",
+        ),
+        "aur": aur,
+    }
+
+
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'s' if count != 1 else ''}"
+
+
+def lines(status: dict[str, Any]) -> list[str]:
+    """The status as text."""
+    found = [f"{status['repository']}, checked {status['checked']}"]
+    if summary := status.get("prepared"):
+        found.append(
+            f"Prepared {summary.get('time', '')}: {plural(len(summary.get('ready', [])), 'file')} ready to "
+            f"publish, {plural(len(summary.get('waiting', [])), 'package')} waiting for a review"
+            + (", the build failed" if summary.get("failed") else "")
+            + " (pkgkiln sync publishes them)"
+        )
+        found += [f"  waiting: {base}" for base in summary.get("waiting", [])]
+    if status["reinstall"]:
+        found.append(f"To reinstall (pkgkiln reinstall): {' '.join(status['reinstall'])}")
+    found += [f"Rebuild due: {base}: {reason}" for base, reason in sorted(status["rebuilds"].items())]
+    found += [f"AUR: {note['folder']}: {note['message']}" for note in status["aur"]]
+    return found
+
+
+def write(status: dict[str, Any]) -> Path:
+    """Replace the tray's file in one step."""
+    path = status_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=path.parent, prefix=".status.", delete=False) as file:
+        file.write(json.dumps(status, indent=2) + "\n")
+    os.replace(file.name, path)
+    return path
+
+
+def run_status(checkout: Checkout, state: bool) -> int:
+    """Print the repository's status, and with state write it for the tray."""
+    path = status_file()
+    try:
+        previous = json.loads(path.read_text()) if path.exists() else None
+    except ValueError:
+        previous = None
+    try:
+        status = gather(checkout, previous)
+    except BuildError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print("\n".join(lines(status)))
+    if state:
+        print(f"Wrote {write(status)}", file=sys.stderr)
+    return 0

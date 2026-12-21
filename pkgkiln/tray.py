@@ -1,10 +1,13 @@
-"""The daily update check and its tray icon: tray install, remove and run."""
+"""The tray icon and its daily checks: tray install, remove and run. Everyone's is pkgkiln status
+(pkgkiln-status.timer), what the system repository has for the user; pkgkiln-dev's install adds the
+update check of the checkout's packages (pkgkiln-updates.timer)."""
 
 import importlib.util
 import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from pkgkiln import state
@@ -13,6 +16,8 @@ from pkgkiln.updates import RETRY_UNIT
 
 SERVICE = "pkgkiln-updates.service"
 TIMER = "pkgkiln-updates.timer"
+STATUS_SERVICE = "pkgkiln-status.service"
+STATUS_TIMER = "pkgkiln-status.timer"
 AUTOSTART = "pkgkiln-tray.desktop"
 # The application ID of the tray icon, its name on the session bus
 APP_ID = "info.rev_crew.PkgkilnTray"
@@ -51,14 +56,18 @@ def remove_units(service: str, timer: str, autostart: str, retry: str, app_id: s
     shutil.rmtree(units / f"{service}.d", ignore_errors=True)
     systemctl("daemon-reload")
     (config_home() / "autostart" / autostart).unlink(missing_ok=True)
-    # The tray quits by its action, if it's running
+    quit_tray(app_id)
+
+
+def quit_tray(app_id: str) -> bool:
+    """Quit the tray icon by its action, if it's running; whether it was."""
     path = "/" + app_id.replace(".", "/")
-    subprocess.run(
+    return not subprocess.run(
         ["gdbus", "call", "--session", "--dest", app_id, "--object-path", path,
          "--method", "org.freedesktop.Application.ActivateAction", "quit", "[]", "{}"],
         capture_output=True,
         check=False,
-    )  # fmt: skip
+    ).returncode  # fmt: skip
 
 
 def replace_old() -> None:
@@ -78,38 +87,50 @@ def replace_old() -> None:
         print(f"Moved {old} to {new}")
 
 
-def run_install(checkout: Checkout) -> int:
-    """Install the daily update check of this checkout's packages and the tray icon's autostart."""
+def link_units(root: Path, service: str, timer: str, what: str) -> Path:
+    """Link a service and its timer of the checkout's systemd/, with a drop-in naming the checkout."""
+    units = config_home() / "systemd" / "user"
+    # --force replaces the links of another checkout
+    systemctl("link", "--force", str(root / "systemd" / service), str(root / "systemd" / timer))
+    dropin = units / f"{service}.d" / "checkout.conf"
+    dropin.parent.mkdir(parents=True, exist_ok=True)
+    dropin.write_text(
+        f"# Installed by tray install: the checkout {what}\n"
+        f'[Service]\nEnvironment="PKGKILN_HOME={unit_value(str(root))}"\n'
+    )
+    return dropin
+
+
+def run_install(checkout: Checkout, dev: bool) -> int:
+    """Install the tray icon's autostart and its daily status of the system repository, and with dev
+    (pkgkiln-dev's) the update check of this checkout's packages."""
     root = checkout.root
     replace_old()
     if importlib.util.find_spec("gi") is None:
-        print("The tray icon needs python-gobject, the check is installed anyway", file=sys.stderr)
+        print("The tray icon needs python-gobject, the checks are installed anyway", file=sys.stderr)
     if shutil.which("wl-copy") is None:
-        print("Copying the upgrade command needs wl-clipboard", file=sys.stderr)
-    units = config_home() / "systemd" / "user"
-    # --force replaces the links of another checkout
-    systemctl("link", "--force", str(root / "systemd" / SERVICE), str(root / "systemd" / TIMER))
-    dropin = units / f"{SERVICE}.d" / "checkout.conf"
-    dropin.parent.mkdir(parents=True, exist_ok=True)
-    dropin.write_text(
-        "# Installed by ./pkgkiln-dev tray install: the checkout whose packages are checked\n"
-        f'[Service]\nEnvironment="PKGKILN_HOME={unit_value(str(root))}"\n'
-    )
+        print("Copying the commands of its menu needs wl-clipboard", file=sys.stderr)
+    dropins = [link_units(root, STATUS_SERVICE, STATUS_TIMER, "pkgkiln status runs in")]
+    if dev:
+        dropins.append(link_units(root, SERVICE, TIMER, "whose packages are checked"))
     systemctl("daemon-reload")
-    systemctl("enable", "--now", TIMER)
+    systemctl("enable", "--now", STATUS_TIMER, *([TIMER] if dev else []))
     autostart = config_home() / "autostart" / AUTOSTART
     autostart.parent.mkdir(parents=True, exist_ok=True)
     autostart.write_text(
-        "[Desktop Entry]\nType=Application\nName=AUR package updates\n"
-        "Comment=Tray icon of the update check of the AUR packages, installed by ./pkgkiln-dev tray install\n"
+        "[Desktop Entry]\nType=Application\nName=pkgkiln\n"
+        "Comment=Tray icon of pkgkiln's daily checks, installed by tray install\n"
         "Icon=system-software-update\n"
         f"Exec={exec_argument(str(root / 'pkgkiln-dev'))} tray run\n"
         "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
     )
-    print(f"Installed the units of {root / 'systemd'}, {dropin} and {autostart}")
+    print(f"Installed the units of {root / 'systemd'}, {', '.join(map(str, dropins))} and {autostart}")
     # A first result for the tray, and the tray itself in a graphical session
-    systemctl("start", "--no-block", SERVICE)
+    systemctl("start", "--no-block", STATUS_SERVICE, *([SERVICE] if dev else []))
     if os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY"):
+        # A running one quits, so the new one runs this checkout's code: a second start just exits
+        if quit_tray(APP_ID):
+            time.sleep(1)
         subprocess.Popen(
             [str(root / "pkgkiln-dev"), "tray", "run"],
             stdin=subprocess.DEVNULL,
@@ -122,9 +143,10 @@ def run_install(checkout: Checkout) -> int:
 
 
 def run_remove(checkout: Checkout) -> int:
-    """Remove the update check and the tray icon again; the last result stays."""
+    """Remove the checks and the tray icon again; their last results stay."""
     remove_units(SERVICE, TIMER, AUTOSTART, RETRY_UNIT, APP_ID)
-    print(f"Removed the update check and the tray icon; the last result stays in {state.state_file().parent}")
+    remove_units(STATUS_SERVICE, STATUS_TIMER, AUTOSTART, STATUS_SERVICE.removesuffix(".service"), APP_ID)
+    print(f"Removed the checks and the tray icon; their last results stay in {state.state_file().parent}")
     return 0
 
 

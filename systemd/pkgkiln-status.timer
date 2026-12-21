@@ -1,0 +1,12 @@
+# Runs pkgkiln status daily, and after a boot if it was missed. The tray reads the summary of the
+# build user's preparation (pkgkiln-prepare@.timer) itself, as it's written
+[Unit]
+Description=Check what the pkgkiln repository has for you daily
+
+[Timer]
+OnCalendar=daily
+Persistent=true
+RandomizedDelaySec=1h
+
+[Install]
+WantedBy=timers.target

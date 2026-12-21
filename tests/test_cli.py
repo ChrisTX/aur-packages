@@ -140,7 +140,7 @@ def test_complete_commands(checkout: Checkout) -> None:
     assert candidates(checkout, "nope", "") == []
     # pkgkiln's commands, and pkgkiln-dev's after dev
     assert "push" not in candidates(checkout, "", tool=cli.USER)
-    assert candidates(checkout, "s", tool=cli.USER) == ["search", "sync"]
+    assert candidates(checkout, "s", tool=cli.USER) == ["search", "sync", "status"]
     assert "dev" in candidates(checkout, "", tool=cli.USER)
     assert candidates(checkout, "dev", "pu", tool=cli.USER) == ["pull", "push", "publish"]
     assert candidates(checkout, "dev", "push", "--exclude", "", tool=cli.USER) == ["alpha"]

@@ -1,13 +1,22 @@
 """The AUR's packages of the aurutils repository that need a look."""
 
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from pkgkiln import aurstatus, build, maintainers, tray_icon, unneeded, updates
+from pkgkiln import aurstatus, build, maintainers, rebuild, reinstall, resolve, status, tray_icon, unneeded
+from pkgkiln.repo import Checkout
+
+
+class FakeSystem:
+    """SystemRepo with find() giving a repository in a folder."""
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def find(self) -> build.SystemRepo:
+        return build.SystemRepo("aur", self.root, self.root / "aur.db.tar.zst")
 
 
 def desc(name: str, version: str = "1-1", base: str | None = None, text: str = "") -> str:
@@ -86,23 +95,19 @@ def test_notes(monkeypatch: pytest.MonkeyPatch) -> None:
     assert tray_icon.note_line(found[0]) == "orphan: orphaned"
 
 
-def test_aur_notes_of_the_daily_check(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_aur_notes_of_the_daily_check(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """status keeps the notes of its last run where the AUR can't be asked."""
     previous = {"aur": [{"folder": "x", "reference": "aur orphaned", "message": "orphaned"}]}
-    monkeypatch.setattr(shutil, "which", lambda name: "/usr/bin/aur")
+    monkeypatch.setattr(status, "SystemRepo", FakeSystem(tmp_path))
+    monkeypatch.setattr(status, "read_database", lambda db: {})
+    monkeypatch.setattr(reinstall, "installed_entries", dict)
+    monkeypatch.setattr(resolve, "system_satisfier", lambda: None)
+    monkeypatch.setattr(rebuild, "due", lambda *args, **kwargs: {})
 
     def unreachable(checkout: Any) -> list[dict[str, str]]:
         raise OSError("no network")
 
-    # The AUR unreachable: the notes of the last check
     monkeypatch.setattr(aurstatus, "notes", unreachable)
-    assert updates.aur_notes(None, previous) == previous["aur"]  # type: ignore[arg-type]
-
-    def no_repository(checkout: Any) -> list[dict[str, str]]:
-        raise subprocess.CalledProcessError(1, ["aur", "repo", "--status"])
-
-    # No aurutils repository: none
-    monkeypatch.setattr(aurstatus, "notes", no_repository)
-    assert updates.aur_notes(None, previous) == []  # type: ignore[arg-type]
-    # No aurutils at all: none
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    assert updates.aur_notes(None, previous) == []  # type: ignore[arg-type]
+    checkout = Checkout(tmp_path, tmp_path)
+    assert status.gather(checkout, previous)["aur"] == previous["aur"]
+    assert status.gather(checkout)["aur"] == []
