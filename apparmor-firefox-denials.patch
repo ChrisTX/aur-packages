@@ -1,0 +1,44 @@
+AppArmor: allow what Tor Browser 16 (Firefox 140 ESR) needs, silence the rest
+
+- Every process (glxtest, the renderers, the fork server, the sandboxed
+  children) reads its own command line, most of the denials.
+- Threads rename themselves, which needs write access to their comm.
+- The parent process watches the memory pressure (PSI).
+- Denied without logging: NVIDIA's userspace recreating the
+  /dev/char/195:N links (which DAC denies anyway), CUDA's libOpenCL that
+  the media decoder process loads, and fontconfig fixing up the
+  permissions of the system cache.
+
+diff --git a/apparmor/torbrowser.Browser.firefox b/apparmor/torbrowser.Browser.firefox
+index bf68908..e7814e8 100644
+--- a/apparmor/torbrowser.Browser.firefox
++++ b/apparmor/torbrowser.Browser.firefox
+@@ -51,6 +51,7 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   /dev/shm/ r,
+ 
+   owner @{PROC}/@{pid}/cgroup r,
++  owner @{PROC}/@{pid}/cmdline r,
+   owner @{PROC}/@{pid}/environ r,
+   owner @{PROC}/@{pid}/fd/ r,
+   owner @{PROC}/@{pid}/mountinfo r,
+@@ -60,8 +61,9 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   owner @{PROC}/@{pid}/statm r,
+   owner @{PROC}/@{pid}/status r,
+   owner @{PROC}/@{pid}/task/ r,
+-  owner @{PROC}/@{pid}/task/*/comm r,
++  owner @{PROC}/@{pid}/task/*/comm rw,
+   owner @{PROC}/@{pid}/task/*/stat r,
++  @{PROC}/pressure/memory r,
+   @{PROC}/sys/kernel/random/uuid r,
+ 
+   owner @{torbrowser_installation_dir}/ r,
+@@ -160,6 +162,9 @@ profile torbrowser_firefox @{torbrowser_firefox_executable} {
+   deny /sys/devices/system/cpu/*/cache/index[0-9]*/size r,
+   deny /run/user/[0-9]*/dconf/user rw,
+   deny /usr/bin/lsb_release x,
++  deny /dev/char/* w,
++  deny /opt/cuda/** r,
++  deny /var/cache/fontconfig/ w,
+ 
+   # Silence denial logs about PulseAudio
+   deny /etc/pulse/client.conf r,
