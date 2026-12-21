@@ -28,6 +28,7 @@ from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
 from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState, state_dir
 from pkgkiln.srcinfo import Srcinfo
+from pkgkiln.status import plural
 from pkgkiln.unneeded import Entry, read_database
 
 
@@ -89,6 +90,7 @@ def plan(
     clone_of: Callable[[str], Path] = lambda base: fetch(base, mirror=False),
     remote: Callable[[vcs.VcsSource], str | None] = vcs.remote_revision,
     rebuilds: Mapping[str, str] | None = None,
+    progress: Callable[[str], None] = lambda message: None,
 ) -> SyncPlan:
     """What a sync builds: the requested packages, else every package of the repository, where a
     registry has a newer version or a VCS package's remote has moved on, with what the repository
@@ -96,6 +98,7 @@ def plan(
     builds again (powershell after a new dotnet-markdig)."""
     result = SyncPlan()
     names = list(requested) or repository_names(entries)
+    progress(f"Looking up {plural(len(names), 'package')} in the registries")
     found = chain.lookup(names)
     result.gone = sorted(name for name in names if name not in found)
     for name, candidate in found.items():
@@ -105,7 +108,12 @@ def plan(
             result.reasons[candidate.base] = f"{entries[name].version} -> {candidate.version}"
     # VCS packages whose remote has moved on (their .SRCINFO, of the AUR's from their clones)
     vcs_candidates = {c.base: c for c in found.values() if c.base.endswith(vcs.SUFFIXES)}
+    from_aur = sum(1 for c in vcs_candidates.values() if c.folder is None)
+    if from_aur:
+        progress(f"Fetching the AUR's clones of {plural(from_aur, 'VCS package')}")
     srcinfos = {base: srcinfo_of(c, clone_of) for base, c in vcs_candidates.items()}
+    if srcinfos:
+        progress(f"Asking the remotes of {plural(len(srcinfos), 'VCS package')} for new commits")
     for item in vcs.moved(srcinfos, state.vcs, remote):
         result.moved[item.base] = item
         result.reasons.setdefault(item.base, f"new commits ({item.remote[:12]})")
@@ -266,6 +274,11 @@ def maintainers(candidate: Candidate) -> list[str]:
     )
 
 
+def step(message: str) -> None:
+    """A step of sync's start, which takes a while without output otherwise, in pacman's style."""
+    print(f":: {message}…", file=sys.stderr, flush=True)
+
+
 def run_sync(
     checkout: Checkout,
     requested: Sequence[str],
@@ -297,6 +310,7 @@ def run_sync(
             print("sync --upgrade works in your checkout, which the build user can't read", file=sys.stderr)
             return 2
         config = checkout.config()
+        step(f"Updating the build user's clone of the registry ({config.remote})")
         registry = system_side.registry_clone(config.name, config.remote)
         checkout = Checkout(registry, registry)
     chain = Registries.default(checkout)
@@ -321,6 +335,8 @@ def run_sync(
         return clones[base]
 
     try:
+        if rebuilds:
+            step("Checking what's due for a rebuild")
         due = (
             rebuild.due(
                 entries,
@@ -332,13 +348,23 @@ def run_sync(
             if rebuilds
             else None
         )
-        result = plan(entries, state, chain, resolve.system_satisfier(), requested, clone_of, rebuilds=due)
+        result = plan(
+            entries,
+            state,
+            chain,
+            resolve.system_satisfier(),
+            requested,
+            clone_of,
+            rebuilds=due,
+            progress=step,
+        )
     except aurweb.AurError as error:
         print(error, file=sys.stderr)
         return 1
     for name in result.gone:
         print(f"warning: {name}: in no registry any more (aur-status, repo autoremove)", file=sys.stderr)
     # Ours that are there to replace a package but wouldn't, or are in the wrong folder for it
+    step("Comparing local/ and overrides/ with what they replace")
     try:
         problems = build.misplaced(checkout)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:

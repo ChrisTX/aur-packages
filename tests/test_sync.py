@@ -94,10 +94,23 @@ def test_vcs_packages_with_new_commits(
         check=True,
     )
     repo = entries(**{"tool-git": "1.r1.gaaaaaaa-1"})
+    steps: list[str] = []
     result = sync.plan(
-        repo, state, chain, system, clone_of=lambda base: clone, remote=lambda source: "bbbbbbbbbb"
+        repo,
+        state,
+        chain,
+        system,
+        clone_of=lambda base: clone,
+        remote=lambda source: "bbbbbbbbbb",
+        progress=steps.append,
     )
     assert result.reasons == {"tool-git": "new commits (bbbbbbbbbb)"}
+    # What takes a while is said: an AUR clone to fetch, the remotes to ask
+    assert steps == [
+        "Looking up 1 package in the registries",
+        "Fetching the AUR's clones of 1 VCS package",
+        "Asking the remotes of 1 VCS package for new commits",
+    ]
     assert result.moved["tool-git"].built == "aaaaaaa"
     current = sync.plan(
         repo, state, chain, system, clone_of=lambda base: clone, remote=lambda source: "aaaaaaa123"
