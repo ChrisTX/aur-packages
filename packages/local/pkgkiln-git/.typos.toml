@@ -13,6 +13,9 @@ extend-ignore-re = [
   "(?m)^# (?:Maintainer|Contributor): .*$",
 ]
 
+[default.extend-identifiers]
+AppArmor = "AppArmor"
+
 [files]
 extend-exclude = [
   # Licence texts and patches of upstream code, as they are
