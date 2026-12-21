@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=2
+pkgrel=3
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -57,8 +57,8 @@ optdepends=(
   'mypy: for check'
   'bats: for check'
 )
-provides=(pkgkiln aur-packages)
-conflicts=(pkgkiln aur-packages)
+provides=(pkgkiln)
+conflicts=(pkgkiln)
 source=("git+$url.git")
 sha512sums=('SKIP')
 b2sums=('SKIP')
@@ -73,7 +73,7 @@ pkgver() {
 build() {
   cd "$_repo" || exit
   python -m build --wheel --no-isolation
-  ./aur-packages man install --dir "$srcdir/man1"
+  ./pkgkiln-dev man install --dir "$srcdir/man1"
 }
 
 check() {
@@ -85,8 +85,12 @@ package() {
   cd "$_repo" || exit
   python -m installer --destdir="$pkgdir" dist/*.whl
   install -Dm644 -t "$pkgdir/usr/share/man/man1" "$srcdir"/man1/*.1
-  install -Dm644 completions/aur-packages.bash "$pkgdir/usr/share/bash-completion/completions/aur-packages"
-  install -Dm644 completions/_aur-packages -t "$pkgdir/usr/share/zsh/site-functions"
-  install -Dm644 completions/aur-packages.fish -t "$pkgdir/usr/share/fish/vendor_completions.d"
+  # bash and fish load a command's completions by its name: one file for both programs
+  local name
+  for name in pkgkiln pkgkiln-dev; do
+    install -Dm644 completions/pkgkiln.bash "$pkgdir/usr/share/bash-completion/completions/$name"
+    install -Dm644 completions/pkgkiln.fish "$pkgdir/usr/share/fish/vendor_completions.d/$name.fish"
+  done
+  install -Dm644 completions/_pkgkiln -t "$pkgdir/usr/share/zsh/site-functions"
   install -Dm644 LICENSES/0BSD.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
