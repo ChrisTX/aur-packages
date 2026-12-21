@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=6
+pkgrel=7
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -101,5 +101,7 @@ package() {
   install -Dm644 system/pkgkiln.tmpfiles "$pkgdir/usr/lib/tmpfiles.d/pkgkiln.conf"
   install -dm750 "$pkgdir/etc/sudoers.d"
   install -m440 system/pkgkiln.sudoers "$pkgdir/etc/sudoers.d/pkgkiln"
+  # The unattended preparation of a registry's builds (pkgkiln-prepare@<registry>.timer)
+  install -Dm644 -t "$pkgdir/usr/lib/systemd/system" system/pkgkiln-prepare@.service system/pkgkiln-prepare@.timer
   install -Dm644 LICENSES/0BSD.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }

@@ -1,7 +1,7 @@
 pkgbase = pkgkiln-git
 	pkgdesc = Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages
 	pkgver = 0.1.0.dev0.r2502.g8e444a1
-	pkgrel = 6
+	pkgrel = 7
 	url = https://github.com/ChrisTX/aur-packages
 	arch = any
 	license = 0BSD
