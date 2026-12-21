@@ -753,9 +753,11 @@ for _command in (
     Command(
         "sync-templates",
         "",
-        "Copy templates/package into the packages and write the configuration at the top level, or "
-        "with --dry-run only report the files that differ, and fail then",
-        brief="Copy templates/package into the packages",
+        "Write templates/package into the packages, each tailored to its files: the hooks they need "
+        "(and the guards, like no-downloads, always), and the typos entries whose names occur in them. "
+        "The configuration at the top level gets the template in full. With --dry-run only report the "
+        "files that differ, and fail then, as when a package's files call for another copy",
+        brief="Write templates/package into the packages, tailored",
         options=(Option(("-n", "--dry-run"), "only report the files that differ", aliases=("--check",)),),
         arguments="packages",
         run=lambda checkout, args: checks.run_sync(checkout, args.arguments, args.dry_run),

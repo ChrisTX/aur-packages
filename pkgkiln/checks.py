@@ -8,7 +8,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import git, keys, pins, upstream
+from pkgkiln import git, keys, pins, tailor, upstream
 from pkgkiln import maintainers as maintainer_lines
 from pkgkiln.repo import AUR, GITIGNORE, LOCAL, OVERRIDES, Checkout, kind
 from pkgkiln.srcinfo import Srcinfo
@@ -357,7 +357,17 @@ def run_sync(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int:
     for package in checkout.select(packages):
         if kind(package) == OVERRIDES and not (root / package / ".pre-commit-config.yaml").exists():
             continue
-        wanted += [(root / package / name, content(template / name)) for name in TEMPLATE_FILES]
+        # Tailored to the package: the hooks and typos entries its files need (tailor.py)
+        files = tailor.package_files(root / package, tailor.listed(root / package))
+        editorconfig = content(template / ".editorconfig")
+        hooks = tailor.hooks(content(template / ".pre-commit-config.yaml"), files)
+        # typos checks the package's copies too, which name the tools of its hooks
+        typos = tailor.typos(content(template / ".typos.toml"), files, [hooks, editorconfig])
+        wanted += [
+            (root / package / ".editorconfig", editorconfig),
+            (root / package / ".pre-commit-config.yaml", hooks),
+            (root / package / ".typos.toml", typos),
+        ]
     wanted += [
         (root / ".editorconfig", content(template / ".editorconfig")),
         (root / ".typos.toml", content(template / ".typos.toml")),

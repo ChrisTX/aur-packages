@@ -1,9 +1,10 @@
 # Checks of the AUR packages for pre-commit (https://pre-commit.com, the pre-commit package), run before
-# each commit after `pre-commit install`. Every package has a copy of this file (templates/package in
-# the repository of the packages), so it works on its own as well. The hooks use the tools of the Arch
-# Linux packages named in brackets, nothing is downloaded. In the repository of the packages, the style
-# hooks leave out overrides/: Arch Linux's packages there keep Arch's style, so their updates merge
-# cleanly (an override with a copy of this file is checked fully, as a project of its own).
+# each commit after `pre-commit install`. Every package has the hooks of this file its files need
+# (templates/package in the repository of the packages), so it works on its own as well. The hooks use
+# the tools of the Arch Linux packages named in brackets, nothing is downloaded. In the repository of
+# the packages, the style hooks leave out overrides/: Arch Linux's packages there keep Arch's style, so
+# their updates merge cleanly (an override with a copy of this file is checked fully, as a project of
+# its own).
 repos:
   - repo: local
     hooks:

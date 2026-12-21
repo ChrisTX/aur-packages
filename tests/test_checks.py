@@ -1,6 +1,7 @@
 """The checks of every commit: gitignore, quoting, environment, pins, readme and sync, and the .SRCINFO they read."""
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -158,21 +159,70 @@ def test_readme(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert "a row for ghost, which isn't a package" in out
 
 
+HOOKS_TEMPLATE = """\
+repos:
+  - repo: local
+    hooks:
+      - id: no-downloads
+        language: fail
+        entry: no
+        files: \\.zip$
+
+      # PKGBUILDs
+      - id: shellcheck-pacman
+        language: system
+        entry: shellcheck
+        files: (^|/)PKGBUILD$
+
+      # PHP
+      - id: mago-lint
+        language: system
+        entry: mago lint
+        types: [php]
+"""
+
+TYPOS_TEMPLATE = """\
+[default]
+locale = "en-gb"
+
+[default.extend-identifiers]
+Theirs = "Theirs"
+Ours = "Ours"
+
+[default.extend-words]
+artifact = "artifact"
+"""
+
+
 def test_sync(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     template = tmp_path / "templates" / "package"
     template.mkdir(parents=True)
-    for name in checks.TEMPLATE_FILES:
-        (template / name).write_text(f"{name}\n\n")
+    (template / ".editorconfig").write_text("root = true\n\n")
+    (template / ".pre-commit-config.yaml").write_text(HOOKS_TEMPLATE)
+    (template / ".typos.toml").write_text(TYPOS_TEMPLATE)
     (tmp_path / "templates" / "root-hooks.yaml").write_text("root\n")
     package(tmp_path, "one", single("one"))
+    (tmp_path / "one" / "notes.txt").write_text("Ours, and an artifact\n")
     package(tmp_path, "overrides/arch", single("arch"))
     checkout = Checkout(tmp_path, tmp_path)
     assert checks.run_sync(checkout, [], dry_run=True) == 1
     assert "Differs from the template: one/.typos.toml" in capsys.readouterr().err
     assert checks.run_sync(checkout, [], dry_run=False) == 0
-    # trailing blank lines collapse to one newline, as $(cat …) did
-    assert (tmp_path / "one" / ".typos.toml").read_text() == ".typos.toml\n"
-    assert (tmp_path / ".pre-commit-config.yaml").read_text() == ".pre-commit-config.yaml\n\nroot\n"
+    # The package's hooks: the guard and those of its files, not PHP's
+    hooks = (tmp_path / "one" / ".pre-commit-config.yaml").read_text()
+    assert "id: no-downloads" in hooks and "id: shellcheck-pacman" in hooks and "# PKGBUILDs" in hooks
+    assert "mago" not in hooks and "# PHP" not in hooks
+    # The names its files have
+    assert (tmp_path / "one" / ".typos.toml").read_text() == (
+        '[default]\nlocale = "en-gb"\n\n[default.extend-identifiers]\nOurs = "Ours"\n\n'
+        '[default.extend-words]\nartifact = "artifact"\n'
+    )
+    # The top level keeps the full template, trailing blank lines collapsed to one newline
+    assert (tmp_path / ".editorconfig").read_text() == "root = true\n"
+    assert (
+        (tmp_path / ".pre-commit-config.yaml").read_text().endswith("mago lint\n        types: [php]\nroot\n")
+    )
     # overrides keep Arch Linux's files
     assert not (tmp_path / "overrides" / "arch" / ".typos.toml").exists()
     assert checks.run_sync(checkout, [], dry_run=True) == 0
