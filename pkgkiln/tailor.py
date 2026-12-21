@@ -20,9 +20,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import yaml
-from identify import identify
-
 # The template's own files: a package's copies of them would name every hook and word
 TEMPLATE_FILES = (".editorconfig", ".pre-commit-config.yaml", ".typos.toml")
 HOOK_INDENT = "      "
@@ -50,6 +47,9 @@ def listed(folder: Path) -> list[str]:
 
 def package_files(folder: Path, paths: Sequence[str]) -> list[File]:
     """The package's files (paths relative to it), without the template's copies."""
+    # Here, not at the top: only pkgkiln-dev's templates need identify, pkgkiln runs without it
+    from identify import identify
+
     found = []
     for path in paths:
         full = folder / path
@@ -82,6 +82,8 @@ def hook_wanted(hook: dict[str, Any], files: Sequence[File]) -> bool:
 
 def hooks(template: str, files: Sequence[File]) -> str:
     """The template's hooks file with the hooks the package needs, comments and spacing as they are."""
+    import yaml  # as identify, only for pkgkiln-dev's templates
+
     lines = template.splitlines()
     start = next(index for index, line in enumerate(lines) if line.strip() == "hooks:") + 1
     head, body = lines[:start], lines[start:]
