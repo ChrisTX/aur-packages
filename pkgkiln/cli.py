@@ -45,7 +45,7 @@ from pkgkiln.tools import MissingTools
 #   aur-packages    the packages of packages/aur/ (the AUR's)
 #   local-packages  the packages of local/
 #   overrides       the packages of overrides/
-#   buildables      the packages and the build groups of pkgkiln.toml
+#   buildables      the packages and the groups of their PKGBUILDs
 #   sections        the README's sections of pkgkiln.toml
 #   repo-packages   the packages of the system's aurutils repository
 #   files, dirs     paths
@@ -116,7 +116,7 @@ class Table:
 
 def run_list(checkout: Checkout, args: argparse.Namespace) -> int:
     if args.templates:
-        names = list(checkout.config().groups)
+        names = list(checkout.groups())
     elif args.local:
         names = [d for d in checkout.package_dirs() if kind(d) == LOCAL]
     else:
@@ -1015,8 +1015,8 @@ for _command in (
     Command(
         "list",
         "",
-        "List the packages, with --local only those of local/, or with --templates the build groups of "
-        "pkgkiln.toml",
+        "List the packages, with --local only those of local/, or with --templates the groups of their "
+        "PKGBUILDs (groups=()), which build takes as build groups",
         brief="List the packages, or the build groups",
         options=(
             Option(("--local",), "only the packages of local/"),

@@ -23,7 +23,7 @@ from typing import Any
 
 from pkgkiln import chroot, keys, maintainers, overrides, plugins, repodb, sources
 from pkgkiln import system as system_side
-from pkgkiln.repo import AUR, OVERRIDES, Checkout, SelectionError, kind
+from pkgkiln.repo import AUR, OVERRIDES, Checkout, SelectionError, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
@@ -1049,10 +1049,11 @@ def provided_names(checkout: Checkout, folder: str) -> set[str]:
 
 
 def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
-    """Each argument a template (a build group), expanded to its packages, or a package. A group's
-    member that a package given provides is left out: build powershell-full powershell-lts builds
-    the modules against LTS, and no powershell next to it (pacman's rules for providers)."""
-    groups = checkout.config().groups
+    """Each argument a group of the PKGBUILDs (groups=()), expanded to its packages, or a package. A
+    group's member that a package given provides is left out, and what the members depend on comes
+    from the build's dependencies, so build powershell-full powershell-lts builds the modules
+    against LTS, and no powershell next to it (pacman's rules for providers)."""
+    groups = checkout.groups()
     given: list[str] = []
     for name in names:
         name = name.rstrip("/")
@@ -1068,11 +1069,9 @@ def roots(checkout: Checkout, names: Sequence[str]) -> list[str]:
         if name not in groups:
             result.append(checkout.package_dir(name) or name)
             continue
-        for member in groups[name]:
-            if member in provided:
+        for folder in groups[name]:
+            if package_name(folder) in provided:
                 continue
-            if (folder := checkout.package_dir(member)) is None:
-                raise SelectionError(f"{name}: not a package: {member}")
             result.append(folder)
     return list(dict.fromkeys(result))
 

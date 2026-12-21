@@ -46,7 +46,7 @@ def values(checkout: Checkout, completer: Completer) -> list[str]:
         case "overrides":
             return [d for d in packages if kind(d) == OVERRIDES]
         case "buildables":
-            return [*checkout.config().groups, *packages]
+            return [*checkout.groups(), *packages]
         case "sections":
             return list(checkout.config().sections)
         case "repo-packages":

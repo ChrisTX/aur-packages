@@ -103,6 +103,20 @@ class Checkout:
                 )
         return sorted(dirs, key=lambda folder: KINDS.index(kind(folder)))
 
+    def groups(self) -> dict[str, list[str]]:
+        """The packages' groups (groups=() of their PKGBUILDs), each with the folders of its members:
+        what build takes as a build group, and pacman -S as a group."""
+        found: dict[str, list[str]] = {}
+        for folder in self.package_dirs():
+            path = self.root / folder / ".SRCINFO"
+            if not path.is_file():
+                continue
+            for line in path.read_text().splitlines():
+                key, _, value = line.strip().partition(" = ")
+                if key == "groups" and folder not in found.setdefault(value, []):
+                    found[value].append(folder)
+        return found
+
     def package_dir(self, name: str) -> str | None:
         """The folder of a package given by folder or name, None if it isn't one."""
         name = name.rstrip("/")

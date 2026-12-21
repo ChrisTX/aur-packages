@@ -10,24 +10,6 @@ remote = "https://github.com/ChrisTX/aur-packages.git"
 # The tables of AUR packages in README.md, each under a ### heading of its name: publish's --section
 sections = ["PowerShell", ".NET", "SourceMod", "Other"]
 
-[build.groups]
-# Names that build expands to their packages (build powershell-full), with their dependencies. A member
-# that a package given provides is left out: build powershell-full powershell-lts builds the modules
-# against LTS, with no powershell next to it (docs/design/library.md, Build groups and providers)
-powershell-full = [
-  "powershell",
-  "powershell-dsc",
-  "powershell-editor-services",
-  "powershell-mmi",
-  "powershell-pester",
-  "powershell-pester-4",
-  "powershell-platyps",
-  "powershell-powershellget-v3",
-  "powershell-pstoml",
-  "powershell-yayaml",
-  "vscode-powershell",
-]
-
 [plugins]
 # The plugins of pkgkiln/plugins/ this registry enables
 enabled = ["dotnet"]

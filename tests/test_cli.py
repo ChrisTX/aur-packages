@@ -11,13 +11,18 @@ from pkgkiln.repo import Checkout
 
 @pytest.fixture
 def checkout(tmp_path: Path) -> Checkout:
-    for folder in ("alpha", "local/gamma", "overrides/delta"):
+    # alpha and gamma in the PKGBUILDs' groups, which build takes as build groups
+    groups = {
+        "alpha": ["powershell-core", "powershell-full"],
+        "local/gamma": ["powershell-full"],
+        "overrides/delta": [],
+    }
+    for folder, names in groups.items():
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "PKGBUILD").write_text("pkgname=x\n")
-    (tmp_path / "pkgkiln.toml").write_text(
-        '[readme]\nsections = ["Tools", "Other"]\n\n'
-        '[build.groups]\npowershell-core = ["alpha"]\npowershell-full = ["alpha", "gamma"]\n'
-    )
+        lines = "".join(f"\tgroups = {name}\n" for name in names)
+        (tmp_path / folder / ".SRCINFO").write_text(f"pkgbase = x\n{lines}\npkgname = x\n")
+    (tmp_path / "pkgkiln.toml").write_text('[readme]\nsections = ["Tools", "Other"]\n')
     return Checkout(tmp_path, tmp_path)
 
 
