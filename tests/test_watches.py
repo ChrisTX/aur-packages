@@ -6,6 +6,7 @@ from typing import Any
 import pytest
 
 from pkgkiln import updates, watches
+from pkgkiln.repo import Checkout
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -36,7 +37,7 @@ def answers(results: dict[str, list[dict[str, str]] | None]) -> Any:
 def test_repository_watches_load() -> None:
     """watches.toml of this repository has every field, and names packages of the repository."""
     for watch in watches.load(ROOT).values():
-        assert (ROOT / watch["folder"] / "PKGBUILD").is_file() or (ROOT / "local" / watch["folder"]).is_dir()
+        assert Checkout(ROOT, ROOT).package_dir(watch["folder"]) is not None
 
 
 def test_load_refuses_a_watch_without_a_field(tmp_path: Path) -> None:

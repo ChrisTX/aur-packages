@@ -42,7 +42,7 @@ from pkgkiln.tools import MissingTools
 
 # What the arguments or an option's value complete to: a kind, or the choices
 #   packages        all packages (folders, as list prints them)
-#   aur-packages    the packages at the top level (the AUR's)
+#   aur-packages    the packages of packages/aur/ (the AUR's)
 #   local-packages  the packages of local/
 #   overrides       the packages of overrides/
 #   buildables      the packages and the build groups of pkgkiln.toml
@@ -296,14 +296,14 @@ for _command in (
     Command(
         "publish",
         "[--section SECTION] PACKAGE...",
-        "Move packages of local/ to the top level, to push them to the AUR, with their row of "
+        "Move packages of packages/local/ to packages/aur/, to push them to the AUR, with their row of "
         "README.md into the table of SECTION (default: Other).\n\n"
-        "The history push pushes is the package's earlier history at the top level (if it was "
-        "there before, the AUR's included), followed by its commits in local/. Commits the move "
+        "The history push pushes is the package's earlier history among the AUR's packages (if it "
+        "was there before, the AUR's included), followed by its commits in packages/local/. Commits the move "
         "(with the checks of the hooks) and the history; doesn't push.\n\n"
         "Refuses a package the AUR has another history of, unless --adopt merges it, as adopt "
         "does, once the package is ours on the AUR.",
-        brief="Move packages of local/ to the top level, to publish them",
+        brief="Move packages of local to the AUR's, to publish them",
         options=(
             Option(("--section",), "the table of README.md", "SECTION", "sections"),
             Option(("--adopt",), "merge the AUR's history of a package that's ours there now"),
@@ -831,7 +831,7 @@ for _command in (
     Command(
         "pkgrel",
         "",
-        "Check that the packages published to the AUR (the top level) have a whole pkgrel: the .1 of "
+        "Check that the packages published to the AUR (packages/aur/) have a whole pkgrel: the .1 of "
         "local/ and overrides/, above what they replace, has no reason there (run by the pkgrel hook)",
         brief="Check that the AUR's packages have a whole pkgrel",
         arguments="packages",
@@ -1034,11 +1034,11 @@ It works on the checkout of the current directory, else the one $PKGKILN_HOME na
     DEV: """\
 Usage: pkgkiln-dev COMMAND [PACKAGE...]
 
-Commands work on all packages unless packages are given, by folder or name. The packages at the top \
-level are the AUR's; local/ holds packages of ours that aren't on the AUR, overrides/ Arch Linux's \
-packages with changes of ours (subtrees of Arch's packaging, in Arch's style). Both are built, checked \
-and tracked here, but never published to the AUR: pull, push and adopt refuse them, and publish moves \
-a package of local/ to the top level.
+Commands work on all packages unless packages are given, by folder or name. The packages are in \
+packages/, a folder per kind: aur/ the AUR's, local/ packages of ours that aren't on the AUR, \
+overrides/ Arch Linux's packages with changes of ours (subtrees of Arch's packaging, in Arch's style). \
+Those of local/ and overrides/ are built, checked and tracked here, but never published to the AUR: \
+pull, push and adopt refuse them, and publish moves a package of local/ to aur/.
 
 It works on the checkout of the current directory, else the one $PKGKILN_HOME names; a checkout's \
 own ./pkgkiln-dev runs that checkout's code.

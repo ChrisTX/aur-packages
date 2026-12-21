@@ -10,6 +10,13 @@ from pkgkiln import keys
 from pkgkiln.repo import Checkout
 
 ROOT = Path(__file__).resolve().parent.parent
+
+
+def shipped_key(name: str, key: str) -> str:
+    """The path of a key a package of this repository ships, wherever the package is."""
+    return f"{Checkout(ROOT, ROOT).package_dir(name)}/keys/pgp/{key}.asc"
+
+
 # The key of the OWASP Core Rule Set, which modsecurity-crs ships
 KEY = "36006F0E0BA167832158821138EEACA1AB8A6E72"
 OTHER = "B5D6953E6D5059ED7ADA0F2FD3657D24D058434C"
@@ -34,14 +41,14 @@ def package(
 
 @pytest.fixture
 def checkout(tmp_path: Path) -> Checkout:
-    shipped = f"modsecurity-crs/keys/pgp/{KEY}.asc"
+    shipped = shipped_key("modsecurity-crs", KEY)
     package(tmp_path, "good", [KEY], {KEY: shipped})
     package(tmp_path, "missing", [KEY], {})
-    package(tmp_path, "stray", [KEY], {KEY: shipped, OTHER: f"lib32-jansson/keys/pgp/{OTHER}.asc"})
+    package(tmp_path, "stray", [KEY], {KEY: shipped, OTHER: shipped_key("lib32-jansson", OTHER)})
     # A file whose name says another key than it has
     package(tmp_path, "wrong", [OTHER], {OTHER: shipped})
     # validpgpkeys with a subkey, which makepkg doesn't accept
-    package(tmp_path, "subkey", [PMD_SUBKEY], {PMD_SUBKEY: f"local/pmd/keys/pgp/{PMD}.asc"})
+    package(tmp_path, "subkey", [PMD_SUBKEY], {PMD_SUBKEY: shipped_key("pmd", PMD)})
     # validpgpkeys, but nothing makepkg would verify with them
     package(tmp_path, "unsigned", [KEY], {KEY: shipped}, signed=False)
     # A signed source, but no validpgpkeys: only a keyring's trusted keys would do
