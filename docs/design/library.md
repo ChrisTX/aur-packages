@@ -303,17 +303,20 @@ How, in order of preference:
 
 ### Build groups and providers
 
-A build group is a name that `build` expands to its packages, each with its dependencies, as
-`pkgkiln.toml` defines them. `powershell-core` goes: it was `powershell` with its dependencies, which
-`pkgkiln build powershell` is now. `powershell-full` stays, as all of PowerShell's modules here (the
-editor services and vscode-powershell, DSC, MMI, Pester 5 and 4, PowerShellGet v3, platyPS, PSToml,
-YaYaml) with `powershell` as a virtual member: whichever package provides it.
+A build group is a group of the PKGBUILDs (`groups=()`), which `build` expands to its packages, each
+with its dependencies, and which pacman installs as a group (`pacman -S powershell-extra`); not a
+list in `pkgkiln.toml`, which would say the same in a second place. `powershell-core` goes: it was
+`powershell` with its dependencies, which `pkgkiln build powershell` is now. `powershell-full`
+becomes `powershell-extra`, what builds on PowerShell here: PowerShell Editor Services and DSC v3,
+which depend on `powershell`, whichever package provides it. The variants aren't members: they
+conflict with each other, and pacman, asked for a group with conflicting members, drops one of them
+on its own (tried: it kept `shell-lts` over `shell`).
 
 The variants (`powershell`, `powershell-lts`, `powershell-preview`) all provide `powershell` and
 conflict with each other, and the modules depend on `powershell`, so a group needs no copy per
 variant. Which package provides a name follows pacman's rules, in this order:
 
-- **A target that provides it**: `pkgkiln build powershell-full powershell-lts` builds the modules
+- **A target that provides it**: `pkgkiln build powershell-extra powershell-lts` builds PSES and DSC
   against LTS, and doesn't build `powershell` next to it.
 - **A provider the target repository has already**: a repository with `powershell-preview` keeps it
   for the modules' builds, rebuilds and `sync`, instead of pulling in `powershell`, which would
@@ -712,8 +715,8 @@ all. So the .NET plugin becomes a general one, shipped with the tool, that any r
 What stays ours: our libraries' packages (`powershell-build-deps`…) and the build groups.
 
 Registry configuration in `pkgkiln.toml` at its root: identity (our `[us]` of `maintainers.toml`),
-README sections, build groups (`powershell-full`, see Build groups and providers), the build
-dependencies a rebuild ignores, watches.
+README sections, the build dependencies a rebuild ignores, watches; the build groups are the
+PKGBUILDs' own (see Build groups and providers).
 
 ## Package and code
 
@@ -761,9 +764,9 @@ Each step keeps the tests passing and the current commands working:
     update check of `pkgkiln-dev` when a checkout is configured.
 12. Moving the hosts: the desktop's and the server's repositories to root, their state from the
     aurutils users to `/var/lib/pkgkiln/repos`, the aurutils users and their checkouts retired.
-13. Build groups and providers: `powershell-core` goes, `powershell-full` gets all the modules with
-    `powershell` as a virtual member, and the resolver picks providers by pacman's rules, the
-    repository's own before the package named like the dependency.
+13. Build groups and providers: the PKGBUILDs' groups as build groups, `powershell-extra` PSES's
+    and DSC's, and the resolver picks providers by pacman's rules, the repository's own before the
+    package named like the dependency.
 14. Rebuilds: the `.BUILDINFO` of each package added kept in the state, the three checks, the
     rebuilds in `sync`'s plan and the preparation, `[rebuild] ignore`.
 
