@@ -473,6 +473,21 @@ def sanitise_makepkg_conf(makepkg_conf: Path, sanitisers: str) -> str:
     )
 
 
+@contextmanager
+def pkgbuild_kept(package: Path) -> Iterator[None]:
+    """The PKGBUILD as it was before a build. makepkg writes the version of a VCS package's pkgver()
+    into it, also in a chroot, where makechrootpkg binds the folder as /startdir: that would leave
+    a change in the checkout, and in the AUR's clones of sync, where the next checkout of a reviewed
+    commit would fail."""
+    path = package / "PKGBUILD"
+    before = path.read_bytes()
+    try:
+        yield
+    finally:
+        if path.read_bytes() != before:
+            path.write_bytes(before)
+
+
 def built_already(package: Path, repo: Path, makepkg_conf: Path) -> bool:
     """Whether the packages a folder builds are in the repository already, in their current version.
 
@@ -1442,11 +1457,14 @@ def build_packages(
         else:
             print(f">>> Building {package}", file=sys.stderr)
             fetch_sources(folder)
-            if container is not None:
-                built_files = container.build(folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME"))
-                chroot.add(repo, REPO_NAME, built_files)
-            else:
-                run(command, cwd=folder)
+            with pkgbuild_kept(folder):
+                if container is not None:
+                    built_files = container.build(
+                        folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
+                    )
+                    chroot.add(repo, REPO_NAME, built_files)
+                else:
+                    run(command, cwd=folder)
         # By the names of its packages, which the packages to preinstall are looked up by
         built.update(Srcinfo.load(folder).packages)
 
@@ -1459,9 +1477,10 @@ def build_packages(
             else:
                 print(f">>> Building {package} for aarch64", file=sys.stderr)
                 fetch_sources(folder)
-                built_files = cross_chroot.build(
-                    folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
-                )
+                with pkgbuild_kept(folder):
+                    built_files = cross_chroot.build(
+                        folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
+                    )
                 chroot.add(cross_repo, CROSS_NAME, built_files)
                 check_cross_built(folder, cross_repo)
 

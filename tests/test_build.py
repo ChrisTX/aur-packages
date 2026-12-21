@@ -506,3 +506,16 @@ def test_dependants() -> None:
         "vscode-powershell",
     ]
     assert build.dependants(["vscode-powershell"], graph) == []
+
+
+def test_pkgbuild_kept(tmp_path: Path) -> None:
+    # makepkg writes pkgver()'s version into the PKGBUILD; the build leaves it as it was, also when it fails
+    pkgbuild = tmp_path / "PKGBUILD"
+    pkgbuild.write_text("pkgver=1.r1.gaaaaaaa\npkgrel=4\n")
+    with build.pkgbuild_kept(tmp_path):
+        pkgbuild.write_text("pkgver=1.r9.gbbbbbbb\npkgrel=1\n")
+    assert pkgbuild.read_text() == "pkgver=1.r1.gaaaaaaa\npkgrel=4\n"
+    with pytest.raises(RuntimeError), build.pkgbuild_kept(tmp_path):
+        pkgbuild.write_text("pkgver=1.r9.gbbbbbbb\npkgrel=1\n")
+        raise RuntimeError("the build failed")
+    assert pkgbuild.read_text() == "pkgver=1.r1.gaaaaaaa\npkgrel=4\n"
