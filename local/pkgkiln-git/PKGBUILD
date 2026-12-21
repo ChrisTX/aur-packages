@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=3
+pkgrel=4
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -15,6 +15,7 @@ depends=(
   devtools
   git
   pacman
+  pyalpm
   python
 )
 makedepends=(
