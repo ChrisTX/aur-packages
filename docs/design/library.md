@@ -679,12 +679,14 @@ repository and Arch's repositories in search.
 
 ## Open questions
 
-Steps 1 to 7 are done, and the hosts are switched over to the new names. For steps 9 to 12:
+None left. Steps 1 to 7 are done, and the hosts are switched over to the new names; decided for
+steps 9 to 12:
 
-- **Trust in a registry's commits**: the system builds a registry from its own clone, fetched from
-  its remote, rather than a maintainer's checkout in a home the build user can't read. Whether it
-  then requires each commit to be signed by a key of the registry's (`git verify-commit` against a
-  configured list), so that a pushed commit gets the same "a person stood behind it" as an AUR
-  package's review, or trusts the remote as it is.
-- **Who may commit**: sudo for `repo commit` and the review's record by a group (`wheel`, or a
-  `pkgkiln` group of the package's), or per user in the sudoers file the admin writes.
+- **A registry's commits are trusted as its remote has them**: the system builds a registry from its
+  own clone, fetched from its remote, rather than a maintainer's checkout in a home the build user
+  can't read. Requiring signed commits (`git verify-commit`) would add little: a signature says
+  whose key made a commit, not that anyone looked at it.
+- **Who may commit is who may use sudo**: adding to the repository installs on the system, so it is
+  worth as much as root, and a group of its own would only pretend otherwise. The package ships the
+  sudoers rules of the `pkgkiln` user (the chroot tools); people use `repo commit` with the sudo
+  rights they have.
