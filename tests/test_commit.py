@@ -1,0 +1,153 @@
+"""Changes of the system repository: applying them, in-process or through sudo, and finding it."""
+
+import json
+import os
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from pkgkiln import build, commit, repodb
+from pkgkiln.repostate import RepoState
+from tests.test_repodb import package_file
+
+
+@pytest.fixture
+def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> build.SystemRepo:
+    """An unsigned repository with one package, and a state of the running user's."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    database = repodb.Database.load(root / "aur.db.tar.zst")
+    database.add(repodb.from_file(package_file(root, "old", "1-1")))
+    with repodb.locked(database.path):
+        database.write()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    return build.SystemRepo("aur", root, root / "aur.db.tar.zst")
+
+
+def test_apply(system: build.SystemRepo, tmp_path: Path) -> None:
+    built = tmp_path / "built"
+    built.mkdir()
+    new = package_file(built, "new", "2-1")
+    change = commit.Change(
+        "aur",
+        add=[new],
+        remove=["old"],
+        reviewed={"new": {"commit": "abc", "maintainers": ["someone"]}},
+        vcs={"new-git": {"git+https://example.org/new": "def"}},
+        explicit=["new"],
+        by="alice",
+    )
+    result = commit.apply(change, system)
+    assert (result.added, result.removed) == (["new"], ["old"])
+    assert sorted(repodb.Database.load(system.db).packages) == ["new"]
+    assert (system.root / new.name).is_file()
+    assert not (system.root / "old-1-1-x86_64.pkg.tar.zst").exists()
+    state = RepoState.load("aur")
+    # Who approved a review is recorded with it
+    assert state.reviewed["new"] == {"commit": "abc", "maintainers": ["someone"], "by": "alice"}
+    assert state.vcs == {"new-git": {"git+https://example.org/new": "def"}}
+    assert state.explicit == {"new"}
+
+
+def test_apply_refuses_unsigned_packages_for_a_signed_database(
+    system: build.SystemRepo, tmp_path: Path
+) -> None:
+    (system.root / "aur.db.sig").write_bytes(b"signature")
+    unsigned = package_file(tmp_path, "new", "2-1")
+    with pytest.raises(build.BuildError, match="isn't"):
+        commit.apply(commit.Change("aur", add=[unsigned]), system)
+
+
+def test_manifest_round_trip() -> None:
+    change = commit.Change("aur", add=[Path("/x/a-1-1-any.pkg.tar.zst")], remove=["b"], clean=True, by="bob")
+    assert commit.Change.from_manifest(json.loads(json.dumps(change.manifest()))) == change
+
+
+def test_commit_in_process_or_through_sudo(
+    system: build.SystemRepo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commit.commit(commit.Change("aur", explicit=["old"]), system)
+    assert RepoState.load("aur").explicit == {"old"}
+    # A repository the running user can't write: staged, and applied by root's side through sudo
+    monkeypatch.setattr(commit, "writable", lambda repository: False)
+    monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
+    calls: list[tuple[list[str], dict[str, Any]]] = []
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        staging = Path(command[-1])
+        calls.append((command, json.loads((staging / commit.MANIFEST).read_text())))
+        assert sorted(path.name for path in staging.iterdir()) == [
+            commit.MANIFEST,
+            "new-2-1-x86_64.pkg.tar.zst",
+        ]
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    new = package_file(tmp_path, "new", "2-1")
+    commit.commit(commit.Change("aur", add=[new], by="alice"), system)
+    ((command, manifest),) = calls
+    assert command[:-1] == ["sudo", "/usr/bin/pkgkiln", "repo", "commit"]
+    # The staged files by name only: root's side takes them from the staging folder
+    assert manifest["add"] == ["new-2-1-x86_64.pkg.tar.zst"]
+    assert manifest["by"] == "alice"
+
+
+def test_run_commit_applies_the_staging_folder(
+    system: build.SystemRepo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    package_file(staging, "new", "2-1")
+    elsewhere = package_file(tmp_path, "other", "1-1")
+    # A path outside the staging folder is taken by its name, from the folder
+    manifest = {"repository": "aur", "add": ["new-2-1-x86_64.pkg.tar.zst"], "by": "alice"}
+    (staging / commit.MANIFEST).write_text(json.dumps(manifest))
+    assert commit.run_commit(staging) == 0
+    assert "new" in repodb.Database.load(system.db).packages
+    manifest["add"] = [str(elsewhere)]
+    (staging / commit.MANIFEST).write_text(json.dumps(manifest))
+    with pytest.raises(FileNotFoundError):
+        commit.run_commit(staging)
+
+
+def test_run_commit_as_root_only_from_the_installed_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    # This module is a checkout's, owned by the user who runs the tests
+    assert commit.run_commit(tmp_path) == 1
+    assert "only from the installed package" in capsys.readouterr().err
+
+
+def test_find(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    repo = tmp_path / "aur"
+    repo.mkdir()
+    (repo / "aur.db.tar.zst").write_bytes(b"")
+    (repo / "aur.db").symlink_to("aur.db.tar.zst")
+    servers = {
+        "core": "https://mirror/core/os/x86_64",
+        "aur": f"file://{repo}/",
+        "other": f"file://{tmp_path}",
+    }
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        if command == ["pacman-conf", "--repo-list"]:
+            return subprocess.CompletedProcess(command, 0, "core\naur\nother\n")
+        name = command[1].removeprefix("--repo=")
+        return subprocess.CompletedProcess(command, 0, servers[name] + "\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.delenv("AUR_REPO", raising=False)
+    assert build.local_repositories() == {"aur": repo.resolve(), "other": tmp_path.resolve()}
+    # Two local repositories: one has to be named
+    with pytest.raises(build.BuildError, match="AUR_REPO"):
+        build.SystemRepo.find()
+    found = build.SystemRepo.find("aur")
+    assert (found.name, found.root, found.db) == ("aur", repo.resolve(), (repo / "aur.db.tar.zst").resolve())
+    monkeypatch.setenv("AUR_REPO", "aur")
+    assert build.SystemRepo.find().name == "aur"
+    with pytest.raises(build.BuildError, match="isn't a repository"):
+        build.SystemRepo.find("core")

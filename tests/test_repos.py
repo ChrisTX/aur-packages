@@ -31,7 +31,7 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> build.SystemRepo:
     with repodb.locked(database.path):
         database.write()
     system = build.SystemRepo("aur", root, root / "aur.db.tar.zst")
-    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls: system))
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
     monkeypatch.setattr(repos, "installed_packages", lambda: {"app", "pacman"})
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     return system

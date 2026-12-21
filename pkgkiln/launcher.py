@@ -67,6 +67,14 @@ def tool_of(program: str) -> str:
 def main() -> int:
     """Run pkgkiln or pkgkiln-dev, by the program's name, on its checkout."""
     tool = tool_of(sys.argv[0])
+    if os.geteuid() == 0:
+        # As root only the commit of a staged change, from this installed code: never a checkout's,
+        # which its user could change (docs/design/library.md, Who owns what)
+        if sys.argv[1:3] != ["repo", "commit"] or len(sys.argv) != 4:
+            sys.exit(f"{tool}: doesn't run as root, apart from repo commit through sudo")
+        from pkgkiln.commit import run_commit
+
+        return run_commit(Path(sys.argv[3]))
     root = find_checkout(sys.argv[0], tool)
     if root is None:
         return 1

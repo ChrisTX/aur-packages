@@ -15,7 +15,7 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import keys, signing
+from pkgkiln import commit, keys, signing
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root
 from pkgkiln.repostate import RepoState
 from pkgkiln.unneeded import installed_packages, read_database
@@ -60,15 +60,14 @@ def run_mark(names: Sequence[str], explicit: bool, from_installed: bool = False)
         return 2
     if not known(names, set(entries), system.name):
         return 1
+    chosen = sorted(set(names) | (installed_packages() & set(entries) if from_installed else set()))
+    change = (
+        commit.Change(system.name, explicit=chosen)
+        if explicit
+        else commit.Change(system.name, dependency=chosen)
+    )
+    commit.commit(change, system)
     state = RepoState.load(system.name)
-    chosen = set(names)
-    if from_installed:
-        chosen |= installed_packages() & set(entries)
-    if explicit:
-        state.mark_explicit(chosen)
-    else:
-        state.mark_dependency(chosen)
-    state.save()
     reason = "explicit" if explicit else "only needed by others"
     print(
         f"Marked {len(chosen)} packages of {system.name} {reason} ({len(state.explicit)} explicit)",
@@ -104,8 +103,6 @@ def run_autoremove(dry_run: bool) -> int:
     except BuildError as error:
         print(error, file=sys.stderr)
         return 1
-    state.forget_missing(read_database(system.db))
-    state.save()
     print(
         f"Removed {len(names)} packages from {system.name}, pacman -Syu syncs its database",
         file=sys.stderr,

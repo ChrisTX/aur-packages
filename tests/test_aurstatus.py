@@ -62,7 +62,7 @@ def test_notes(monkeypatch: pytest.MonkeyPatch) -> None:
     # it changes (flagged again, a newer version)
     entries = {e.name: e for e in map(unneeded.parse_desc, [desc("orphan"), desc("fine")])}
     system = type("System", (), {"db": Path("/nonexistent")})()
-    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls: system))
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
     monkeypatch.setattr(aurstatus, "read_database", lambda db: entries)
     monkeypatch.setattr(aurstatus, "our_names", lambda checkout: set())
     info = {"orphan": aur(maintainer=None, out_of_date=1784443203), "fine": aur()}

@@ -80,7 +80,7 @@ def command_page(command: cli.Command) -> str:
     text += f".SH DESCRIPTION\n{paragraphs(command.help)}\n"
     if command.subcommands:
         text += ".SH COMMANDS\n"
-        for sub in command.subcommands:
+        for sub in (sub for sub in command.subcommands if not sub.hidden):
             sub_synopsis = cli.synopsis(sub)
             head = f"\\fB{escape(sub.name)}\\fR" + (f" {escape(sub_synopsis)}" if sub_synopsis else "")
             text += f".TP\n{head}\n{paragraphs(sub.help)}\n"

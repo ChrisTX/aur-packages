@@ -1,0 +1,292 @@
+"""Every write to the system repository and its state, as one change (docs/design/library.md, Who owns
+what): package files to add, packages to remove, the files the database doesn't list to clean up,
+and the state's updates (reviews, VCS revisions, explicit packages).
+
+A change is built and signed by the person who runs pkgkiln: the packages carry their signatures
+before the change exists. Applying it is the only privileged part: under repo-add's lock it puts the
+files in place, writes the database, signed, and saves the state. Whoever can write the repository
+applies it in-process, as an owning user (the aurutils user) does; for a repository that belongs to
+root, pkgkiln writes the change to a staging folder and applies it with sudo pkgkiln repo commit,
+which only the installed package's code runs.
+"""
+
+from __future__ import annotations
+
+import getpass
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pkgkiln import repodb
+from pkgkiln import signing as signing_module
+from pkgkiln.build import PACKAGE_FILE, BuildError, SystemRepo, package_files, repo_filenames
+from pkgkiln.repostate import RepoState
+
+MANIFEST = "change.json"
+
+
+@dataclass
+class Change:
+    """A change of a repository and its state, applied in one go."""
+
+    repository: str
+    # Package files, each with its signature next to it (<file>.sig) when the repository is signed
+    add: list[Path] = field(default_factory=list)
+    remove: list[str] = field(default_factory=list)
+    # Delete the files of the versions add replaces (repo-add -R)
+    remove_replaced: bool = False
+    # Delete the files the database doesn't list (repo clean)
+    clean: bool = False
+    # By pkgbase: the commit approved and the AUR's maintainers then (review); who approved is added
+    reviewed: dict[str, dict[str, Any]] = field(default_factory=dict)
+    vcs: dict[str, dict[str, str]] = field(default_factory=dict)
+    explicit: list[str] = field(default_factory=list)
+    dependency: list[str] = field(default_factory=list)
+    # Drop the explicit marks of packages the database doesn't have after the change
+    forget_missing: bool = False
+    # Who made the change, recorded with the reviews
+    by: str = ""
+
+    def manifest(self) -> dict[str, Any]:
+        return {
+            "repository": self.repository,
+            "add": [str(path) for path in self.add],
+            "remove": self.remove,
+            "remove_replaced": self.remove_replaced,
+            "clean": self.clean,
+            "reviewed": self.reviewed,
+            "vcs": self.vcs,
+            "explicit": self.explicit,
+            "dependency": self.dependency,
+            "forget_missing": self.forget_missing,
+            "by": self.by,
+        }
+
+    @classmethod
+    def from_manifest(cls, data: dict[str, Any]) -> Change:
+        return cls(
+            repository=str(data["repository"]),
+            add=[Path(path) for path in data.get("add", [])],
+            remove=list(data.get("remove", [])),
+            remove_replaced=bool(data.get("remove_replaced", False)),
+            clean=bool(data.get("clean", False)),
+            reviewed={base: dict(entry) for base, entry in data.get("reviewed", {}).items()},
+            vcs={base: dict(sources) for base, sources in data.get("vcs", {}).items()},
+            explicit=list(data.get("explicit", [])),
+            dependency=list(data.get("dependency", [])),
+            forget_missing=bool(data.get("forget_missing", False)),
+            by=str(data.get("by", "")),
+        )
+
+
+@dataclass
+class Result:
+    """What applying a change did."""
+
+    added: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+    cleaned: list[Path] = field(default_factory=list)
+
+
+def person() -> str:
+    """Who runs pkgkiln: the user sudo was called by, else the running one."""
+    return os.environ.get("SUDO_USER") or getpass.getuser()
+
+
+def database_signer(system: SystemRepo) -> Callable[[Path], None] | None:
+    """What signs the database: none for an unsigned one; in-process, the person's key, as today."""
+    if not system.signed():
+        return None
+    if os.geteuid() == 0:
+        raise BuildError(
+            f"The database of {system.name} is signed: signing it as root needs the repository's own "
+            "key, which isn't there yet (docs/design/library.md, step 9b)"
+        )
+    return signing_module.sign
+
+
+def drop_files(system: SystemRepo, state: RepoState, filenames: list[str]) -> None:
+    """Delete the files (and signatures) of packages the database no longer lists, or with a served
+    repository (repo publish) record them for repo clean, which deletes them after the grace period:
+    clients use the database they synced last, and would get 404s otherwise."""
+    if state.published:
+        now = time.time()
+        for filename in filenames:
+            state.unlisted.setdefault(filename, now)
+        return
+    for filename in filenames:
+        for path in (system.root / filename, system.root / f"{filename}.sig"):
+            path.unlink(missing_ok=True)
+
+
+def clean(system: SystemRepo, state: RepoState) -> list[Path]:
+    """Delete the package files and signatures the database doesn't list: those of versions an
+    earlier add replaced without -R, or before its file could go. Only files older than the database:
+    an add copies a package in before the database lists it. Called under the lock."""
+    now = time.time()
+    removed = []
+    listed = repo_filenames(system.db)
+    database_time = system.db.stat().st_mtime
+    # A served repository's files go once they've been unlisted for its grace period
+    for name in [name for name in state.unlisted if name in listed]:
+        del state.unlisted[name]
+    signatures = [file.with_suffix("") for file in system.root.glob("*.pkg.tar*.sig")]
+    for file in sorted({*package_files(system.root), *(s for s in signatures if PACKAGE_FILE.match(s.name))}):
+        if file.name in listed:
+            continue
+        if state.published:
+            since = state.unlisted.setdefault(file.name, now)
+            if now - since < state.grace:
+                continue
+            del state.unlisted[file.name]
+        for path in (file, Path(f"{file}.sig")):
+            if path.exists() and path.stat().st_mtime < database_time:
+                path.unlink()
+                removed.append(path)
+    return removed
+
+
+def apply(change: Change, system: SystemRepo) -> Result:
+    """Apply a change, the privileged part: the files and the database under repo-add's lock, then
+    the state. Not over a newer version (repo-add --prevent-downgrade)."""
+    result = Result()
+    state = RepoState.load(system.name)
+    signed = system.signed()
+    for file in change.add:
+        if not PACKAGE_FILE.match(file.name):
+            raise BuildError(f"Not a package file: {file}")
+        if signed and not Path(f"{file}.sig").is_file():
+            raise BuildError(f"The database of {system.name} is signed, {file.name} isn't")
+    with system.locked():
+        if change.add or change.remove:
+            copied = []
+            for file in change.add:
+                target = system.root / file.name
+                shutil.copyfile(file, target)
+                signature = Path(f"{file}.sig")
+                if signature.is_file():
+                    shutil.copyfile(signature, f"{target}.sig")
+                else:
+                    # One of an earlier build of the same file wouldn't match it
+                    Path(f"{target}.sig").unlink(missing_ok=True)
+                copied.append(target)
+            database = repodb.Database.load(system.db)
+            replaced = []
+            for target in copied:
+                package = repodb.from_file(target)
+                old = database.packages.get(package.name)
+                if database.add(package, prevent_downgrade=True):
+                    result.added.append(package.name)
+                    filename = old.field("FILENAME") if old else ""
+                    if filename and filename != target.name:
+                        replaced.append(filename)
+            dropped = []
+            for name in change.remove:
+                if (gone := database.remove(name)) is not None:
+                    result.removed.append(name)
+                    if filename := gone.field("FILENAME"):
+                        dropped.append(filename)
+            database.write(database_signer(system))
+            drop_files(system, state, dropped + (replaced if change.remove_replaced else []))
+        if change.clean:
+            result.cleaned = clean(system, state)
+    for base, entry in change.reviewed.items():
+        state.reviewed[base] = {**entry, **({"by": change.by} if change.by else {})}
+    state.vcs.update(change.vcs)
+    state.mark_explicit(change.explicit)
+    state.mark_dependency(change.dependency)
+    if change.forget_missing:
+        state.forget_missing(read_entries(system))
+    state.save()
+    return result
+
+
+def read_entries(system: SystemRepo) -> dict[str, Any]:
+    from pkgkiln.unneeded import read_database  # here: only forget_missing needs it
+
+    return dict(read_database(system.db))
+
+
+def writable(system: SystemRepo) -> bool:
+    """Whether the running user can apply a change itself: the repository's folder and its state's."""
+    state = RepoState.load(system.name).path.parent
+    folder = state if state.exists() else next(p for p in state.parents if p.exists())
+    return os.access(system.root, os.W_OK) and os.access(folder, os.W_OK)
+
+
+def sign_packages(files: list[Path]) -> None:
+    """Sign package files as the person running pkgkiln, before the change: <file>.sig next to each."""
+    for file in files:
+        signing_module.sign(file)
+
+
+def commit(change: Change, system: SystemRepo | None = None) -> Result:
+    """Apply a change: in-process where the running user can write the repository, else through sudo
+    pkgkiln repo commit, with the change written to a staging folder."""
+    system = system or SystemRepo.find(change.repository)
+    change.by = change.by or person()
+    if writable(system):
+        return apply(change, system)
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-change-") as staging:
+        folder = Path(staging)
+        # Readable by root's side, which reads the files it adds from here
+        folder.chmod(0o755)
+        staged = []
+        for file in change.add:
+            shutil.copyfile(file, folder / file.name)
+            if Path(f"{file}.sig").is_file():
+                shutil.copyfile(f"{file}.sig", folder / f"{file.name}.sig")
+            staged.append(folder / file.name)
+        manifest = {**change.manifest(), "add": [path.name for path in staged]}
+        (folder / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+        subprocess.run([*sudo(), "/usr/bin/pkgkiln", "repo", "commit", str(folder)], check=True)
+    return Result(added=[], removed=[], cleaned=[])
+
+
+def sudo() -> list[str]:
+    """How to run as root: $AUR_PACMAN_AUTH, as for aurutils, else sudo."""
+    return (os.environ.get("AUR_PACMAN_AUTH") or "sudo").split()
+
+
+def run_commit(staging: Path) -> int:
+    """repo commit STAGING, root's side: apply the change of a staging folder to its repository,
+    which pacman's configuration names; the files it adds are those of the folder."""
+    if os.geteuid() == 0 and not installed_module():
+        print(
+            "pkgkiln repo commit runs as root only from the installed package, not from a checkout",
+            file=sys.stderr,
+        )
+        return 1
+    data = json.loads((staging / MANIFEST).read_text())
+    change = Change.from_manifest(data)
+    # Only the staging folder's own files, whatever paths the manifest names
+    change.add = [staging / Path(name).name for name in data.get("add", [])]
+    change.by = str(data.get("by", "")) or person()
+    try:
+        system = SystemRepo.find(change.repository)
+        result = apply(change, system)
+    except BuildError as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(
+        f"{system.name}: added {len(result.added)}, removed {len(result.removed)}, "
+        f"cleaned {len(result.cleaned)} files",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def installed_module() -> bool:
+    """Whether this code is the installed package's: a root-owned folder nobody else can write to,
+    never a checkout's, which its user could change."""
+    folder = Path(__file__).resolve().parent
+    info = folder.stat()
+    return info.st_uid == 0 and not info.st_mode & 0o022 and str(folder).startswith("/usr/")

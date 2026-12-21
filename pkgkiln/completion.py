@@ -148,7 +148,7 @@ def complete(checkout: Checkout, words: Sequence[str]) -> list[str]:
         ]
         return matching(candidates, current)
     if command.subcommands and sub is None:
-        return matching([f"{s.name}\t{s.summary()}" for s in command.subcommands], current)
+        return matching([f"{s.name}\t{s.summary()}" for s in command.subcommands if not s.hidden], current)
     if isinstance(target.arguments, tuple) and positionals:
         return []
     return matching(values(checkout, target.arguments), current)

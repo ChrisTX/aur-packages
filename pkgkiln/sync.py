@@ -19,7 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pkgkiln import aurweb, build, pins, resolve, review, updates, vcs
+from pkgkiln import aurweb, build, commit, pins, resolve, review, updates, vcs
 from pkgkiln.lookup import fetch
 from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
 from pkgkiln.repo import Checkout
@@ -272,9 +272,8 @@ def run_sync(
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
     if vcs_record:
-        for moved in result.moved.values():
-            state.vcs[moved.base] = {moved.source.key: moved.remote}
-        state.save()
+        recorded = {moved.base: {moved.source.key: moved.remote} for moved in result.moved.values()}
+        commit.commit(commit.Change(system.name, vcs=recorded), system)
         print(f"Recorded the remotes' revisions of {len(result.moved)} VCS packages", file=sys.stderr)
         return 0
     if result.missing:
@@ -314,14 +313,12 @@ def run_sync(
         approved.update(decided)
     # Recorded now: the reviews approve the AUR's commits, not that they build
     newly = {
-        base: commit
-        for base, commit in approved.items()
-        if state.reviewed.get(base, {}).get("commit") != commit
+        base: {"commit": approval, "maintainers": maintainers(result.representative(base))}
+        for base, approval in approved.items()
+        if state.reviewed.get(base, {}).get("commit") != approval
     }
-    for base, commit in newly.items():
-        state.reviewed[base] = {"commit": commit, "maintainers": maintainers(result.representative(base))}
     if newly:
-        state.save()
+        commit.commit(commit.Change(system.name, reviewed=newly), system)
     left_out = without(result, {base for base in aur_bases if base not in approved})
     queue = [base for base in result.order if base not in left_out]
     for base in result.order:
@@ -355,10 +352,13 @@ def run_sync(
     # What the build added, also when another package failed: the VCS revisions it was built from,
     # and the packages asked for that are there now
     after = read_database(system.db)
-    for base in added_bases(entries, after) & set(queue):
-        if base in result.moved:
-            moved = result.moved[base]
-            state.vcs[base] = {moved.source.key: moved.remote}
-    state.mark_explicit([name for name in requested if name in after])
-    state.save()
+    built = added_bases(entries, after) & set(queue)
+    recorded = {
+        base: {result.moved[base].source.key: result.moved[base].remote}
+        for base in built
+        if base in result.moved
+    }
+    marked = [name for name in requested if name in after]
+    if recorded or marked:
+        commit.commit(commit.Change(system.name, vcs=recorded, explicit=marked), system)
     return status

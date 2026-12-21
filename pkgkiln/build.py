@@ -14,7 +14,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import time
+import urllib.parse
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -22,7 +22,6 @@ from pathlib import Path
 from typing import Any
 
 from pkgkiln import chroot, keys, maintainers, overrides, plugins, repodb, sources
-from pkgkiln import signing as signing_module
 from pkgkiln.repo import OUTSIDE_AUR, Checkout, SelectionError
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
@@ -771,19 +770,31 @@ def remove_image_user(alarm: Path) -> None:
 
 @dataclass
 class SystemRepo:
-    """The system's aurutils repository, the one aur repo picks ($AUR_REPO, else the only file:// one)."""
+    """The system repository: a repository of pacman.conf with a file:// server, the one named, else
+    $AUR_REPO's, else the only one (as aur repo picks it)."""
 
     name: str
     root: Path
     db: Path
 
     @classmethod
-    def find(cls) -> SystemRepo:
-        status = subprocess.run(
-            ["aur", "repo", "--status"], capture_output=True, text=True, check=True
-        ).stdout
-        fields = dict(line.split(":", 1) for line in status.splitlines() if ":" in line)
-        return cls(fields["repo"], Path(fields["root"]), Path(fields["path"]))
+    def find(cls, name: str | None = None) -> SystemRepo:
+        local = local_repositories()
+        wanted = name or os.environ.get("AUR_REPO") or ""
+        if wanted:
+            if wanted not in local:
+                raise BuildError(f"{wanted} isn't a repository of pacman.conf with a file:// server")
+        elif len(local) == 1:
+            wanted = next(iter(local))
+        else:
+            found = ", ".join(local) or "none"
+            raise BuildError(
+                f"Not one repository with a file:// server in pacman.conf ({found}): set AUR_REPO"
+            )
+        root = local[wanted]
+        link = root / f"{wanted}.db"
+        db = link.resolve() if link.is_symlink() else link
+        return cls(wanted, root, db)
 
     def signed(self) -> bool:
         return (self.root / f"{self.name}.db.sig").exists()
@@ -801,87 +812,41 @@ class SystemRepo:
         return False
 
     def check(self, signing: bool) -> None:
-        """Before the builds: its owner can write to it, and a signed database needs signed packages."""
-        if not os.access(self.root, os.W_OK):
-            owner = self.root.owner()
-            raise BuildError(
-                f"Can't write to {self.root} (the repository {self.name}): run as its owner, {owner}"
-            )
+        """Before the builds: a signed database needs signed packages."""
         if not signing and self.signed():
             raise BuildError(
                 f"The database of {self.name} is signed, the packages need signing too (without --no-sign)"
             )
 
     def add(self, files: Sequence[Path], signing: bool, remove: bool = False) -> None:
-        """Add package files, signed like the database (as aur build --sign does), with remove
-        deleting the files of the versions they replace (repo-add -R, as aur build -R).
+        """Add package files, signed by the person running pkgkiln when signing, with remove
+        deleting the files of the versions they replace (repo-add -R, as aur build -R), as one
+        change (commit.py). Not pacman's copy of the database, as aur build --chroot doesn't:
+        pacman -Syu syncs it."""
+        from pkgkiln import commit  # here: commit imports this module
 
-        Not over a newer version (repo-add --prevent-downgrade), e.g. of an AUR dependency aur sync
-        has updated there since. The database is written by repodb, once, under repo-add's lock. Not
-        pacman's copy of the database, as aur build --chroot doesn't: pacman -Syu syncs it.
-        """
         self.check(signing)
-        copied = []
-        for file in files:
-            target = self.root / file.name
-            shutil.copyfile(file, target)
-            if signing:
-                signing_module.sign(target)
-            else:
-                # One of an earlier build of the same file wouldn't match it
-                Path(f"{target}.sig").unlink(missing_ok=True)
-            copied.append(target)
-        replaced = []
-        with self.locked():
-            database = repodb.Database.load(self.db)
-            for target in copied:
-                package = repodb.from_file(target)
-                old = database.packages.get(package.name)
-                added = database.add(package, prevent_downgrade=True)
-                filename = old.field("FILENAME") if old else ""
-                if added and filename and filename != target.name:
-                    replaced.append(filename)
-            database.write(signing_module.sign if signing else None)
-            if remove:
-                self.drop_files(replaced)
+        if signing:
+            commit.sign_packages(list(files))
+        else:
+            for file in files:
+                Path(f"{file}.sig").unlink(missing_ok=True)
+        commit.commit(commit.Change(self.name, add=list(files), remove_replaced=remove), self)
         print(
-            f"Added {len(copied)} files to {self.name} ({self.root}), pacman -Syu installs them",
+            f"Added {len(files)} files to {self.name} ({self.root}), pacman -Syu installs them",
             file=sys.stderr,
         )
 
     def remove(self, names: Sequence[str], signing: bool) -> list[str]:
-        """Take packages out of the database, with their files and signatures, signed like the
-        database; the names it had."""
+        """Take packages out of the database, with their files and signatures, as one change; the
+        names it had."""
+        from pkgkiln import commit  # here: commit imports this module
+
         self.check(signing)
-        removed = []
-        with self.locked():
-            database = repodb.Database.load(self.db)
-            files = []
-            for name in names:
-                if (package := database.remove(name)) is not None:
-                    removed.append(name)
-                    if filename := package.field("FILENAME"):
-                        files.append(filename)
-            database.write(signing_module.sign if signing else None)
-            self.drop_files(files)
+        present = set(repo_names(self.db))
+        removed = [name for name in names if name in present]
+        commit.commit(commit.Change(self.name, remove=list(names), forget_missing=True), self)
         return removed
-
-    def drop_files(self, filenames: Sequence[str]) -> None:
-        """Delete the files (and signatures) of packages the database no longer lists, or with a
-        served repository (repo publish) record them for repo clean, which deletes them after the
-        grace period: clients use the database they synced last, and would get 404s otherwise."""
-        from pkgkiln.repostate import RepoState  # here: repostate imports this module
-
-        state = RepoState.load(self.name)
-        if state.published:
-            now = time.time()
-            for filename in filenames:
-                state.unlisted.setdefault(filename, now)
-            state.save()
-            return
-        for filename in filenames:
-            for path in (self.root / filename, self.root / f"{filename}.sig"):
-                path.unlink(missing_ok=True)
 
     @contextmanager
     def locked(self, wait: float = 3, attempts: int = 200) -> Iterator[None]:
@@ -893,41 +858,11 @@ class SystemRepo:
             raise BuildError(str(error)) from error
 
     def remove_unlisted(self) -> list[Path]:
-        """Delete the package files and signatures the database doesn't list: those of versions an
-        earlier add replaced without repo-add -R, or before its file could go (two builds of a package
-        between two runs). repo-add -R only deletes the file of the entry an add replaces.
+        """Delete the package files and signatures the database doesn't list (repo clean), as one
+        change; the files deleted, where the change was applied in-process."""
+        from pkgkiln import commit  # here: commit imports this module
 
-        Under repo-add's lock, and only files older than the database: an add copies a package into
-        the folder before repo-add lists it, which a build running meanwhile may be about to do.
-        """
-        from pkgkiln.repostate import RepoState  # here: repostate imports this module
-
-        state = RepoState.load(self.name)
-        now = time.time()
-        removed = []
-        with self.locked():
-            listed = repo_filenames(self.db)
-            database_time = self.db.stat().st_mtime
-            # A served repository's files go once they've been unlisted for its grace period
-            for name in [name for name in state.unlisted if name in listed]:
-                del state.unlisted[name]
-            signatures = [file.with_suffix("") for file in self.root.glob("*.pkg.tar*.sig")]
-            for file in sorted(
-                {*package_files(self.root), *(s for s in signatures if PACKAGE_FILE.match(s.name))}
-            ):
-                if file.name in listed:
-                    continue
-                if state.published:
-                    since = state.unlisted.setdefault(file.name, now)
-                    if now - since < state.grace:
-                        continue
-                    del state.unlisted[file.name]
-                for path in (file, Path(f"{file}.sig")):
-                    if path.exists() and path.stat().st_mtime < database_time:
-                        path.unlink()
-                        removed.append(path)
-            if state.published:
-                state.save()
+        removed = commit.commit(commit.Change(self.name, clean=True), self).cleaned
         if removed:
             print(
                 f"Removed {len(removed)} files of {self.name} that its database doesn't list: "
@@ -935,6 +870,26 @@ class SystemRepo:
                 file=sys.stderr,
             )
         return removed
+
+
+def local_repositories() -> dict[str, Path]:
+    """The repositories of pacman.conf whose first server is a file:// one, with their folders."""
+    names = subprocess.run(["pacman-conf", "--repo-list"], capture_output=True, text=True, check=True).stdout
+    found = {}
+    for name in names.split():
+        servers = subprocess.run(
+            ["pacman-conf", f"--repo={name}", "Server"], capture_output=True, text=True, check=True
+        ).stdout.split()
+        if servers and servers[0].startswith("file://"):
+            found[name] = Path(urllib.parse.unquote(servers[0].removeprefix("file://"))).resolve()
+    return found
+
+
+def repo_names(database: Path) -> set[str]:
+    """The package names of a repository's database."""
+    from pkgkiln.unneeded import read_database  # here: unneeded imports this module
+
+    return set(read_database(database))
 
 
 def makepkg_signs() -> bool:

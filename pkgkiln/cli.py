@@ -22,6 +22,7 @@ from pkgkiln import (
     aurweb,
     build,
     checks,
+    commit,
     hooks,
     keys,
     local,
@@ -399,9 +400,10 @@ for _command in (
         "Arch Linux ARM root (aarch64) and the Arch Linux 32 root (i686), not in aurutils' "
         "/var/lib/aurbuild.\n\n"
         "--add adds the packages, their -debug packages and the AUR dependencies built to the "
-        "system's aurutils repository (aur repo) once all have been built, built against the "
-        "testing repositories if the system uses them; run it as the repository's owner, e.g. the "
-        "aurutils user. Dependencies the repository has in their current version come from there "
+        "system's aurutils repository (the file:// repository of pacman.conf, $AUR_REPO's where there "
+        "are several) once all have been built, built against the testing repositories if the system "
+        "uses them; run it as the repository's owner, e.g. the aurutils user, or with sudo rights for "
+        "one that belongs to root, which pkgkiln changes through sudo pkgkiln repo commit. Dependencies the repository has in their current version come from there "
         "(--system-repo, the default with --add); --no-system-repo builds them all again, and the "
         "new files replace the old ones.\n\n"
         "The packages added are signed ($GPGKEY, else gpg's default key, as aur build) if the "
@@ -456,7 +458,8 @@ for _command in (
         "package is explicit when asked for, else only needed by others, and autoremove takes out "
         "what no explicit package needs, to run or to build. The explicit packages are the repository owner's, in "
         "$XDG_STATE_HOME/pkgkiln/repos/<repository>/state.json, outside the repository's folder.\n\n"
-        "Run it as the repository's owner. Start with repo explicit --from-installed, which marks "
+        "Run it as the repository's owner, or with sudo rights for one that belongs to root. Start "
+        "with repo explicit --from-installed, which marks "
         "the packages installed on this host; autoremove refuses a repository without explicit "
         "packages, of which it would take out everything.",
         brief="The explicit packages of the aurutils repository",
@@ -546,6 +549,16 @@ for _command in (
                 "doesn't list, older than the database",
                 brief="Delete the files the database doesn't list",
                 run=lambda c, a: repos.run_clean(),
+            ),
+            Command(
+                "commit",
+                "STAGING",
+                "Apply a change of the repository that pkgkiln staged, as root: what pkgkiln runs "
+                "through sudo for a repository that belongs to root, from the installed package only",
+                arguments="dirs",
+                hidden=True,
+                brief="Apply a staged change, as root",
+                run=lambda c, a: with_arguments(a, 1, 1, lambda given: commit.run_commit(c.cwd / given[0])),
             ),
         ),
     ),
@@ -1039,7 +1052,7 @@ def synopsis(command: Command) -> str:
     if command.synopsis:
         return command.synopsis
     if command.subcommands:
-        return "|".join(sub.name for sub in command.subcommands if sub.run)
+        return "|".join(sub.name for sub in command.subcommands if sub.run and not sub.hidden)
     parts = ["[OPTION...]"] if command.options else []
     if isinstance(command.arguments, tuple):
         parts.append("|".join(command.arguments))
@@ -1082,7 +1095,11 @@ def command_help(command: Command, prog: str = "") -> str:
     text = f"Usage: {TOOL} {prog or command.name} {synopsis(command)}".rstrip() + "\n\n"
     text += paragraphs(command.help) + "\n"
     if command.subcommands:
-        entries = [(f"{sub.name} {synopsis(sub)}".rstrip(), sub.help) for sub in command.subcommands]
+        entries = [
+            (f"{sub.name} {synopsis(sub)}".rstrip(), sub.help)
+            for sub in command.subcommands
+            if not sub.hidden
+        ]
         text += "\nCommands:\n" + listing(entries) + "\n"
     if command.options:
         entries = [

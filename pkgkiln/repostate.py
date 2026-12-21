@@ -19,9 +19,16 @@ from typing import Any
 
 from pkgkiln.unneeded import Entry, unneeded
 
+# The system's state of the repositories, root's (docs/design/library.md, Who owns what)
+SYSTEM_STATE = Path("/var/lib/pkgkiln/repos")
+
 
 def state_dir(repository: str) -> Path:
-    """The folder of a repository's state, by its name."""
+    """The folder of a repository's state, by its name: the system's once it has one, else that of
+    the repository's owning user, as before the repositories belonged to root."""
+    system = SYSTEM_STATE / repository
+    if system.is_dir():
+        return system
     base = os.environ.get("XDG_STATE_HOME") or str(Path.home() / ".local" / "state")
     return Path(base) / "pkgkiln" / "repos" / repository
 
