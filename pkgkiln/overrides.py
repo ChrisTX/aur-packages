@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pkgkiln.git import clean_ignored, git, sign
 from pkgkiln.git import run as run_git
-from pkgkiln.repo import GITIGNORE, Checkout, SelectionError
+from pkgkiln.repo import GITIGNORE, OVERRIDES, Checkout, SelectionError, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
@@ -79,7 +79,7 @@ def override_status(checkout: Checkout, folder: str) -> int:
 def overrides_of(checkout: Checkout, packages: Sequence[str]) -> list[str]:
     selected = checkout.select(packages)
     for folder in selected:
-        if not folder.startswith("overrides/"):
+        if kind(folder) != OVERRIDES:
             raise SelectionError(f"Not an override: {folder}")
     return selected
 
@@ -89,7 +89,7 @@ def run_check(checkout: Checkout, packages: Sequence[str]) -> int:
     folders = (
         overrides_of(checkout, packages)
         if packages
-        else [f for f in checkout.package_dirs() if f.startswith("overrides/")]
+        else [f for f in checkout.package_dirs() if kind(f) == OVERRIDES]
     )
     return 1 if any(override_status(checkout, f) == 1 for f in folders) else 0
 

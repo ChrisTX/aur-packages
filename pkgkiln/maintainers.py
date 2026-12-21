@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any
 
 from pkgkiln.git import git
+from pkgkiln.repo import LOCAL, kind
 
 CONFIG = Path("maintainers.toml")
 RPC = "https://aur.archlinux.org/rpc/v5/info"
@@ -160,7 +161,7 @@ def notes(directories: list[str]) -> list[dict[str, str]]:
             found.append({**entry, "command": command} if command else entry)
 
         maintainers = [package["Maintainer"], *(package.get("CoMaintainers") or [])] if package else []
-        if directory.startswith("local/"):
+        if kind(directory) == LOCAL:
             if us["user"] in maintainers:
                 note(
                     "we maintain it on the AUR now: move it to the top level (and adopt)",

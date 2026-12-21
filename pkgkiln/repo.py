@@ -33,6 +33,26 @@ src/
 # The folders of packages that aren't published to the AUR
 OUTSIDE_AUR = ("local", "overrides")
 
+# The kinds of packages: published to the AUR, ours only, Arch Linux's packaging with changes of ours
+AUR, LOCAL, OVERRIDES = "aur", "local", "overrides"
+KINDS = (AUR, LOCAL, OVERRIDES)
+
+
+def kind(folder: str) -> str:
+    """A package's kind by its folder: the name of its parent (packages/<kind>/<name>), or before the
+    registry's layout, local/ and overrides/ with the AUR's at the top level."""
+    parts = Path(folder).parts
+    if len(parts) >= 3 and parts[-2] in KINDS:
+        return parts[-2]
+    if len(parts) == 2 and parts[0] in (LOCAL, OVERRIDES):
+        return parts[0]
+    return AUR
+
+
+def package_name(folder: str) -> str:
+    """A package's name by its folder: the folder's own."""
+    return Path(folder).name
+
 
 class SelectionError(Exception):
     """A package argument that isn't a package, or not one the command takes."""
@@ -69,13 +89,13 @@ class Checkout:
         names = list(names)
         if not names:
             dirs = self.package_dirs()
-            return [d for d in dirs if "/" not in d] if aur_only else dirs
+            return [d for d in dirs if kind(d) == AUR] if aur_only else dirs
         selected = []
         for name in names:
             folder = self.package_dir(name)
             if folder is None:
                 raise SelectionError(f"Not a package: {name}")
-            if aur_only and "/" in folder:
+            if aur_only and kind(folder) != AUR:
                 raise SelectionError(
                     f"Not an AUR package: {folder} (local/ and overrides/ aren't published to the AUR)"
                 )

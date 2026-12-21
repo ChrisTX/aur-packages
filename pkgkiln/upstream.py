@@ -17,7 +17,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
-from pkgkiln.repo import Checkout
+from pkgkiln.repo import OVERRIDES, Checkout, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.web import request, request_json
 
@@ -502,7 +502,7 @@ def run_check(checkout: Checkout, paths: Sequence[str]) -> int:
     status = 0
     names = [path.removesuffix("/PKGBUILD") for path in paths]
     for name in checkout.select(list(dict.fromkeys(names))):
-        if name.startswith("overrides/"):
+        if kind(name) == OVERRIDES:
             continue
         own = source(Srcinfo.load(checkout.root / name))[0]
         _, problems = directives((checkout.root / name / "PKGBUILD").read_text(), own)

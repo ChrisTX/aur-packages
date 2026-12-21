@@ -28,7 +28,7 @@ from typing import Any
 
 from pkgkiln import maintainers, state
 from pkgkiln.overrides import vercmp
-from pkgkiln.repo import Checkout
+from pkgkiln.repo import OVERRIDES, Checkout, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
@@ -379,7 +379,7 @@ def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> in
         # The notes on the maintainers on the AUR, of all packages; without the AUR's answer, the old ones
         try:
             current["maintainers"] = maintainers.notes(
-                [p for p in checkout.package_dirs() if not p.startswith("overrides/")]
+                [p for p in checkout.package_dirs() if kind(p) != OVERRIDES]
             )
         except Exception:  # noqa: BLE001 (the AUR unreachable, whatever the error)
             current["maintainers"] = previous.get("maintainers") or []

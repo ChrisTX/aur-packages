@@ -23,7 +23,7 @@ from typing import Any
 
 from pkgkiln import chroot, keys, maintainers, overrides, plugins, repodb, sources
 from pkgkiln import system as system_side
-from pkgkiln.repo import OUTSIDE_AUR, Checkout, SelectionError
+from pkgkiln.repo import OUTSIDE_AUR, OVERRIDES, Checkout, SelectionError, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
@@ -1566,7 +1566,7 @@ def misplaced(
     for folder, srcinfo in folders.items():
         ours, theirs = srcinfo.version(), arch(srcinfo.pkgbase)
         in_aur = on_aur.get(srcinfo.pkgbase)
-        if folder.startswith("overrides/"):
+        if kind(folder) == OVERRIDES:
             if theirs is None:
                 where = "the AUR has it" if in_aur else "nor does the AUR"
                 found.append(

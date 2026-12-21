@@ -20,7 +20,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from pkgkiln import system
-from pkgkiln.repo import Checkout
+from pkgkiln.repo import OVERRIDES, Checkout, kind
 from pkgkiln.tools import require
 
 KEYSERVERS = ("hkps://keyserver.ubuntu.com", "hkps://keys.openpgp.org")
@@ -215,7 +215,7 @@ def run_keys(checkout: Checkout, paths: Sequence[str], fetch: bool) -> int:
                 print(f"{name}: keys/pgp/{fingerprint}.asc doesn't have the primary key {fingerprint}")
                 status = 1
         # Arch Linux's packaging in overrides/ keeps the keys it has, e.g. of earlier sources
-        stray = [] if name.startswith("overrides/") else sorted((folder / "keys" / "pgp").glob("*.asc"))
+        stray = [] if kind(name) == OVERRIDES else sorted((folder / "keys" / "pgp").glob("*.asc"))
         for path in stray:
             if path.stem not in keys:
                 print(f"{name}: keys/pgp/{path.name} isn't one of validpgpkeys")

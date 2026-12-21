@@ -9,7 +9,7 @@ from pathlib import Path
 from pkgkiln import checks, maintainers, state
 from pkgkiln.git import aur_head, aur_push_url, aur_url, git, ok, sign
 from pkgkiln.git import run as run_git
-from pkgkiln.repo import Checkout, SelectionError
+from pkgkiln.repo import LOCAL, Checkout, SelectionError, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import hook_runner_tool, require
 
@@ -281,7 +281,7 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
     selected = checkout.select(packages)
     for folder in selected:
         name = folder.removeprefix("local/")
-        if not folder.startswith("local/"):
+        if kind(folder) != LOCAL:
             raise SelectionError(f"Not a package of local/: {folder}")
         if (root / name).exists():
             raise SelectionError(f"{name} exists at the top level already")

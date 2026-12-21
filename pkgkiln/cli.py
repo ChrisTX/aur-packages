@@ -37,7 +37,7 @@ from pkgkiln import (
     updates,
     upstream,
 )
-from pkgkiln.repo import Checkout, SelectionError
+from pkgkiln.repo import LOCAL, Checkout, SelectionError, kind
 from pkgkiln.tools import MissingTools
 
 # What the arguments or an option's value complete to: a kind, or the choices
@@ -118,7 +118,7 @@ def run_list(checkout: Checkout, args: argparse.Namespace) -> int:
     if args.templates:
         names = list(checkout.config().groups)
     elif args.local:
-        names = [d for d in checkout.package_dirs() if d.startswith("local/")]
+        names = [d for d in checkout.package_dirs() if kind(d) == LOCAL]
     else:
         names = checkout.package_dirs()
     for name in names:

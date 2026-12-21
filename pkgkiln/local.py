@@ -8,7 +8,7 @@ from pkgkiln import maintainers
 from pkgkiln.git import clean_ignored, git
 from pkgkiln.git import run as run_git
 from pkgkiln.overrides import vercmp
-from pkgkiln.repo import Checkout, SelectionError
+from pkgkiln.repo import LOCAL, Checkout, SelectionError, kind
 from pkgkiln.srcinfo import Srcinfo
 
 
@@ -41,7 +41,7 @@ def local_status(checkout: Checkout, folder: str, theirs: str | None) -> int:
 def local_of(checkout: Checkout, packages: Sequence[str]) -> list[str]:
     selected = checkout.select(packages)
     for folder in selected:
-        if not folder.startswith("local/"):
+        if kind(folder) != LOCAL:
             raise SelectionError(f"Not a package of local/: {folder}")
     return selected
 
@@ -49,9 +49,7 @@ def local_of(checkout: Checkout, packages: Sequence[str]) -> list[str]:
 def run_check(checkout: Checkout, packages: Sequence[str]) -> int:
     """Compare the packages of local/ with the AUR, failing if the AUR has caught up with one."""
     folders = (
-        local_of(checkout, packages)
-        if packages
-        else [f for f in checkout.package_dirs() if f.startswith("local/")]
+        local_of(checkout, packages) if packages else [f for f in checkout.package_dirs() if kind(f) == LOCAL]
     )
     theirs = aur_versions(checkout, folders)
     statuses = [

@@ -180,3 +180,16 @@ def test_hidden_options_stay_out_of_the_help(checkout: Checkout, capsys: pytest.
     page = capsys.readouterr().out
     assert "--keep" in page and "--stage" not in page and "--planned" not in page
     assert "--stage" not in candidates(checkout, "build", "--", tool=cli.USER)
+
+
+def test_kind() -> None:
+    from pkgkiln.repo import kind, package_name
+
+    # Before the registry's layout, and after it
+    assert [kind(f) for f in ("alpha", "local/gamma", "overrides/delta")] == ["aur", "local", "overrides"]
+    assert [kind(f) for f in ("packages/aur/alpha", "packages/local/gamma", "packages/overrides/delta")] == [
+        "aur",
+        "local",
+        "overrides",
+    ]
+    assert package_name("packages/local/gamma") == package_name("local/gamma") == "gamma"

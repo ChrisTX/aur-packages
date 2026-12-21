@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from pkgkiln import cli
 from pkgkiln.cli import TABLE, Command, Completer, Option
-from pkgkiln.repo import Checkout
+from pkgkiln.repo import AUR, LOCAL, OVERRIDES, Checkout, kind
 
 
 def find_option(command: Command, word: str) -> Option | None:
@@ -40,11 +40,11 @@ def values(checkout: Checkout, completer: Completer) -> list[str]:
         case "packages":
             return packages
         case "aur-packages":
-            return [d for d in packages if "/" not in d]
+            return [d for d in packages if kind(d) == AUR]
         case "local-packages":
-            return [d for d in packages if d.startswith("local/")]
+            return [d for d in packages if kind(d) == LOCAL]
         case "overrides":
-            return [d for d in packages if d.startswith("overrides/")]
+            return [d for d in packages if kind(d) == OVERRIDES]
         case "buildables":
             return [*checkout.config().groups, *packages]
         case "sections":

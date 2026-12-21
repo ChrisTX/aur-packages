@@ -10,7 +10,7 @@ from typing import Any
 
 from pkgkiln import git, keys, pins, upstream
 from pkgkiln import maintainers as maintainer_lines
-from pkgkiln.repo import GITIGNORE, Checkout
+from pkgkiln.repo import AUR, GITIGNORE, LOCAL, OVERRIDES, Checkout, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import hook_runner, hook_runner_tool, require
 
@@ -192,7 +192,7 @@ def run_environment(checkout: Checkout, packages: Sequence[str]) -> int:
     selected = checkout.select(strip_pkgbuild(packages))
     if not packages:
         # Arch Linux's packages in overrides/ keep Arch's style, as with the hook
-        selected = [package for package in selected if not package.startswith("overrides/")]
+        selected = [package for package in selected if kind(package) != OVERRIDES]
     for package in selected:
         for finding in environment_findings(checkout.root / package / "PKGBUILD", f"{package}/PKGBUILD"):
             print(finding, file=sys.stderr)
@@ -214,9 +214,9 @@ def readme_row(srcinfo: Srcinfo, folder: str) -> str:
     those of overrides/ are free text.
     """
     base = srcinfo.pkgbase
-    if folder.startswith("overrides/"):
+    if kind(folder) == OVERRIDES:
         return f"| [{base}](overrides/{base}) | "
-    if folder.startswith("local/"):
+    if kind(folder) == LOCAL:
         return f"| [{base}](local/{base}) | {srcinfo.pkgdesc()} | "
     names = srcinfo.pkgnames()
     first = names[0]
@@ -251,7 +251,7 @@ def run_readme(checkout: Checkout) -> int:
         if row is None:
             print(f"README.md: no row for {folder}, which should start with:\n  {expected}")
             status = 1
-        elif row != expected and ("/" not in folder or not row.startswith(expected)):
+        elif row != expected and (kind(folder) == AUR or not row.startswith(expected)):
             print(f"README.md: the row of {folder} should be (or start with):\n  {expected}\nnot:\n  {row}")
             status = 1
     for base in rows:
@@ -266,7 +266,7 @@ def run_maintainers(checkout: Checkout, packages: Sequence[str], aur: bool, as_j
 
     The packages of overrides/ keep Arch Linux's lines, so they're left out.
     """
-    folders = [p for p in checkout.select(strip_pkgbuild(packages)) if not p.startswith("overrides/")]
+    folders = [p for p in checkout.select(strip_pkgbuild(packages)) if kind(p) != OVERRIDES]
     if not folders:
         return 0
     if not aur:
@@ -301,7 +301,7 @@ def run_pkgrel(checkout: Checkout, packages: Sequence[str]) -> int:
     status = 0
     names = [re.sub(r"/(\.SRCINFO|PKGBUILD)$", "", path) for path in packages]
     for package in checkout.select(list(dict.fromkeys(names))):
-        if package.startswith(("local/", "overrides/")):
+        if kind(package) != AUR:
             continue
         if problem := pkgrel_problem(Srcinfo.load(checkout.root / package)):
             print(f"{package}: {problem}", file=sys.stderr)
@@ -355,7 +355,7 @@ def run_sync(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int:
 
     wanted: list[tuple[Path, str]] = []
     for package in checkout.select(packages):
-        if package.startswith("overrides/") and not (root / package / ".pre-commit-config.yaml").exists():
+        if kind(package) == OVERRIDES and not (root / package / ".pre-commit-config.yaml").exists():
             continue
         wanted += [(root / package / name, content(template / name)) for name in TEMPLATE_FILES]
     wanted += [
@@ -430,7 +430,7 @@ def run_check(checkout: Checkout, packages: Sequence[str], manual: bool) -> int:
     status |= run_sync(checkout, selected, dry_run=True)
     status |= keys.run_keys(checkout, selected, fetch=False)
     status |= run_gitignore(checkout, selected)
-    ours = [p for p in selected if not p.startswith("overrides/")]
+    ours = [p for p in selected if kind(p) != OVERRIDES]
     if ours:
         status |= run_quoting(checkout, ours)
         status |= run_environment(checkout, ours)
