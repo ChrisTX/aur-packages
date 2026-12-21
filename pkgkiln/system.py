@@ -44,13 +44,13 @@ def sudo() -> list[str]:
     return (os.environ.get("AUR_PACMAN_AUTH") or "sudo").split()
 
 
-def as_build_user(command: list[str]) -> list[str]:
-    """A command as the build user, as it is when that's who runs it."""
+def as_build_user(command: list[str], cwd: Path = BUILD_HOME) -> list[str]:
+    """A command as the build user, in cwd (its home), as it is when that's who runs it."""
     if running_as_build_user():
         return command
     # In its home: sudo keeps the folder it's run from, which the build user can't enter as a rule
     # (a checkout in someone's home), and git, for one, won't start there
-    return [*sudo(), "-u", BUILD_USER, "--", "env", f"--chdir={BUILD_HOME}", *command]
+    return [*sudo(), "-u", BUILD_USER, "--", "env", f"--chdir={cwd}", *command]
 
 
 def git(clone: Path, *arguments: str) -> list[str]:

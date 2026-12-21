@@ -903,7 +903,10 @@ def build_as_build_user(
     command += ["-K"] if build.fetch_keys else []
     command += [argument for folder in planned for argument in ("--planned", folder)]
     command += list(names)
-    return subprocess.run(system_side.as_build_user(command), cwd=registry, check=False).returncode
+    # In the clone, which the launcher takes for the checkout to work on
+    return subprocess.run(
+        system_side.as_build_user(command, cwd=registry), cwd=registry, check=False
+    ).returncode
 
 
 def publish_staged(system: SystemRepo, remove: bool) -> int:
