@@ -1,0 +1,5 @@
+# The build user's folders as homes for AppArmor (tunables/home.d, as site.local): the confined
+# tools makepkg runs as the build user may write only below @{HOME} and /tmp, curl among them
+# (/etc/apparmor.d/curl), whose downloads go into its clones of the registries and the AUR. Their
+# owner rules still allow only what the build user owns.
+@{HOMEDIRS}+=/var/lib/pkgkiln/
