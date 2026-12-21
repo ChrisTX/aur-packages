@@ -9,12 +9,11 @@ go.
 
 import re
 import subprocess
-import sys
 import tarfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from aur_packages.build import CONSTRAINT, SystemRepo, satisfies
+from aur_packages.build import CONSTRAINT, satisfies
 
 DEPENDENCIES = ("DEPENDS", "MAKEDEPENDS", "CHECKDEPENDS")
 
@@ -118,24 +117,3 @@ def installed_packages() -> set[str]:
     """The names of the installed packages."""
     result = subprocess.run(["pacman", "-Qq"], capture_output=True, text=True, check=True)
     return set(result.stdout.split())
-
-
-def run_unneeded(remove: bool) -> int:
-    """List the packages of the aurutils repository nothing needs, and with remove, remove them."""
-    system = SystemRepo.find()
-    entries = read_database(system.db)
-    names = unneeded(entries, installed_packages())
-    if not names:
-        print(f"Every package of {system.name} is needed", file=sys.stderr)
-        return 0
-    for name in names:
-        entry = entries[name]
-        print(f"{name} {entry.version}" + (" (debug package)" if entry.debug else ""))
-    if not remove:
-        print(f"aur-packages unneeded --remove removes them from {system.name}", file=sys.stderr)
-        return 0
-    system.remove(names, system.signed())
-    print(
-        f"Removed {len(names)} packages from {system.name}, pacman -Syu syncs its database", file=sys.stderr
-    )
-    return 0

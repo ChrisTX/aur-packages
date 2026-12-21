@@ -26,7 +26,6 @@ from aur_packages import (
     search,
     sync,
     tray,
-    unneeded,
     updates,
     upstream,
 )
@@ -79,7 +78,7 @@ class Command:
     subcommands: tuple[Command, ...] = ()
     hidden: bool = False
     run: Runner | None = None
-    # Arguments after -- belong to another program (sysupgrade's aur sync)
+    # Arguments after -- belong to another program
     passthrough: bool = False
     # The subcommand without one given (overrides: check)
     default: str | None = None
@@ -316,7 +315,7 @@ for _command in (
         "keys/pgp/<fingerprint>.asc like Arch Linux's packaging, and only those (run by the keys "
         "hook), so that its sources can be verified without a keyserver. --fetch adds the missing "
         "ones from a keyserver, through a temporary keyring.\n\n"
-        "build and sysupgrade import the shipped keys before building, and stop with the missing "
+        "build and sync import the shipped keys before building, and stop with the missing "
         "ones (-K fetches them).",
         brief="Check the PGP keys the packages ship, or fetch them",
         options=(Option(("--fetch",), "add the missing keys from a keyserver"),),
@@ -339,15 +338,6 @@ for _command in (
         options=(Option(("--check",), "check the directives of the patches, offline"),),
         arguments="packages",
         run=lambda checkout, args: upstream.run_upstream(checkout, args.arguments, args.check),
-    ),
-    Command(
-        "commits",
-        "",
-        "pins --online, its earlier name",
-        options=(Option(("--update",), "rewrite the stale pins"),),
-        arguments="packages",
-        hidden=True,
-        run=lambda checkout, args: pins.run_online(checkout, args.arguments, args.update),
     ),
     Command(
         "build",
@@ -429,78 +419,11 @@ for _command in (
         run=lambda checkout, args: run_build(checkout, args),
     ),
     Command(
-        "sysupgrade",
-        "[OPTION...] [-- AUR_SYNC_OPTION...]",
-        "aur sync -u with our packages first: the packages of the top level, local/ and overrides/ "
-        "in the aurutils repository with a newer version here, and those of overrides/ and local/ "
-        "newer than the installed package they replace (Arch Linux's, the AUR's), are built and "
-        "added (build --add). Then aur sync -u updates the rest, with the options after --, "
-        "leaving all of ours out.\n\n"
-        "Both sign as build --add does. With -R they delete the files of the versions they replace "
-        "(repo-add -R, aur sync -R), and then every package file the database doesn't list, older "
-        "than it.\n\n"
-        "With --rebuild-all, as aur sync --rebuild-all, all packages of the repository are built "
-        "again: all of ours it has, then the rest, each pkgbase with an aur sync --rebuild of its "
-        "own, after those it depends on, leaving ours out. One that fails doesn't stop the others: "
-        "they are listed at the end, and the same command tries them again, leaving out those "
-        "rebuilt, which it keeps in rebuild-all-REPO of ~/.cache/aur-packages/builds until a run "
-        "rebuilds them all; --ignore after -- leaves a package out, and those the repository has in a "
-        "newer version than the AUR's, built from a changed PKGBUILD, are left out, which a rebuild "
-        "would downgrade (except VCS packages). After a failure, it waits for the "
-        "AUR while it doesn't answer (an outage of the network), then tries again. Ours take their dependencies "
-        "from the repository only with --system-repo then, as its files may be what is broken.",
-        brief="Update the aurutils repository, our packages first",
-        options=(
-            Option(("-S", "--sign"), "sign the packages added"),
-            Option(("--no-sign",), "don't sign the packages added"),
-            Option(
-                ("-R", "--remove"),
-                "delete the files of the versions replaced (repo-add -R, aur sync -R), and those the "
-                "database doesn't list",
-            ),
-            Option(("-K", "--auto-key-retrieve"), "fetch the PGP keys the packages need, like aur sync -K"),
-            Option(
-                ("--rebuild-all",),
-                "build every package of the repository again, ours first, then each of the AUR's on its own",
-            ),
-            Option(("--system-repo",), "take dependencies from the system's aurutils repository"),
-            Option(("--no-system-repo",), "build every dependency from this repository"),
-            Option(("--repo",), "continue in the repo of a failed sysupgrade", "DIR", "dirs"),
-        ),
-        passthrough=True,
-        run=lambda checkout, args: build.run_sysupgrade(
-            checkout,
-            signing(args),
-            args.passthrough,
-            build.Build(
-                fetch_keys=args.auto_key_retrieve, reuse=args.repo or "", system_repo=system_repo(args)
-            ),
-            args.remove,
-            args.rebuild_all,
-        ),
-    ),
-    Command(
-        "unneeded",
-        "[--remove]",
-        "The packages of the system's aurutils repository that nothing needs any more: neither "
-        "installed, nor a dependency of a needed package, to run or to build (depends, makedepends, "
-        "checkdepends, by name or by what it provides), nor of the pkgbase of a needed package: a "
-        "split package's others and its debug package, which every build of it adds again. E.g. the "
-        "dependencies of an uninstalled package, with their debug packages. An installed debug "
-        "package (makepkg's, not one only called like one, e.g. java-debug) keeps only itself.\n\n"
-        "With --remove, they're removed from the repository (pkgkiln's writer, repo-add's lock), signed "
-        "like the database, with their files.",
-        brief="Find the packages of the aurutils repository nothing needs",
-        options=(Option(("--remove",), "remove them from the repository, with their files"),),
-        run=lambda checkout, args: unneeded.run_unneeded(args.remove),
-    ),
-    Command(
         "repo",
         "list|explicit|asdeps|autoremove|publish|use|clean",
         "The explicit packages of the system's aurutils repository, like pacman's install reasons: a "
         "package is explicit when asked for, else only needed by others, and autoremove takes out "
-        "what no explicit package needs, to run or to build, as unneeded does from the installed "
-        "packages. The explicit packages are the repository owner's, in "
+        "what no explicit package needs, to run or to build. The explicit packages are the repository owner's, in "
         "$XDG_STATE_HOME/pkgkiln/repos/<repository>/state.json, outside the repository's folder.\n\n"
         "Run it as the repository's owner. Start with repo explicit --from-installed, which marks "
         "the packages installed on this host; autoremove refuses a repository without explicit "
@@ -589,7 +512,7 @@ for _command in (
                 "clean",
                 "",
                 "Delete the package files and signatures of the repository's folder that its database "
-                "doesn't list, older than the database (as sysupgrade -R does after its builds)",
+                "doesn't list, older than the database",
                 brief="Delete the files the database doesn't list",
                 run=lambda c, a: repos.run_clean(),
             ),
@@ -698,7 +621,7 @@ for _command in (
         "reinstall",
         "[-n]",
         "Reinstall the installed packages that the system's aurutils repository has a newer build "
-        "of at the same version, as sysupgrade --rebuild-all and build --dependants --add leave "
+        "of at the same version, as a rebuild (build --dependants --add, a VCS package's) leaves "
         "them: pacman only upgrades to a newer version, and keeps the old builds otherwise. It runs "
         "pacman -Syu with them as targets (as root, like aurutils: $AUR_PACMAN_AUTH, else sudo), "
         "which reinstalls a target at the same version and upgrades the rest with it, so nothing is "
@@ -1060,10 +983,8 @@ GROUPS = (
         (
             "build",
             "sync",
-            "sysupgrade",
             "reinstall",
             "repo",
-            "unneeded",
             "aur-status",
             "search",
             "info",

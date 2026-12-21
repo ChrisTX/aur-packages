@@ -4,7 +4,7 @@ Each package ships the keys it lists, as keys/pgp/<fingerprint>.asc like Arch Li
 (export-pkgbuild-keys), so that its sources can be verified without a keyserver, also once a key is
 no longer available there. keys checks that (the hook), keys --fetch adds the missing ones.
 
-Before building, build and sysupgrade check that the keyring makepkg will use has every key the
+Before building, build and sync check that the keyring makepkg will use has every key the
 packages need: they import the keys this repository ships, and stop with the missing ones, or with
 -K (--auto-key-retrieve) fetch those from a keyserver, like aur sync -K. Chroot builds use the
 keyring of aur sync -K ($AUR_SYNC_GNUPGHOME), which aur build passes to makepkg; the builder's own

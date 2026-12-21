@@ -1,6 +1,6 @@
 """Reinstall what a rebuild changed without a new version: installed packages whose package in the
-system's aurutils repository has the same version but a newer build date, as sysupgrade
---rebuild-all and build --dependants --add leave them. pacman only upgrades to a newer version, so it
+system's aurutils repository has the same version but a newer build date, as a rebuild (build
+--dependants --add, a VCS package's) leaves them. pacman only upgrades to a newer version, so it
 keeps the old builds otherwise.
 
 pacman -Syu with them as targets reinstalls them, as it reinstalls every target it's given at the

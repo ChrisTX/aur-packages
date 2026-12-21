@@ -251,6 +251,13 @@ def run_sync(
         return 1
     for name in result.gone:
         print(f"warning: {name}: in no registry any more (aur-status, repo autoremove)", file=sys.stderr)
+    # Ours that are there to replace a package but wouldn't, or are in the wrong folder for it
+    try:
+        problems = build.misplaced(checkout)
+    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
+        problems = [f"couldn't compare local/ and overrides/ with what they replace: {error}"]
+    for problem in problems:
+        print(f"warning: {problem}", file=sys.stderr)
     if vcs_record:
         for moved in result.moved.values():
             state.vcs[moved.base] = {moved.source.key: moved.remote}

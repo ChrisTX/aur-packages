@@ -1,8 +1,8 @@
-"""Building packages with their dependencies from this repository, in clean chroots (aurutils).
+"""Building packages with their dependencies from this repository, in clean chroots (devtools, chroot.py).
 
 Builds go into a private throwaway repository, from which each build resolves the packages built
 before it, so they don't touch the system's aurutils repository; build --add adds them to that one at
-the end, and sysupgrade does that for our packages before aur sync -u updates the rest.
+the end, and sync does that for what it plans, ours and the AUR's alike.
 """
 
 import json
@@ -10,7 +10,6 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import sys
 import tarfile
@@ -1218,7 +1217,7 @@ def build_all(
     for plugin in enabled:
         plugin.check_build(checkout, build, packages, carch)
     # The dependencies the system's aurutils repository has in their current version come from there
-    # (--system-repo), by default for its own packages (--add, sysupgrade)
+    # (--system-repo), by default for its own packages (--add, sync)
     if build.system_repo and (build.method == "local" or build.target):
         raise BuildError("--system-repo needs a chroot build for x86_64")
     if build.system_repo is None:
@@ -1500,36 +1499,6 @@ def newer(version: str, than: str) -> bool:
     )
 
 
-def upgrades(
-    checkout: Checkout, in_repo: dict[str, str], installed: dict[str, str], rebuild: bool = False
-) -> tuple[list[str], list[str]]:
-    """The folders sysupgrade builds, and the names of all our packages, which aur sync leaves out.
-
-    Ours with a newer version here than the aurutils repository has (with rebuild, every one the
-    repository has); and one of overrides/ or local/ with a newer version than the installed package
-    it replaces, which isn't in the repository yet: an override replaces Arch Linux's package, a
-    package of local/ the AUR's (a rework of it), which sysupgrade would never build otherwise.
-    """
-    selected, ignore = [], []
-    for folder in checkout.package_dirs():
-        srcinfo = Srcinfo.load(checkout.root / folder)
-        names = list(srcinfo.packages)  # every pkgname, also one named -debug
-        ignore += names
-        version = srcinfo.version()
-        for name in names:
-            if name in in_repo:
-                current, where = in_repo[name], "repository"
-            elif folder.startswith(OUTSIDE_AUR_PREFIXES) and name in installed:
-                current, where = installed[name], "installed"
-            else:
-                continue
-            if (rebuild and where == "repository") or newer(version, current):
-                print(f"{folder}: {current} ({where}) -> {version}", file=sys.stderr)
-                selected.append(folder)
-                break
-    return selected, ignore
-
-
 def misplaced(
     checkout: Checkout,
     arch: Callable[[str], tuple[str, str] | None] = overrides.arch_version,
@@ -1576,244 +1545,6 @@ def misplaced(
     return found
 
 
-def run_sysupgrade(
-    checkout: Checkout,
-    sign: bool | None,
-    sync_options: Sequence[str],
-    settings: Build | None = None,
-    remove: bool = False,
-    rebuild: bool = False,
-) -> int:
-    """aur sync -u with our packages first, or with rebuild aur sync --rebuild-all.
-
-    Ours (top level, local/, overrides/) that are in the aurutils repository with a newer version here,
-    and overrides newer than the installed package they replace, are built and added (build --add),
-    then aur sync -u updates the rest, leaving all of ours out, which it would replace with the AUR's;
-    both sign as build --add decides, and with remove delete the files of the versions they
-    replace (repo-add -R, aur sync -R), and then all package files the database doesn't list.
-
-    With rebuild, all of ours the repository has are built, and then the rest, each pkgbase with an
-    aur sync --rebuild of its own (rebuild_aur), dependencies first: not aur sync --rebuild-all, which
-    stops at the first package that fails, and checks the dependencies of the AUR's versions of ours.
-    Ours take their dependencies from the repository only with --system-repo then, as its files may
-    be what is broken.
-    """
-    require("sysupgrade", [("aur", "aurutils")])
-    system = SystemRepo.find()
-    signing = system.signing(sign)
-    listed = subprocess.run(
-        ["aur", "repo", "--database", system.name, "--list"], capture_output=True, text=True, check=True
-    ).stdout
-    in_repo = dict(line.split("\t", 1) for line in listed.splitlines() if "\t" in line)
-    installed = dict(
-        line.split(" ", 1)
-        for line in subprocess.run(
-            ["pacman", "-Q"], capture_output=True, text=True, check=True
-        ).stdout.splitlines()
-        if " " in line
-    )
-    # Ours that are there to replace a package, but wouldn't, or are in the wrong folder for it
-    try:
-        problems = misplaced(checkout)
-    except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
-        problems = [f"couldn't compare local/ and overrides/ with what they replace: {error}"]
-    for problem in problems:
-        print(f"warning: {problem}", file=sys.stderr)
-    selected, ignore = upgrades(checkout, in_repo, installed, rebuild)
-    settings = settings or Build()
-    if rebuild and settings.system_repo is None:
-        settings.system_repo = False
-    if selected:
-        settings.add, settings.signing, settings.remove = True, signing, remove
-        status = run_build(checkout, selected, settings)
-        if status:
-            return status
-    elif rebuild:
-        print(f"None of our packages is in {system.name}", file=sys.stderr)
-    else:
-        print(f"Our packages in {system.name} are up to date", file=sys.stderr)
-    command = ["aur", "sync", "--database", system.name, "--ignore", ",".join(ignore)]
-    targets = []
-    if rebuild:
-        from aur_packages.unneeded import read_database  # here: unneeded imports this module
-
-        progress = builds_dir() / f"rebuild-all-{system.name}"
-        done = set(progress.read_text().split()) if progress.exists() else set()
-        if done:
-            print(
-                f"Leaving out {len(done)} packages an earlier --rebuild-all rebuilt "
-                f"(remove {progress} to rebuild them too)",
-                file=sys.stderr,
-            )
-        entries = read_database(system.db)
-        targets = rebuild_targets(entries, {*ignore, *ignored(sync_options)}, done)
-        ahead = newer_than_aur(entries, targets)
-        if ahead:
-            print(
-                "Leaving out what the repository has in a newer version than the AUR's, which a "
-                "rebuild would downgrade (built from a changed PKGBUILD; local/ is for those): "
-                + ", ".join(f"{name} {version}" for name, version in ahead.items()),
-                file=sys.stderr,
-            )
-            targets = [target for target in targets if target not in ahead]
-        if not targets:
-            progress.unlink(missing_ok=True)
-            print(f"The AUR's packages in {system.name} are rebuilt", file=sys.stderr)
-            if remove:
-                system.remove_unlisted()
-            return 0
-    if settings.fetch_keys:
-        command.append("--auto-key-retrieve")
-    elif not {"-K", "--auto-key-retrieve", "--autokeyretrieve"} & set(sync_options):
-        # Its keys before it builds anything, in the keyring of its makepkg, the builder's own
-        queue = keys.aur_queue(targets, [*command[2:], "--rebuild" if rebuild else "--upgrades"])
-        try:
-            keys.prepare(queue, None, fetch=False)
-        except keys.MissingKeys as error:
-            print(f"{error}\nOr run sysupgrade with -K", file=sys.stderr)
-            return 1
-    command += ["--sign"] if signing else []
-    command += ["--remove"] if remove else []
-    if rebuild:
-        status = rebuild_aur(command, targets, sync_options, progress)
-    else:
-        status = subprocess.run([*command, "--upgrades", *sync_options], check=False).returncode
-    if remove and not status:
-        system.remove_unlisted()
-    return status
-
-
-def ignored(sync_options: Sequence[str]) -> set[str]:
-    """The packages the --ignore options for aur sync name (--ignore A,B, --ignore=A)."""
-    names: set[str] = set()
-    for index, option in enumerate(sync_options):
-        if option == "--ignore" and index + 1 < len(sync_options):
-            names.update(sync_options[index + 1].split(","))
-        elif option.startswith("--ignore="):
-            names.update(option.removeprefix("--ignore=").split(","))
-    return names - {""}
-
-
-def rebuild_targets(entries: dict[str, Any], leave_out: set[str], done: set[str]) -> list[str]:
-    """The pkgbases of the repository for --rebuild-all to build with aur sync, one at a time, each
-    after the others it depends on (to run or to build), so it builds against their new versions.
-
-    Each by a package of it that isn't a debug package, as aur sync takes pkgnames: the pkgbase of a
-    split package needn't be one. Left out: the pkgbases with a package of leave_out (ours, and what
-    --ignore names) or of done (the targets an earlier run rebuilt).
-    """
-    from aur_packages.unneeded import satisfiers  # here: unneeded imports this module
-
-    names: dict[str, str] = {}
-    for name, entry in sorted(entries.items()):
-        if not entry.debug:
-            names.setdefault(entry.base, name)
-    skipped = {entries[name].base for name in leave_out | done if name in entries}
-    bases = sorted(set(names) - skipped)
-    needs = {base: set[str]() for base in bases}
-    for entry in entries.values():
-        if entry.base in needs:
-            for dependency in entry.dependencies:
-                needs[entry.base] |= {entries[d].base for d in satisfiers(dependency, entries)}
-    order: list[str] = []
-    visited: set[str] = set()
-
-    def visit(base: str) -> None:
-        if base in visited or base not in needs:
-            return
-        visited.add(base)  # before its dependencies: a cycle stops here
-        for dependency in sorted(needs[base] - {base}):
-            visit(dependency)
-        order.append(base)
-
-    for base in bases:
-        visit(base)
-    return [names[base] for base in order]
-
-
 # The suffixes of VCS packages, as aur vercmp-devel's: their version comes from pkgver() at the build,
 # so the repository's is newer than the AUR's as a rule, and a rebuild is what updates them
 VCS_SUFFIXES = ("-git", "-hg", "-svn", "-bzr", "-darcs", "-fossil", "-cvs")
-
-
-def newer_than_aur(
-    entries: dict[str, Any],
-    targets: Sequence[str],
-    query: Callable[[str, Sequence[str], str | None], list[dict[str, Any]]] = aur_query,
-) -> dict[str, str]:
-    """The targets whose version in the repository is newer than the AUR's, with that version: built
-    from a PKGBUILD changed here, e.g. upgraded before the AUR, which aur sync --rebuild would
-    replace with the AUR's older one. Not the VCS packages, nor those the AUR doesn't have."""
-    checked = [target for target in targets if not entries[target].base.endswith(VCS_SUFFIXES)]
-    theirs = {result["Name"]: result["Version"] for result in query("info", checked, None)}
-    return {
-        target: entries[target].version
-        for target in checked
-        if target in theirs and newer(entries[target].version, theirs[target])
-    }
-
-
-def aur_answers() -> bool:
-    """Whether the AUR answers aur's queries (its RPC, at $AUR_LOCATION), e.g. not during an outage of
-    the network or its DNS, where every aur sync fails within seconds."""
-    query = ["aur", "query", "--type", "info", "aurutils"]
-    return subprocess.run(query, capture_output=True, check=False).returncode == 0
-
-
-def rebuild_aur(
-    command: Sequence[str],
-    targets: Sequence[str],
-    sync_options: Sequence[str],
-    progress: Path,
-    answers: Callable[[], bool] = aur_answers,
-    sleep: Callable[[float], None] = time.sleep,
-) -> int:
-    """aur sync --rebuild of each target on its own, so one that doesn't build anymore (e.g. against a
-    new library of Arch Linux) doesn't stop the others, as aur build would in one queue. Each one built
-    goes into progress, which a later run leaves out, until a run that builds them all removes it.
-
-    After a target fails, the AUR has to answer before the next one: while it doesn't, the rebuild
-    waits, and tries the target again once it does; after an hour without it, it stops, as every
-    target would fail the same way.
-    """
-    failed = []
-    for number, target in enumerate(targets, 1):
-        retried = False
-        while True:
-            print(f">>> Rebuilding {target} ({number}/{len(targets)}, aur sync --rebuild)", file=sys.stderr)
-            status = subprocess.run([*command, "--rebuild", *sync_options, target], check=False).returncode
-            if status in {130, -signal.SIGINT}:
-                return status
-            if not status or retried or answers():
-                break
-            print("The AUR doesn't answer, waiting for it", file=sys.stderr)
-            for _ in range(60):
-                sleep(60)
-                if answers():
-                    break
-            else:
-                print(
-                    f"The AUR hasn't answered for an hour, stopping before {target}; the same command "
-                    f"goes on from there (rebuilt so far: {progress})",
-                    file=sys.stderr,
-                )
-                return 1
-            retried = True
-        if status:
-            failed.append(target)
-            print(
-                f"aur-packages: {target}: aur sync --rebuild failed with exit code {status}", file=sys.stderr
-            )
-            continue
-        with progress.open("a") as file:
-            file.write(f"{target}\n")
-    if not failed:
-        progress.unlink(missing_ok=True)
-        return 0
-    print(
-        f"Not rebuilt, as aur sync failed: {' '.join(failed)}\n"
-        f"The same command tries them again, leaving out the {len(targets) - len(failed)} rebuilt "
-        f"(listed in {progress}); --ignore leaves a package out",
-        file=sys.stderr,
-    )
-    return 1

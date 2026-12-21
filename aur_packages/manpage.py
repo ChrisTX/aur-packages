@@ -18,9 +18,9 @@ from aur_packages import cli
 # The variables of the environment the commands read, for aur-packages(1)
 ENVIRONMENT = (
     ("AUR_PACKAGES_HOME", "the checkout to work on when run from outside one, see DESCRIPTION"),
-    ("AUR_BUILD_CHROOT", "the folder of the chroots of build and sysupgrade (/var/lib/aur-packages-chroot)"),
+    ("AUR_BUILD_CHROOT", "the folder of the chroots of build and sync (/var/lib/aur-packages-chroot)"),
     ("AUR_PACMAN_AUTH", "what runs commands as root instead of sudo, as for aurutils"),
-    ("GPGKEY", "the key build --add and sysupgrade sign with, else gpg's default key"),
+    ("GPGKEY", "the key build --add and sync sign with, else gpg's default key"),
     ("PAGER", "the pager of the help on a terminal (less, with LESS=FRX unless LESS is set)"),
 )
 
