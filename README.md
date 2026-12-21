@@ -159,7 +159,7 @@ Metamod:Source, SourceMod and their plugins and extensions for Source engine gam
 
 Packages built here for our own use, with `pkgkiln build`, and never published to the AUR.
 
-`local/` has packages of ours that aren't (or aren't yet) ours to publish:
+`packages/local/` has packages of ours that aren't (or aren't yet) ours to publish:
 
 | Package | Description | Why |
 | --- | --- | --- |
@@ -182,7 +182,7 @@ Packages built here for our own use, with `pkgkiln build`, and never published t
 | [termius](packages/local/termius) | Desktop SSH Client | An update of the [AUR package](https://aur.archlinux.org/packages/termius), which is out of date at 9.41.1, to the newest snap, whose files moved to app/ with 10.0 |
 | [tree-sitter-sql](packages/local/tree-sitter-sql) | SQL grammar for tree-sitter | An update of the AUR's [tree-sitter-sql](https://aur.archlinux.org/packages/tree-sitter-sql) and [python-tree-sitter-sql](https://aur.archlinux.org/packages/python-tree-sitter-sql), both orphaned at 0.3.11, as one split package from upstream's release with the generated parser, without npm |
 
-`overrides/` has Arch Linux's packages with changes of ours, as subtrees of Arch's packaging in Arch's style, versioned below Arch's next release (e.g. `12.2-0.1`), which replaces them. `./pkgkiln-dev overrides` says when Arch has caught up and one can go:
+`packages/overrides/` has Arch Linux's packages with changes of ours, as subtrees of Arch's packaging in Arch's style, versioned below Arch's next release (e.g. `12.2-0.1`), which replaces them. `./pkgkiln-dev overrides` says when Arch has caught up and one can go:
 
 | Package | Changes | Until |
 | --- | --- | --- |
@@ -194,7 +194,7 @@ Packages built here for our own use, with `pkgkiln build`, and never published t
 ## Repository layout
 
 - `<package>/`: one AUR package each, added with `git subtree` and published with `./pkgkiln-dev push`, which pushes its `git subtree split` to the AUR. Each one has its own `.editorconfig` and `.pre-commit-config.yaml` (copies of `templates/package`), so its AUR repository can be formatted and checked on its own.
-- `local/<package>/` and `overrides/<package>/`: packages built here but never published to the AUR, see [above](#not-on-the-aur). The overrides keep Arch Linux's style, and only the checks that aren't about style run on them.
+- `packages/local/<package>/` and `packages/overrides/<package>/`: packages built here but never published to the AUR, see [above](#not-on-the-aur). The overrides keep Arch Linux's style, and only the checks that aren't about style run on them.
 - `pkgkiln-dev` and `pkgkiln/`: pkgkiln, which manages the packages (Python): `pkgkiln` builds and installs them into an aurutils repository, `pkgkiln-dev` maintains this repository: pulling and pushing them, update checks and upgrades with each `.nvchecker.toml`, the checks and clean-chroot builds of packages with their dependencies from this repository (`pkgkiln build powershell-full`, also cross-built or under QEMU for `aarch64`, and in Arch Linux 32 for `i686`). It can go on PATH, with completions for bash, zsh, fish and PowerShell (see [CONTRIBUTING.md](CONTRIBUTING.md#pkgkiln-in-your-shell)). See `pkgkiln help` and `./pkgkiln-dev help`.
 - `completions/`: the shell completions of `pkgkiln` and `pkgkiln-dev`.
 - `systemd/`: the user units of the daily update check, whose tray icon is `pkgkiln-dev tray run` (`./pkgkiln-dev tray install`, see [CONTRIBUTING.md](CONTRIBUTING.md#update-check-in-the-tray)).
