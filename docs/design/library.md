@@ -760,8 +760,9 @@ Each step keeps the tests passing and the current commands working:
    `pkgkiln`.
 10. Preparing and publishing: `sync` without a terminal prepares into the staging repository and
     writes its summary; on a terminal it reviews, builds the rest, signs and commits. The timer.
-11. The tray in `pkgkiln`, on the summary, `reinstall` and `aur-status`, with the maintainer's
-    update check of `pkgkiln-dev` when a checkout is configured.
+11. The tray in `pkgkiln`, on `status` (the summary, `reinstall`, the rebuilds due and
+    `aur-status`), with the maintainer's update check of `pkgkiln-dev` when its `tray install` ran.
+    The VCS packages with new commits aren't in `status` yet.
 12. Moving the hosts: the desktop's and the server's repositories to root, their state from the
     aurutils users to `/var/lib/pkgkiln/repos`, the aurutils users and their checkouts retired.
 13. Build groups and providers: the PKGBUILDs' groups as build groups, `powershell-extra` PSES's
