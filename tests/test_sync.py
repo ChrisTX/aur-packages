@@ -161,3 +161,24 @@ def test_upgrade_in_a_worktree_and_its_patch(tmp_path: Path, monkeypatch: pytest
     # The patch applies in the checkout
     subprocess.run(["git", "-C", str(root), "apply", str(patch)], check=True)
     assert "pkgver=2" in (root / "tool" / "PKGBUILD").read_text()
+
+
+def test_added_bases() -> None:
+    def entry(name: str, version: str, builddate: int = 1, base: str = "") -> unneeded.Entry:
+        text = (
+            f"%NAME%\n{name}\n\n%BASE%\n{base or name}\n\n%VERSION%\n{version}\n\n%BUILDDATE%\n{builddate}\n"
+        )
+        return unneeded.parse_desc(text)
+
+    before = {e.name: e for e in (entry("same", "1-1"), entry("old", "1-1"), entry("vcs-git", "1.r1-1"))}
+    after = {
+        e.name: e
+        for e in (
+            entry("same", "1-1"),
+            entry("old", "2-1"),
+            # a VCS package built again at the same pkgver
+            entry("vcs-git", "1.r1-1", builddate=2),
+            entry("new-lib", "1-1", base="new"),
+        )
+    }
+    assert sync.added_bases(before, after) == {"old", "vcs-git", "new"}

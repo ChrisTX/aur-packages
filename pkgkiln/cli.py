@@ -619,9 +619,11 @@ for _command in (
         "packages whose remote has moved on, and what they need that the repository lacks, in build "
         "order. The AUR's are fetched and reviewed first, all of them before anything is built, "
         "each a decision (approve, skip, by commit, quit), showing only what changed since the "
-        "reviewed commit; one skipped is left out with what needs it. Then the approved commits are "
-        "built in clean chroots and added, and the reviews and VCS revisions recorded in the "
-        "repository's state.\n\n"
+        "reviewed commit; one skipped is left out with what needs it. The reviews are recorded in the "
+        "repository's state as they're given, as they approve the AUR's commits, whether those build "
+        "or not. Then the approved commits are built in clean chroots and added, and the VCS "
+        "revisions of what was added recorded, also when another package fails; --repo continues "
+        "in the repository of a run that failed.\n\n"
         "Without a terminal, what isn't reviewed at its current commit is left out. -n shows the "
         "plan only; --no-review approves without asking, for a run you vouch for; --vcs-record "
         "records the remotes' revisions of the VCS packages without building, for a repository whose "
@@ -640,6 +642,7 @@ for _command in (
             Option(("--no-sign",), "don't sign the packages added"),
             Option(("-R", "--remove"), "delete the files of the versions replaced"),
             Option(("-K", "--auto-key-retrieve"), "fetch missing PGP keys from a keyserver"),
+            Option(("--repo",), "continue in the repo of a run that failed", "DIR", "dirs"),
         ),
         arguments="packages",
         run=lambda c, a: sync.run_sync(
@@ -650,6 +653,7 @@ for _command in (
                 signing=signing(a),
                 remove=a.remove,
                 fetch_keys=a.auto_key_retrieve,
+                reuse=a.repo or "",
             ),
             a.no_review,
             a.vcs_record,

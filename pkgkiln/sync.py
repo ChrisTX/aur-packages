@@ -5,8 +5,10 @@ The packages of the repository (or those named, which become explicit) that a re
 newer version, the VCS packages whose remote has moved on, and what the resolver adds that the
 repository lacks, in one queue in build order: ours and the AUR's alike. The AUR's are fetched and
 reviewed first, all of them before anything is built; one turned down is left out with what needs
-it. Then the reviewed commits are checked out and everything is built and added, and the reviews and
-VCS revisions are recorded in the repository's state.
+it. The reviews are recorded in the repository's state as they're given: they approve what the AUR's
+repository has, whether the build then succeeds or not. Then the reviewed commits are checked out and
+everything is built and added, and the VCS revisions of what was added are recorded, also when
+another package fails.
 """
 
 import os
@@ -39,6 +41,17 @@ class SyncPlan:
 
     def representative(self, base: str) -> Candidate:
         return next(c for c in self.packages.values() if c.base == base)
+
+
+def added_bases(before: dict[str, Entry], after: dict[str, Entry]) -> set[str]:
+    """The pkgbases a build added to the repository: a package new or in another version, or the
+    same version built again (a VCS package's rebuild at an unchanged pkgver)."""
+    return {
+        entry.base
+        for name, entry in after.items()
+        if name not in before
+        or (entry.version, entry.builddate) != (before[name].version, before[name].builddate)
+    }
 
 
 def repository_names(entries: dict[str, Entry]) -> list[str]:
@@ -299,6 +312,16 @@ def run_sync(
             print("Quit before building anything", file=sys.stderr)
             return 1
         approved.update(decided)
+    # Recorded now: the reviews approve the AUR's commits, not that they build
+    newly = {
+        base: commit
+        for base, commit in approved.items()
+        if state.reviewed.get(base, {}).get("commit") != commit
+    }
+    for base, commit in newly.items():
+        state.reviewed[base] = {"commit": commit, "maintainers": maintainers(result.representative(base))}
+    if newly:
+        state.save()
     left_out = without(result, {base for base in aur_bases if base not in approved})
     queue = [base for base in result.order if base not in left_out]
     for base in result.order:
@@ -329,14 +352,13 @@ def run_sync(
                     file=sys.stderr,
                 )
         remove_worktree(checkout, worktree.root)
-    if status == 0:
-        for base in queue:
-            candidate = result.representative(base)
-            if candidate.folder is None:
-                state.reviewed[base] = {"commit": approved[base], "maintainers": maintainers(candidate)}
-            if base in result.moved:
-                moved = result.moved[base]
-                state.vcs[base] = {moved.source.key: moved.remote}
-        state.mark_explicit(requested)
-        state.save()
+    # What the build added, also when another package failed: the VCS revisions it was built from,
+    # and the packages asked for that are there now
+    after = read_database(system.db)
+    for base in added_bases(entries, after) & set(queue):
+        if base in result.moved:
+            moved = result.moved[base]
+            state.vcs[base] = {moved.source.key: moved.remote}
+    state.mark_explicit([name for name in requested if name in after])
+    state.save()
     return status
