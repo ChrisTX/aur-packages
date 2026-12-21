@@ -1,6 +1,7 @@
 """The PGP keys the packages ship and need, offline, with temporary keyrings."""
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -64,8 +65,11 @@ def test_run_keys(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> Non
 
 def test_prepare_imports_the_shipped_keys(checkout: Checkout, tmp_path: Path) -> None:
     home = tmp_path / "keyring"
-    keys.prepare([checkout.root / "good"], home, fetch=False)
-    assert keys.has(home, KEY)
+    try:
+        keys.prepare([checkout.root / "good"], home, fetch=False)
+        assert keys.has(home, KEY)
+    finally:
+        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
 
 
 def test_prepare_stops_with_the_missing_keys(checkout: Checkout, tmp_path: Path) -> None:

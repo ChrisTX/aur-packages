@@ -1,0 +1,130 @@
+"""The repository's key and its signers, with throwaway keyrings: repo init, signers, export,
+checking the packages' signatures, and the keyring helpers."""
+
+import subprocess
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+from pkgkiln import build, commit, repodb, repokeys, repos, signing
+from pkgkiln.repostate import RepoState
+from tests.test_repodb import package_file
+
+
+@pytest.fixture
+def homes(tmp_path: Path) -> Iterator[Path]:
+    """A folder for keyrings, whose gpg agents are stopped afterwards."""
+    folder = tmp_path / "keyrings"
+    folder.mkdir()
+    yield folder
+    for home in folder.iterdir():
+        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
+
+
+@pytest.fixture
+def person(homes: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The person running pkgkiln, with a key of their own in their (throwaway) keyring."""
+    monkeypatch.delenv("GPGKEY", raising=False)
+    home = homes / "person"
+    fingerprint = repokeys.generate(home, "Alice <alice@example.org>")
+    monkeypatch.setenv("GNUPGHOME", str(home))
+    return fingerprint
+
+
+@pytest.fixture
+def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, homes: Path) -> Iterator[build.SystemRepo]:
+    """An unsigned repository with one package, its state in a temporary folder."""
+    root = tmp_path / "repo"
+    root.mkdir()
+    database = repodb.Database.load(root / "aur.db.tar.zst")
+    database.add(repodb.from_file(package_file(root, "old", "1-1")))
+    with repodb.locked(database.path):
+        database.write()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    system = build.SystemRepo("aur", root, root / "aur.db.tar.zst")
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
+    yield system
+    subprocess.run(
+        ["gpgconf", "--homedir", str(RepoState.load("aur").keyring), "--kill", "gpg-agent"], check=False
+    )
+
+
+def test_helpers(homes: Path) -> None:
+    repo, alice, client = homes / "repo", homes / "alice", homes / "client"
+    key = repokeys.generate(repo, "aur repository (pkgkiln)")
+    signer = repokeys.generate(alice, "Alice <alice@example.org>")
+    assert repokeys.import_key(repo, repokeys.export(alice, [signer])) == [signer]
+    repokeys.certify(repo, key, signer)
+    package = homes / "x-1-1-any.pkg.tar.zst"
+    package.write_bytes(b"package")
+    repokeys.sign(alice, signer, package)
+    assert repokeys.signer_of(repo, package) == signer
+    package.write_bytes(b"tampered")
+    assert repokeys.signer_of(repo, package) is None
+    # A client checks the signer by the repository's fingerprint alone
+    assert sorted(repokeys.import_key(client, repokeys.export(repo, [key, signer]))) == sorted([key, signer])
+    assert repokeys.certified_by(client, key, signer)
+    assert not repokeys.certified_by(client, signer, key)
+
+
+def test_init_signs_the_database_and_exports_the_keys(system: build.SystemRepo, person: str) -> None:
+    assert repos.run_init("") == 0
+    state = RepoState.load("aur")
+    assert state.key and state.signers == [person]
+    # The database is signed by the repository's key right away
+    assert repokeys.signer_of(state.keyring, system.db) == state.key
+    # The public keys, readable by everyone, with the signer certified by the repository's key
+    assert oct(state.public_keys.stat().st_mode & 0o777) == "0o644"
+    assert repokeys.certified_by(state.keyring, state.key, person)
+
+
+def test_packages_need_a_signer(system: build.SystemRepo, person: str, homes: Path, tmp_path: Path) -> None:
+    assert repos.run_init("") == 0
+    state = RepoState.load("aur")
+    built = tmp_path / "built"
+    built.mkdir()
+    # Signed by the person, a signer: added, and the database signed by the repository's key
+    good = package_file(built, "good", "1-1")
+    system.add([good], signing=True)
+    assert "good" in repodb.Database.load(system.db).packages
+    assert repokeys.signer_of(state.keyring, system.db) == state.key
+    # Signed by someone else: refused, and its copies taken out of the repository's folder again
+    stranger = repokeys.generate(homes / "stranger", "Mallory <mallory@example.org>")
+    bad = package_file(built, "bad", "1-1")
+    repokeys.sign(homes / "stranger", stranger, bad)
+    with pytest.raises(build.BuildError, match="isn't signed by a signer"):
+        commit.commit(commit.Change("aur", add=[bad]), system)
+    assert not (system.root / bad.name).exists()
+    assert "bad" not in repodb.Database.load(system.db).packages
+
+
+def test_signers_add_remove_export(
+    system: build.SystemRepo, person: str, homes: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert repos.run_init("") == 0
+    other = repokeys.generate(homes / "person", "Bob <bob@example.org>")
+    assert repos.run_signers("add", [other]) == 0
+    state = RepoState.load("aur")
+    assert state.signers == [person, other]
+    assert repokeys.certified_by(state.keyring, state.key, other)
+    exported = tmp_path / "aur.asc"
+    assert repos.run_signers("export", [str(exported)]) == 0
+    client = homes / "client"
+    assert sorted(repokeys.import_key(client, exported.read_text())) == sorted([state.key, person, other])
+    assert repos.run_signers("remove", [other]) == 0
+    assert RepoState.load("aur").signers == [person]
+    capsys.readouterr()
+    assert repos.run_signers("list", []) == 0
+    assert capsys.readouterr().out == f"key {state.key}\nsigner {person}\n"
+
+
+def test_export_without_a_key(system: build.SystemRepo, capsys: pytest.CaptureFixture[str]) -> None:
+    assert repos.run_signers("export", []) == 1
+    assert "repo init" in capsys.readouterr().err
+
+
+def test_fingerprint_of_the_person(person: str) -> None:
+    assert signing.fingerprint() == person
+    assert signing.fingerprint("alice@example.org") == person
+    assert signing.fingerprint("nobody@example.org") == ""

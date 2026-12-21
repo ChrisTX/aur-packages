@@ -7,6 +7,7 @@ database writer of repodb under repo-add's lock, signed like the database.
 """
 
 import re
+import socket
 import subprocess
 import sys
 import tempfile
@@ -15,7 +16,7 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import commit, keys, signing
+from pkgkiln import commit, repokeys, signing
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root
 from pkgkiln.repostate import RepoState
 from pkgkiln.unneeded import installed_packages, read_database
@@ -172,39 +173,146 @@ def web_snippet(server: str, name: str, url: str, root: Path) -> str:
     )
 
 
+def run_init(user_id: str) -> int:
+    """Give the repository a key of its own, which signs its database from now on, and make the person
+    running it its first signer, with their own key."""
+    system = SystemRepo.find()
+    state = RepoState.load(system.name)
+    own = signing.fingerprint()
+    if not own:
+        print(
+            "Your keyring has no secret key to sign packages with: create one, or set GPGKEY", file=sys.stderr
+        )
+        return 1
+    change = commit.Change(
+        system.name,
+        create_key=user_id or f"{system.name} repository (pkgkiln) on {socket.gethostname()}",
+        signers_add={own: signing.public_key(own)} if own not in state.signers else {},
+    )
+    try:
+        commit.commit(change, system)
+    except (BuildError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    state = RepoState.load(system.name)
+    print(
+        f"{system.name} has the key {state.key or '(signed by root through sudo)'}, which signs its "
+        f"database; signers: {' '.join(state.signers) or own}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def run_signers(action: str, fingerprints: Sequence[str]) -> int:
+    """List, add or remove the people whose packages the repository takes: their keys, from the
+    keyring of the person running it, certified by the repository's key."""
+    system = SystemRepo.find()
+    state = RepoState.load(system.name)
+    if action == "list":
+        print(f"key {state.key or '(none: repo init)'}")
+        for fingerprint in state.signers:
+            print(f"signer {fingerprint}")
+        return 0
+    if action == "export":
+        if not state.key or not state.public_keys.is_file():
+            print(f"{system.name} has no key of its own yet: repo init", file=sys.stderr)
+            return 1
+        exported = state.public_keys.read_text()
+        if fingerprints:
+            Path(fingerprints[0]).write_text(exported)
+            print(
+                f"Wrote the keys of {system.name} to {fingerprints[0]}: its own, {state.key}, and "
+                f"{len(state.signers)} signers'",
+                file=sys.stderr,
+            )
+        else:
+            sys.stdout.write(exported)
+        return 0
+    if action == "add":
+        chosen = (
+            [signing.fingerprint(given) for given in fingerprints]
+            if fingerprints
+            else [signing.fingerprint()]
+        )
+        if not all(chosen):
+            print(
+                "Not a key of your keyring with a secret key: gpg --list-secret-keys lists them",
+                file=sys.stderr,
+            )
+            return 1
+        change = commit.Change(
+            system.name, signers_add={fingerprint: signing.public_key(fingerprint) for fingerprint in chosen}
+        )
+    else:
+        wanted = [given.replace(" ", "").upper() for given in fingerprints]
+        unknown = [fingerprint for fingerprint in wanted if fingerprint not in state.signers]
+        if not wanted or unknown:
+            print(f"Not a signer of {system.name}: {' '.join(unknown) or '(none given)'}", file=sys.stderr)
+            return 1
+        signed_by = signers_of_packages(system, state, set(wanted))
+        change = commit.Change(system.name, signers_remove=wanted)
+        if signed_by:
+            print(
+                f"Signed by them, valid until rebuilt (build --add): {' '.join(sorted(signed_by))}",
+                file=sys.stderr,
+            )
+    try:
+        commit.commit(change, system)
+    except (BuildError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    print(
+        f"Signers of {system.name}: {' '.join(RepoState.load(system.name).signers) or 'none'}",
+        file=sys.stderr,
+    )
+    return 0
+
+
+def signers_of_packages(system: SystemRepo, state: RepoState, fingerprints: set[str]) -> list[str]:
+    """The packages of the repository signed by one of the keys."""
+    found = []
+    for name, entry in read_database(system.db).items():
+        path = system.root / entry.filename
+        signed = path.is_file() and Path(f"{path}.sig").is_file()
+        if signed and repokeys.signer_of(state.keyring, path) in fingerprints:
+            found.append(name)
+    return found
+
+
 def run_publish(url: str, grace: float | None, web: str | None, install: bool) -> int:
-    """Serve the repository to other machines: record its URL and grace period, write its public key
-    and the pacman.conf section next to its database, and with web the snippet of a web server."""
+    """Serve the repository to other machines: record its URL and grace period, write the public keys
+    its clients need and the pacman.conf section next to its database, and with web the snippet of a
+    web server."""
     system = SystemRepo.find()
     if not url.startswith(("https://", "http://")):
         print(f"Not an HTTP(S) URL: {url}", file=sys.stderr)
         return 2
     url = url.rstrip("/")
     state = RepoState.load(system.name)
-    state.publish = {"url": url, "grace": grace if grace is not None else state.publish.get("grace", 24)}
-    state.save()
-    (system.root / f"{system.name}.conf").write_text(pacman_section(system.name, url))
-    if system.signed():
-        key = signing.key()
-        exported = subprocess.run(
-            ["gpg", "--export", "--armor", *([key] if key else [])],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-        if not exported.strip():
+    settings = {"url": url, "grace": grace if grace is not None else state.publish.get("grace", 24)}
+    # A repository without a key of its own is signed with the person's, as before repo init
+    public = ""
+    if not state.key and system.signed():
+        own = signing.fingerprint()
+        public = signing.public_key(own) if own else ""
+        if not public.strip():
             print("gpg exported no public key for the signing key", file=sys.stderr)
             return 1
-        (system.root / f"{system.name}.asc").write_text(exported)
-    else:
+    try:
+        commit.commit(commit.Change(system.name, publish=settings, public_key=public), system)
+    except (BuildError, RuntimeError) as error:
+        print(error, file=sys.stderr)
+        return 1
+    if not state.key and not system.signed():
         print(
-            f"{system.name} isn't signed: its clients can't verify it, sign it with build --add --sign",
+            f"{system.name} isn't signed: its clients can't verify it, repo init gives it a key",
             file=sys.stderr,
         )
+    signed = bool(state.key) or system.signed()
     print(
-        f"{system.name} is served at {url}, files of removed packages go {state.publish['grace']}h "
+        f"{system.name} is served at {url}, files of removed packages go {settings['grace']}h "
         f"after (repo clean); next to its database: {system.name}.conf"
-        + (f" and {system.name}.asc" if system.signed() else ""),
+        + (f" and {system.name}.asc" if signed else ""),
         file=sys.stderr,
     )
     if web:
@@ -236,22 +344,36 @@ def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
     except (OSError, ValueError) as error:
         print(f"Couldn't fetch {url}/{name}.asc: {error}", file=sys.stderr)
         return 1
-    with tempfile.NamedTemporaryFile("w", suffix=".asc", prefix="pkgkiln-") as key_file:
-        key_file.write(armoured)
-        key_file.flush()
-        found = keys.file_fingerprints(Path(key_file.name))
-    if wanted not in found:
-        print(f"{url}/{name}.asc is the key {', '.join(found) or 'of nobody'}, not {wanted}", file=sys.stderr)
-        return 1
+    # The repository's key, and the signers' keys it certified; others aren't trusted
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-keys-") as home:
+        found = repokeys.import_key(Path(home), armoured)
+        if wanted not in found:
+            print(
+                f"{url}/{name}.asc is the key {', '.join(found) or 'of nobody'}, not {wanted}",
+                file=sys.stderr,
+            )
+            return 1
+        signers = [
+            other for other in found if other != wanted and repokeys.certified_by(Path(home), wanted, other)
+        ]
+        for other in sorted(set(found) - {wanted, *signers}):
+            print(f"Leaving out {other}: {wanted} didn't certify it", file=sys.stderr)
+        trusted = [wanted, *signers]
+        # Only those go into pacman's keyring
+        armoured = repokeys.export(Path(home), trusted)
+        subprocess.run(["gpgconf", "--homedir", home, "--kill", "gpg-agent"], check=False)
     include = Path(f"/etc/pacman.d/pkgkiln-{name}.conf")
     if dry_run:
-        print(f"Would add and locally sign {wanted}, and write {include}:\n{pacman_section(name, url)}")
+        print(
+            f"Would add and locally sign {' '.join(trusted)}, and write {include}:\n{pacman_section(name, url)}"
+        )
         return 0
     with tempfile.NamedTemporaryFile("w", suffix=".asc", prefix="pkgkiln-") as key_file:
         key_file.write(armoured)
         key_file.flush()
         as_root(["pacman-key", "--add", key_file.name])
-    as_root(["pacman-key", "--lsign-key", wanted])
+    for key in trusted:
+        as_root(["pacman-key", "--lsign-key", key])
     install_as_root(pacman_section(name, url), include)
     if f"Include = {include}" not in Path("/etc/pacman.conf").read_text():
         print(

@@ -47,6 +47,10 @@ class RepoState:
     publish: dict[str, Any] = field(default_factory=dict)
     # The files the database stopped listing, with when, for the grace period
     unlisted: dict[str, float] = field(default_factory=dict)
+    # The fingerprint of the repository's own key, which signs the database (repo init)
+    key: str = ""
+    # The fingerprints of the people whose packages it takes (repo signers)
+    signers: list[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, repository: str) -> RepoState:
@@ -62,6 +66,8 @@ class RepoState:
             vcs={base: dict(sources) for base, sources in data.get("vcs", {}).items()},
             publish=dict(data.get("publish", {})),
             unlisted={name: float(when) for name, when in data.get("unlisted", {}).items()},
+            key=str(data.get("key", "")),
+            signers=list(data.get("signers", [])),
         )
 
     @property
@@ -78,10 +84,22 @@ class RepoState:
             "vcs": self.vcs,
             "publish": self.publish,
             "unlisted": self.unlisted,
+            "key": self.key,
+            "signers": self.signers,
         }
         with tempfile.NamedTemporaryFile("w", dir=self.path.parent, prefix=".state.", delete=False) as file:
             file.write(json.dumps(data, indent=2, sort_keys=True) + "\n")
         os.replace(file.name, self.path)
+
+    @property
+    def keyring(self) -> Path:
+        """The repository's keyring: its own key and its signers' public keys (repokeys)."""
+        return self.path.parent / "keyring"
+
+    @property
+    def public_keys(self) -> Path:
+        """The public keys its clients need, readable by everyone (repo signers export)."""
+        return self.path.parent / "keys.asc"
 
     @property
     def published(self) -> bool:

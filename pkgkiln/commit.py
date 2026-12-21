@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import repodb
+from pkgkiln import repodb, repokeys
 from pkgkiln import signing as signing_module
 from pkgkiln.build import PACKAGE_FILE, BuildError, SystemRepo, package_files, repo_filenames
 from pkgkiln.repostate import RepoState
@@ -54,6 +54,15 @@ class Change:
     forget_missing: bool = False
     # Who made the change, recorded with the reviews
     by: str = ""
+    # Generate the repository's key with this user ID, if it has none yet (repo init)
+    create_key: str = ""
+    # Signers to add, by fingerprint, with their armoured public keys, and to remove (repo signers)
+    signers_add: dict[str, str] = field(default_factory=dict)
+    signers_remove: list[str] = field(default_factory=list)
+    # Serve the repository (repo publish): its URL and grace period
+    publish: dict[str, Any] = field(default_factory=dict)
+    # The armoured key a repository without a key of its own is signed with, for repo publish
+    public_key: str = ""
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -68,6 +77,11 @@ class Change:
             "dependency": self.dependency,
             "forget_missing": self.forget_missing,
             "by": self.by,
+            "create_key": self.create_key,
+            "signers_add": self.signers_add,
+            "signers_remove": self.signers_remove,
+            "publish": self.publish,
+            "public_key": self.public_key,
         }
 
     @classmethod
@@ -84,6 +98,11 @@ class Change:
             dependency=list(data.get("dependency", [])),
             forget_missing=bool(data.get("forget_missing", False)),
             by=str(data.get("by", "")),
+            create_key=str(data.get("create_key", "")),
+            signers_add={str(key): str(text) for key, text in data.get("signers_add", {}).items()},
+            signers_remove=list(data.get("signers_remove", [])),
+            publish=dict(data.get("publish", {})),
+            public_key=str(data.get("public_key", "")),
         )
 
 
@@ -101,16 +120,69 @@ def person() -> str:
     return os.environ.get("SUDO_USER") or getpass.getuser()
 
 
-def database_signer(system: SystemRepo) -> Callable[[Path], None] | None:
-    """What signs the database: none for an unsigned one; in-process, the person's key, as today."""
+def database_signer(system: SystemRepo, state: RepoState) -> Callable[[Path], None] | None:
+    """What signs the database: the repository's key once it has one (repo init); else, as before
+    the repositories had keys of their own, the person's key in-process, nothing for an unsigned
+    one."""
+    if state.key:
+        return lambda path: repokeys.sign(state.keyring, state.key, path)
     if not system.signed():
         return None
     if os.geteuid() == 0:
         raise BuildError(
-            f"The database of {system.name} is signed: signing it as root needs the repository's own "
-            "key, which isn't there yet (docs/design/library.md, step 9b)"
+            f"The database of {system.name} is signed, but the repository has no key of its own to sign "
+            "it with as root: repo init gives it one"
         )
     return signing_module.sign
+
+
+def update_keys(change: Change, system: SystemRepo, state: RepoState) -> None:
+    """The repository's key and its signers: generated, imported and certified, or removed."""
+    if change.create_key and not state.key:
+        state.key = repokeys.generate(state.keyring, change.create_key)
+    for fingerprint, armoured in change.signers_add.items():
+        if fingerprint not in repokeys.import_key(state.keyring, armoured):
+            raise BuildError(f"The key given for the signer {fingerprint} is another one")
+        if state.key:
+            repokeys.certify(state.keyring, state.key, fingerprint)
+        if fingerprint not in state.signers:
+            state.signers.append(fingerprint)
+    for fingerprint in change.signers_remove:
+        if fingerprint in state.signers:
+            state.signers.remove(fingerprint)
+            repokeys.remove(state.keyring, fingerprint)
+    changed = change.create_key or change.signers_add or change.signers_remove
+    if state.key and (changed or not state.public_keys.exists()):
+        # Readable by everyone, unlike the keyring: repo signers export and repo publish need no rights
+        state.path.parent.mkdir(parents=True, exist_ok=True)
+        state.public_keys.write_text(repokeys.export(state.keyring, [state.key, *state.signers]))
+        state.public_keys.chmod(0o644)
+
+
+def check_signed(system: SystemRepo, state: RepoState, targets: list[Path]) -> None:
+    """With signers, each package added has to be signed by one of them; checked on the copy in the
+    repository's folder, which removes the copies when one isn't."""
+    if not state.signers:
+        return
+    for target in targets:
+        if repokeys.signer_of(state.keyring, target) not in state.signers:
+            for copied in targets:
+                for path in (copied, Path(f"{copied}.sig")):
+                    path.unlink(missing_ok=True)
+            raise BuildError(f"{target.name} isn't signed by a signer of {system.name} (repo signers)")
+
+
+def publish(change: Change, system: SystemRepo, state: RepoState) -> None:
+    """Serve the repository: its URL and grace period, the pacman.conf section of its clients and the
+    public keys they need, next to its database: the repository's key and its signers', certified by
+    it, else the key a repository without one is signed with."""
+    from pkgkiln.repos import pacman_section  # here: repos imports this module
+
+    state.publish = change.publish
+    (system.root / f"{system.name}.conf").write_text(pacman_section(system.name, str(change.publish["url"])))
+    keys = state.public_keys.read_text() if state.key else change.public_key
+    if keys:
+        (system.root / f"{system.name}.asc").write_text(keys)
 
 
 def drop_files(system: SystemRepo, state: RepoState, filenames: list[str]) -> None:
@@ -159,7 +231,8 @@ def apply(change: Change, system: SystemRepo) -> Result:
     the state. Not over a newer version (repo-add --prevent-downgrade)."""
     result = Result()
     state = RepoState.load(system.name)
-    signed = system.signed()
+    update_keys(change, system, state)
+    signed = system.signed() or bool(state.key)
     for file in change.add:
         if not PACKAGE_FILE.match(file.name):
             raise BuildError(f"Not a package file: {file}")
@@ -178,6 +251,7 @@ def apply(change: Change, system: SystemRepo) -> Result:
                     # One of an earlier build of the same file wouldn't match it
                     Path(f"{target}.sig").unlink(missing_ok=True)
                 copied.append(target)
+            check_signed(system, state, copied)
             database = repodb.Database.load(system.db)
             replaced = []
             for target in copied:
@@ -194,10 +268,16 @@ def apply(change: Change, system: SystemRepo) -> Result:
                     result.removed.append(name)
                     if filename := gone.field("FILENAME"):
                         dropped.append(filename)
-            database.write(database_signer(system))
+            database.write(database_signer(system, state))
             drop_files(system, state, dropped + (replaced if change.remove_replaced else []))
+        elif change.create_key and state.key and not system.signed():
+            # A new key signs the database right away, so clients can check it from now on
+            database = repodb.Database.load(system.db)
+            database.write(database_signer(system, state))
         if change.clean:
             result.cleaned = clean(system, state)
+        if change.publish:
+            publish(change, system, state)
     for base, entry in change.reviewed.items():
         state.reviewed[base] = {**entry, **({"by": change.by} if change.by else {})}
     state.vcs.update(change.vcs)

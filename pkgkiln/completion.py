@@ -51,6 +51,8 @@ def values(checkout: Checkout, completer: Completer) -> list[str]:
             return list(checkout.config().sections)
         case "repo-packages":
             return repo_packages()
+        case "signer-actions":
+            return ["list", "add", "remove", "export"]
         case "files":
             return [":files"]
         case "dirs":

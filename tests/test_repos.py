@@ -1,14 +1,13 @@
 """The repo commands, on a repository in a temporary folder."""
 
 import io
-import re
 import subprocess
 import urllib.request
 from pathlib import Path
 
 import pytest
 
-from pkgkiln import build, repodb, repos, signing
+from pkgkiln import build, repodb, repokeys, repos, signing
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
 
@@ -109,29 +108,27 @@ def test_publish_and_the_grace_period(
 
 
 def test_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
-    # A key of a keyring of its own, never the user's
-    home = tmp_path / "gnupg"
-    home.mkdir(mode=0o700)
-    gpg = ["gpg", "--homedir", str(home), "--batch", "--passphrase", ""]
-    subprocess.run(
-        [*gpg, "--quick-gen-key", "repo@example.org", "ed25519", "sign", "never"],
-        check=True,
-        capture_output=True,
-    )
-    armoured = subprocess.run(
-        [*gpg, "--export", "--armor"], check=True, capture_output=True, text=True
-    ).stdout
-    listing = subprocess.run(
-        [*gpg, "--with-colons", "--list-keys"], check=True, capture_output=True, text=True
-    ).stdout
-    # The first 40 hexadecimal digits of the listing: the primary key's fingerprint (its key ID has 16)
-    match = re.search(r":([0-9A-F]{40}):", listing)
-    assert match
-    fingerprint = match[1]
+    # Keyrings of their own, never the user's: the repository's key, a signer it certified, and a key
+    # it didn't
+    homes = [tmp_path / name for name in ("repo", "signer", "stranger")]
+    try:
+        fingerprint = repokeys.generate(homes[0], "repo@example.org")
+        signer = repokeys.generate(homes[1], "signer@example.org")
+        stranger = repokeys.generate(homes[2], "stranger@example.org")
+        repokeys.import_key(homes[0], repokeys.export(homes[1], [signer]))
+        repokeys.certify(homes[0], fingerprint, signer)
+        armoured = repokeys.export(homes[0], [fingerprint, signer]) + repokeys.export(homes[2], [stranger])
+    finally:
+        for home in homes:
+            subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
 
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(armoured.encode()))
     assert repos.run_use("aur", "https://repo.example.org/aur", "0" * 40, dry_run=True) == 1
     assert "not 0000" in capsys.readouterr().err
     assert repos.run_use("aur", "https://repo.example.org/aur", fingerprint.lower(), dry_run=True) == 0
-    assert "Server = https://repo.example.org/aur" in capsys.readouterr().out
+    out, err = capsys.readouterr()
+    # The repository's key and the signer it certified, not the stranger
+    assert f"Would add and locally sign {fingerprint} {signer}," in out
+    assert "Server = https://repo.example.org/aur" in out
+    assert f"Leaving out {stranger}" in err
     assert repos.run_use("", "https://x", fingerprint, dry_run=True) == 2

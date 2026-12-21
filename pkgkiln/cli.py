@@ -166,6 +166,23 @@ def commands_of(tool: str) -> frozenset[str]:
     return USER_COMMANDS if tool == USER else DEV_COMMANDS
 
 
+def run_signers(arguments: list[str]) -> int:
+    """repo signers ACTION [FINGERPRINT...|FILE]."""
+    action, rest = (arguments[0], arguments[1:]) if arguments else ("", [])
+    most = {"list": 0, "export": 1}.get(action, len(rest))
+    if (
+        action not in ("list", "add", "remove", "export")
+        or len(rest) > most
+        or (action == "remove" and not rest)
+    ):
+        print(
+            f"{TOOL} repo signers: expected list, add [FINGERPRINT...], remove FINGERPRINT... or export [FILE]",
+            file=sys.stderr,
+        )
+        return 2
+    return repos.run_signers(action, rest)
+
+
 def run_completion(checkout: Checkout, args: argparse.Namespace) -> int:
     sys.stdout.write((checkout.root / "completions" / COMPLETION_FILES[args.choice]).read_text())
     return 0
@@ -453,7 +470,7 @@ for _command in (
     ),
     Command(
         "repo",
-        "list|explicit|asdeps|autoremove|publish|use|clean",
+        "list|explicit|asdeps|autoremove|init|signers|publish|use|clean",
         "The explicit packages of the system's aurutils repository, like pacman's install reasons: a "
         "package is explicit when asked for, else only needed by others, and autoremove takes out "
         "what no explicit package needs, to run or to build. The explicit packages are the repository owner's, in "
@@ -549,6 +566,31 @@ for _command in (
                 "doesn't list, older than the database",
                 brief="Delete the files the database doesn't list",
                 run=lambda c, a: repos.run_clean(),
+            ),
+            Command(
+                "init",
+                "[--user-id TEXT]",
+                "Give the repository a key of its own, in a keyring next to its state, which signs its "
+                "database from now on, and make you its first signer, with the key you sign with "
+                "($GPGKEY, else gpg's default). Each package is signed by the person who adds it, the "
+                "database by the repository's key; clients trust both (repo publish, repo use)",
+                options=(Option(("--user-id",), "the key's user ID", "TEXT"),),
+                brief="Give the repository a key of its own",
+                run=lambda c, a: repos.run_init(a.user_id or ""),
+            ),
+            Command(
+                "signers",
+                "list|add [FINGERPRINT...]|remove FINGERPRINT...|export [FILE]",
+                "The people whose packages the repository takes, by their keys: add takes them from "
+                "your keyring (yours without a fingerprint), and the repository's key certifies them, so "
+                "clients check them by its fingerprint alone; remove lists their packages, which stay "
+                "valid until rebuilt. Once it has signers, repo commit refuses a package signed by "
+                "anyone else. export prints (or writes to FILE) the public keys its clients need, the "
+                "repository's and its signers', for repo use or pacman-key on a machine it's served "
+                "to; it needs no rights, as repo commit keeps them in keys.asc next to the state",
+                arguments="signer-actions",
+                brief="List, add or remove the repository's signers",
+                run=lambda c, a: run_signers(a.arguments),
             ),
             Command(
                 "commit",
