@@ -301,6 +301,29 @@ How, in order of preference:
   for resuming (`--resume`), as now.
 - `--dependants` and the codeload fallback for GitHub archives, as now.
 
+### Build groups and providers
+
+A build group is a name that `build` expands to its packages, each with its dependencies, as
+`pkgkiln.toml` defines them. `powershell-core` goes: it was `powershell` with its dependencies, which
+`pkgkiln build powershell` is now. `powershell-full` stays, as all of PowerShell's modules here (the
+editor services and vscode-powershell, DSC, MMI, Pester 5 and 4, PowerShellGet v3, platyPS, PSToml,
+YaYaml) with `powershell` as a virtual member: whichever package provides it.
+
+The variants (`powershell`, `powershell-lts`, `powershell-preview`) all provide `powershell` and
+conflict with each other, and the modules depend on `powershell`, so a group needs no copy per
+variant. Which package provides a name follows pacman's rules, in this order:
+
+- **A target that provides it**: `pkgkiln build powershell-full powershell-lts` builds the modules
+  against LTS, and doesn't build `powershell` next to it.
+- **A provider the target repository has already**: a repository with `powershell-preview` keeps it
+  for the modules' builds, rebuilds and `sync`, instead of pulling in `powershell`, which would
+  conflict with it.
+- **The package named like the dependency**: `powershell`, as pacman picks it.
+- **Otherwise the first provider** the registries offer, which the plan names, so that it's visible.
+
+The same rules hold for every virtual dependency, not only PowerShell's: the .NET selectors, for one,
+are chosen the same way where `--dotnet-bin` doesn't.
+
 ## Sync
 
 `pkgkiln sync` replaces `aur sync -u` and `sysupgrade` in one: for every package of the repository it
@@ -308,7 +331,8 @@ asks the registries for the current version (local registries first, then the AU
 request), and builds what is newer, ours and the AUR's in one queue, ordered by dependencies.
 
 - **Review** before anything is built, see below.
-- `--rebuild-all`, `--rebuild NAME…`, `--dependants`: as today, without per-package `aur sync` runs,
+- **Rebuilds** of what was built against an older version of a package of ours, see below;
+  `--rebuild NAME…` and `--dependants` for rebuilding by hand, without per-package `aur sync` runs,
   since the queue isolates failures itself.
 - `pkgkiln reinstall`: today's command, for the host's pacman.
 - `pkgkiln status`: today's `aur-status`, for the AUR's packages of the repository.
@@ -356,6 +380,38 @@ used, in the repository's state, and compares it with the remote's during `sync`
   `sync --vcs-record` records the remotes' current revisions without building, for a repository
   whose VCS packages are known to be current.
 - `status` and the tray list the VCS packages with new commits, like the outdated ones.
+
+### Rebuilds
+
+A package can need a rebuild without a new version of its own: when it took something from a build
+dependency that has changed since. `checkrebuild` (rebuild-detector) guesses this from the files on
+disk, and gets both of our cases wrong: it reports sourcemod and the other game plugins, whose ELF
+libraries link to the game's own (`tier1_i486.so`), which the game server provides at runtime and
+which no package ever has; and it misses powershell, which copies the DLLs of our .NET packages into
+its own folder without linking to anything. pkgkiln decides from the packages' metadata instead:
+
+- **Built against an older version of ours**: every package records its build environment, every
+  package installed in its chroot with its exact version, in its `.BUILDINFO` (`installed = …`;
+  powershell's lists 229). A package is due for a rebuild when one of those is a package of the
+  target repository that now has another version, or the same version built later. That is
+  powershell after a new `dotnet-markdig`. Arch Linux's packages don't count: Arch rebuilds for its
+  own changes, and ours would be rebuilt after every toolchain update otherwise.
+- **A soname nothing provides any more**: makepkg records what a package links to from other
+  packages as `depend = libfoo.so=1-64`. When no repository provides that soname any more, the
+  package is due, as Arch's `sogrep` finds them. Game libraries were never declared, so they can't
+  raise a false alarm.
+- **An interpreter's versioned folder that is gone**: files in `/usr/lib/python3.13` once Python is
+  3.14, from the package's file list in the `.files` database, without unpacking anything.
+- **What never reaches the output** doesn't count: `checkdepends` by themselves, as they only serve
+  `check()`, and what `pkgkiln.toml` lists per package (`[rebuild] ignore`), for a build dependency
+  that is only a tool.
+
+`sync` plans the rebuilds with the rest, each with its reason ("built against dotnet-markdig 1.2-1,
+the repository has 1.3-1"), and builds them in dependency order in the same run. The preparation
+does them unattended: they are our packages or AUR commits reviewed already, so they need no review.
+A rebuild keeps its version, so `reinstall` installs it afterwards, as for VCS packages; the
+`.BUILDINFO` of each package added is read once and kept in the repository's state, so a plan needs
+no package file opened.
 
 ### Review
 
@@ -622,7 +678,8 @@ all. So the .NET plugin becomes a general one, shipped with the tool, that any r
 What stays ours: our libraries' packages (`powershell-build-deps`…) and the build groups.
 
 Registry configuration in `pkgkiln.toml` at its root: identity (our `[us]` of `maintainers.toml`),
-README sections, build groups (today's `powershell-core`/`powershell-full`), watches.
+README sections, build groups (`powershell-full`, see Build groups and providers), the build
+dependencies a rebuild ignores, watches.
 
 ## Package and code
 
@@ -669,6 +726,11 @@ Each step keeps the tests passing and the current commands working:
     update check of `pkgkiln-dev` when a checkout is configured.
 12. Moving the hosts: the desktop's and the server's repositories to root, their state from the
     aurutils users to `/var/lib/pkgkiln/repos`, the aurutils users and their checkouts retired.
+13. Build groups and providers: `powershell-core` goes, `powershell-full` gets all the modules with
+    `powershell` as a virtual member, and the resolver picks providers by pacman's rules, the
+    repository's own before the package named like the dependency.
+14. Rebuilds: the `.BUILDINFO` of each package added kept in the state, the three checks, the
+    rebuilds in `sync`'s plan and the preparation, `[rebuild] ignore`.
 
 ## Name
 
