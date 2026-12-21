@@ -40,8 +40,9 @@ def run_pull(checkout: Checkout, packages: Sequence[str], dry_run: bool) -> int:
 
 
 def pushed_ref(package: str) -> str:
-    """The ref that records the commit whose subtree of the package push pushed last."""
-    return f"refs/pkgkiln/pushed/{package}"
+    """The ref that records the commit whose subtree of the package push pushed last, by the
+    package's name, the same in either layout."""
+    return f"refs/pkgkiln/pushed/{package_name(package)}"
 
 
 def push_needed(package: str) -> bool:
@@ -53,7 +54,7 @@ def push_needed(package: str) -> bool:
     subtree pulls of overrides/, for all packages.
     """
     # refs/aur-packages/pushed/ is where aur-packages, pkgkiln's name before, recorded them
-    for ref in (pushed_ref(package), f"refs/aur-packages/pushed/{package}"):
+    for ref in (pushed_ref(package), f"refs/aur-packages/pushed/{package_name(package)}"):
         try:
             pushed = git("rev-parse", "-q", "--verify", f"{ref}^{{commit}}")
             break
@@ -150,7 +151,7 @@ def run_push(
         git("update-ref", "-m", "pkgkiln-dev push", pushed_ref(package), head)
         # The tray's update list, which only the next check would clear otherwise; push pushes
         # HEAD's subtree, so HEAD's version
-        state.forget_pushed(package, Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).version())
+        state.forget_pushed(pkgbase, Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).version())
     return 0
 
 
