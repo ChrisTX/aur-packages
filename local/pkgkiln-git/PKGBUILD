@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=4
+pkgrel=5
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -60,6 +60,7 @@ optdepends=(
 )
 provides=(pkgkiln)
 conflicts=(pkgkiln)
+backup=(etc/sudoers.d/pkgkiln)
 source=("git+$url.git")
 sha512sums=('SKIP')
 b2sums=('SKIP')
@@ -93,5 +94,10 @@ package() {
     install -Dm644 completions/pkgkiln.fish "$pkgdir/usr/share/fish/vendor_completions.d/$name.fish"
   done
   install -Dm644 completions/_pkgkiln -t "$pkgdir/usr/share/zsh/site-functions"
+  # The build user, its folders, and its right to the chroot tools
+  install -Dm644 system/pkgkiln.sysusers "$pkgdir/usr/lib/sysusers.d/pkgkiln.conf"
+  install -Dm644 system/pkgkiln.tmpfiles "$pkgdir/usr/lib/tmpfiles.d/pkgkiln.conf"
+  install -dm750 "$pkgdir/etc/sudoers.d"
+  install -m440 system/pkgkiln.sudoers "$pkgdir/etc/sudoers.d/pkgkiln"
   install -Dm644 LICENSES/0BSD.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
