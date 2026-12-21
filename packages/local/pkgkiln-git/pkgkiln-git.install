@@ -1,0 +1,19 @@
+# AppArmor compiles the tunables into the profiles it loads: the build user's folders as homes
+# (/etc/apparmor.d/tunables/home.d/pkgkiln) only count once the profiles are loaded again. The
+# apparmor package has no pacman hook that does it; try-reload-or-restart leaves a system without
+# AppArmor running alone.
+_reload_apparmor() {
+  systemctl try-reload-or-restart apparmor.service 2>/dev/null || true
+}
+
+post_install() {
+  _reload_apparmor
+}
+
+post_upgrade() {
+  _reload_apparmor
+}
+
+post_remove() {
+  _reload_apparmor
+}

@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=8
+pkgrel=9
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -63,6 +63,7 @@ optdepends=(
 provides=(pkgkiln)
 conflicts=(pkgkiln)
 backup=(etc/sudoers.d/pkgkiln)
+install=$pkgname.install
 source=("git+$url.git")
 sha512sums=('SKIP')
 b2sums=('SKIP')
