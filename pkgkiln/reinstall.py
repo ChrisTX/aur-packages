@@ -35,15 +35,17 @@ def rebuilt(repo: dict[str, Entry], installed: dict[str, Entry]) -> list[str]:
     )
 
 
-def run_reinstall(dry_run: bool) -> int:
-    """Reinstall the installed packages that the aurutils repository has a newer build of."""
+def run_reinstall(dry_run: bool, upgrade: bool = False) -> int:
+    """Reinstall the installed packages that the aurutils repository has a newer build of; with
+    upgrade, upgrade the system also when there are none."""
     system = SystemRepo.find()
     names = rebuilt(read_database(system.db), installed_entries())
-    if not names:
+    if not names and not upgrade:
         print(f"The installed packages of {system.name} are its builds", file=sys.stderr)
         return 0
     command = [*auth(), "pacman", "-Syu", *(f"{system.name}/{name}" for name in names)]
-    print(f"Rebuilt in {system.name} since they were installed: {' '.join(names)}", file=sys.stderr)
+    if names:
+        print(f"Rebuilt in {system.name} since they were installed: {' '.join(names)}", file=sys.stderr)
     if dry_run:
         print(" ".join(command))
         return 0

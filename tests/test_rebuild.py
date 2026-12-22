@@ -1,12 +1,15 @@
 """Rebuilds from the packages' metadata: their build environments, sonames and Python folders."""
 
 import io
+import sys
 import tarfile
 from pathlib import Path
+from typing import cast
 
 import pytest
 
-from pkgkiln import rebuild
+from pkgkiln import build, rebuild, resolve
+from pkgkiln.registries import Candidate, Registries
 from pkgkiln.unneeded import Entry
 
 
@@ -140,3 +143,67 @@ def test_a_missing_file(tmp_path: Path) -> None:
     assert due == {"app": "the file of app-debug is missing from the repository"}
     # Without the folder's files, nothing is said about them
     assert rebuild.due(entries, tmp_path, nothing, cache=cache(tmp_path, {})) == {}
+
+
+def test_a_version_nothing_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """What package() pinned to its build (an nginx module) is due; what the PKGBUILD names is stuck."""
+    entries = {
+        "module": entry("module", "1-1", depends=["nginx=1.30.9", "lib<3", "tool>=9"]),
+        "selector": entry("selector", "1-1", depends=["dotnet=11.0.1"]),
+        "lib": entry("lib", "2-1"),
+        "fine": entry("fine", "1-1", depends=["virtual=2", "glibc<3"]),
+        "virtual-ng": entry("virtual-ng", "1-1", provides=["virtual=2"]),
+    }
+    arch = {"glibc<3": "core/glibc"}
+    held = rebuild.unmet(entries, arch.get)
+    # Not tool>=9: a rebuild doesn't bring a newer version
+    assert held == {"module": "nginx=1.30.9", "selector": "dotnet=11.0.1"}
+
+    class Registry:
+        def lookup(self, names: list[str]) -> dict[str, Candidate]:
+            assert sorted(names) == ["module", "selector"]
+            return {
+                "module": Candidate("module", "1-1", "module", "ours", depends=("nginx",)),
+                "selector": Candidate("selector", "1-1", "selector", "ours", depends=("dotnet=11.0.1",)),
+            }
+
+    stuck = rebuild.stuck(held, cast("Registries", Registry()))
+    assert stuck == {"selector": "dotnet=11.0.1"}
+    due = rebuild.due(entries, tmp_path, arch.get, cache=cache(tmp_path, {}), without=stuck)
+    assert due == {"module": "needs nginx=1.30.9, which nothing has any more"}
+
+
+def test_the_python_of_the_repositories(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Arch Linux's next Python counts before it's the running one."""
+    running = sys.version_info.minor
+    assert rebuild.current_python(nothing) == f"python3.{running}"
+    ahead = {f"python>=3.{running + 1}": "extra-testing/python"}
+    assert rebuild.current_python(ahead.get) == f"python3.{running + 1}"
+    monkeypatch.setattr(rebuild, "python_folders", lambda database: {"tool-1-1": {f"python3.{running}"}})
+    entries = {"tool": entry("tool", "1-1")}
+    assert rebuild.broken(entries, nothing, Path("aur.files")) == {}
+    assert rebuild.broken(entries, ahead.get, Path("aur.files")) == {
+        "tool": f"has files in usr/lib/python3.{running}, Python is 3.{running + 1}"
+    }
+
+
+def test_run_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def without_repository(cls: type, name: str | None = None) -> build.SystemRepo:
+        raise build.BuildError("no repository")
+
+    # A client of a repository, or no repository at all: nothing to say
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(without_repository))
+    assert rebuild.run_check() == 0
+    assert capsys.readouterr().out == ""
+    repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: repository))
+    monkeypatch.setattr(resolve, "system_satisfier", lambda: nothing)
+    entries = {"app": entry("app", "1-1", depends=["libfoo.so=1-64"])}
+    monkeypatch.setattr(rebuild, "read_database", lambda database: entries)
+    assert rebuild.run_check() == 0
+    assert "app: links to libfoo.so=1-64, which nothing provides any more" in capsys.readouterr().out
+    monkeypatch.setattr(rebuild, "read_database", lambda database: {})
+    assert rebuild.run_check() == 0
+    assert capsys.readouterr().out == ""

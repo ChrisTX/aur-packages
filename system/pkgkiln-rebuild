@@ -1,0 +1,8 @@
+#!/bin/sh
+# Run by pacman's hook pkgkiln-rebuild.hook. pkgkiln is in the versioned folder of the Python it was
+# built with, so it can't say itself that an upgrade of Python has left it behind.
+if ! /usr/bin/python3 -I -c 'import pkgkiln' 2>/dev/null; then
+  echo "pkgkiln-git: built for another Python than the one installed now, build it again with makepkg"
+  exit 0
+fi
+exec /usr/bin/pkgkiln rebuild-check

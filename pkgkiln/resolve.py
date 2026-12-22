@@ -14,8 +14,14 @@ import re
 import subprocess
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING
 
+from pkgkiln import syncdb
 from pkgkiln.registries import Candidate, Registries, bare
+
+if TYPE_CHECKING:
+    from pkgkiln.unneeded import Entry
 
 CONSTRAINT = re.compile(r"^(?P<name>[^<>=]+)(?P<op><=|>=|<|>|=)(?P<version>.+)$")
 
@@ -44,9 +50,10 @@ def provided_version(provide: str) -> str:
     return provide.partition("=")[2]
 
 
-def candidate_satisfies(candidate: Candidate, dependency: str) -> bool:
-    """Whether a package satisfies a dependency: by its name and version, or by what it provides (a
-    provides without a version only satisfies an unversioned dependency), as pacman takes it."""
+def candidate_satisfies(candidate: Candidate | Entry, dependency: str) -> bool:
+    """Whether a package, a registry's or the repository's, satisfies a dependency: by its name and
+    version, or by what it provides (a provides without a version only satisfies an unversioned
+    dependency), as pacman takes it."""
     name = bare(dependency)
     if candidate.name == name and satisfies(candidate.version, dependency):
         return True
@@ -72,15 +79,13 @@ def local_repositories() -> set[str]:
     return local
 
 
-def system_satisfier() -> SystemSatisfier:
+def system_satisfier(dbpath: Path | None = None) -> SystemSatisfier:
     """What satisfies a dependency on this system: the first of pacman.conf's sync repositories,
-    our local ones apart, with a package that satisfies it, through pyalpm."""
+    our local ones apart, with a package that satisfies it, through pyalpm; as the system's databases
+    have them, or those of another DBPath (syncdb.refresh)."""
     import pyalpm  # here: only the resolver needs libalpm
 
-    dbpath = subprocess.run(
-        ["pacman-conf", "DBPath"], capture_output=True, text=True, check=True
-    ).stdout.strip()
-    handle = pyalpm.Handle("/", dbpath)
+    handle = pyalpm.Handle("/", str(dbpath or syncdb.host()))
     local = local_repositories()
     names = subprocess.run(
         ["pacman-conf", "--repo-list"], capture_output=True, text=True, check=True

@@ -23,7 +23,20 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import aurweb, build, commit, pins, rebuild, resolve, review, updates, vcs, workcopy
+from pkgkiln import (
+    aurweb,
+    build,
+    commit,
+    pins,
+    rebuild,
+    repodb,
+    resolve,
+    review,
+    syncdb,
+    updates,
+    vcs,
+    workcopy,
+)
 from pkgkiln import system as system_side
 from pkgkiln.lookup import fetch
 from pkgkiln.maintainers import names as maintainer_names
@@ -32,7 +45,7 @@ from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState, state_dir
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.status import plural
-from pkgkiln.unneeded import Entry, read_database
+from pkgkiln.unneeded import Entry, parse_desc, read_database
 
 # The reason of a package only named to review it again (--review)
 REVIEW_AGAIN = "reviewed again"
@@ -331,6 +344,25 @@ def drop_staged(repository: str, names: set[str]) -> None:
         subprocess.run(system_side.as_build_user(["rm", "-f", "--", *map(str, files)]), check=True)
 
 
+def outdated_builds(
+    repository: str, entries: Mapping[str, Entry], satisfier: resolve.SystemSatisfier, chain: Registries
+) -> list[str]:
+    """The staged packages that Arch Linux's repositories have moved past since they were built (a
+    soname, a version): waiting at the same version, they would pass for the rebuild still due."""
+    folder = system_side.staging(repository)
+    if not folder.is_dir():
+        return []
+    staged = {
+        entry.name: entry
+        for path in build.newest_builds(build.package_files(folder))
+        for entry in [parse_desc(repodb.from_file(path).desc_text())]
+    }
+    together = {**entries, **staged}
+    stuck = rebuild.stuck(rebuild.unmet(together, satisfier), chain)
+    found = rebuild.broken(together, satisfier, without=stuck)
+    return sorted(name for name, entry in staged.items() if entry.base in found)
+
+
 def approved_before(reviewed: dict[str, Any] | None) -> review.Approval:
     """The approval a repository's state records for a package."""
     return review.Approval(reviewed["commit"], reviewed.get("patch", "")) if reviewed else review.Approval("")
@@ -422,16 +454,21 @@ def run_sync(
         if again and (problem := reviewable(requested, entries, chain)):
             print(problem, file=sys.stderr)
             return 2
+        step("Refreshing a copy of the sync databases")
+        satisfier = resolve.system_satisfier(syncdb.refresh())
+        stuck: dict[str, str] = {}
         if rebuilds:
             step("Checking what's due for a rebuild")
+            stuck = rebuild.stuck(rebuild.unmet(entries, satisfier), chain)
         due = (
             rebuild.due(
                 entries,
                 system.root,
-                resolve.system_satisfier(),
+                satisfier,
                 ignore=checkout.config().rebuild_ignore,
                 files_database=system.root / f"{system.name}.files",
                 files={path.name for path in system.root.iterdir()},
+                without=stuck,
             )
             if rebuilds
             else None
@@ -440,7 +477,7 @@ def run_sync(
             entries,
             state,
             chain,
-            resolve.system_satisfier(),
+            satisfier,
             requested,
             clone_of,
             rebuilds=due,
@@ -450,6 +487,12 @@ def run_sync(
     except aurweb.AurError as error:
         print(error, file=sys.stderr)
         return 1
+    for name, dependency in sorted(stuck.items()):
+        if entries[name].base not in result.order:
+            print(
+                f"warning: {name}: held at {dependency} by its PKGBUILD, which nothing has any more",
+                file=sys.stderr,
+            )
     for name in result.gone:
         print(f"warning: {name}: in no registry any more (aur-status, repo autoremove)", file=sys.stderr)
     # Ours that are there to replace a package but wouldn't, or are in the wrong folder for it
@@ -577,6 +620,9 @@ def run_sync(
         else:
             workcopy.checkout(clone_of(base), approved[base].commit, approved[base].patch, build_user)
             folders.append(str(clone_of(base)))
+    if build_user and (outdated := outdated_builds(system.name, entries, satisfier, chain)):
+        print(f"Prepared for what Arch Linux had before, built again: {' '.join(outdated)}", file=sys.stderr)
+        drop_staged(system.name, set(outdated))
     settings.add = not prepare
     settings.stage = prepare
     if settings.system_repo is None:

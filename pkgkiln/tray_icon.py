@@ -1,4 +1,10 @@
-"""Tray icon for the update check of the AUR packages: pkgkiln-dev tray run (installed by tray install).
+"""The tray icon: tray run (installed by tray install).
+
+What pkgkiln status --state says (pkgkiln-status.service, every few hours and after each of pacman's
+transactions, which the icon watches for): the system's updates, the rebuilds to do before them, what
+the preparation has ready and what waits for a review. The menu upgrades in a terminal, sync first, and
+has the build user prepare the rebuilds; the icon itself never builds or installs anything. For
+pkgkiln-dev, the update check of the AUR packages as well:
 
 Shows the state file of `pkgkiln-dev updates --state`, which the user unit pkgkiln-updates.service
 writes daily: hidden in the tray's overflow (passive) while every package is up to date, shown while
@@ -27,8 +33,9 @@ from typing import Any
 
 from gi.repository import Gio, GLib
 
+from pkgkiln import syncdb
 from pkgkiln.status import plural
-from pkgkiln.system import STAGING, summary_file
+from pkgkiln.system import STAGING, summary_file, system_repository
 
 APP_ID = "info.rev_crew.PkgkilnTray"
 SERVICE = "pkgkiln-updates.service"
@@ -48,6 +55,25 @@ NOTIFIED_UPSTREAM_FILE = STATE_DIR / "tray-notified-upstream.json"
 NOTIFIED_WATCHES_FILE = STATE_DIR / "tray-notified-watches.json"
 NOTIFIED_AUR_FILE = STATE_DIR / "tray-notified-aur.json"
 DISMISSED_FILE = STATE_DIR / "tray-dismissed.json"
+# The same for the system's updates, announced when there are some again, and the rebuilds before them
+NOTIFIED_SYSTEM_FILE = STATE_DIR / "tray-notified-system.json"
+# Seconds without a change of the installed packages after which a transaction counts as over
+SETTLED = 5
+# How many updates the menu lists
+LISTED = 40
+# What upgrades the system: sync's builds first, then the reinstalls with the upgrade, in one transaction
+UPGRADE = "pkgkiln sync && pkgkiln reinstall --upgrade"
+# Terminals to look for, and what comes before the command they run
+TERMINALS = {
+    "xdg-terminal-exec": [],
+    "konsole": ["-e"],
+    "kitty": [],
+    "alacritty": ["-e"],
+    "foot": [],
+    "ghostty": ["-e"],
+    "gnome-terminal": ["--"],
+    "xterm": ["-e"],
+}
 
 WATCHER = "org.kde.StatusNotifierWatcher"
 ITEM = "org.kde.StatusNotifierItem"
@@ -153,9 +179,16 @@ def write_json(path: Path, data: dict[str, Any] | list[Any]) -> None:
 
 
 def repository_lines(repo: dict[str, Any], prepared: dict[str, Any]) -> list[str]:
-    """What the system repository has for the user, a line each: what waits for a review and is
-    ready to publish (pkgkiln sync), to reinstall, rebuilds due."""
+    """What the system repository has for the user, a line each: the system's updates and the
+    rebuilds before them, what waits for a review and is ready to publish (pkgkiln sync), to
+    reinstall, rebuilds due."""
     found = []
+    if pending := repo.get("updates"):
+        found.append(f"{plural(len(pending), 'system update')}")
+    if first := repo.get("first"):
+        found.append(f"{plural(len(first), 'package')} to build before the upgrade")
+    if stuck := repo.get("stuck"):
+        found.append(f"{plural(len(stuck), 'package')} held at an old version by the PKGBUILD")
     if waiting := prepared.get("waiting"):
         found.append(f"{plural(len(waiting), 'package')} waiting for your review")
     if prepared.get("ready"):
@@ -215,6 +248,33 @@ def open_uri(uri: str) -> None:
         Gio.AppInfo.launch_default_for_uri(uri, None)
     except GLib.Error as error:
         print(f"Couldn't open {uri}: {error.message}", file=sys.stderr)
+
+
+def terminal() -> list[str] | None:
+    """The command that runs another in the user's terminal, None without one: the desktop's choice
+    (xdg-terminal-exec, $TERMINAL, Plasma's), else the first of TERMINALS."""
+    wanted = [["xdg-terminal-exec"], shlex.split(os.environ.get("TERMINAL", ""))]
+    if shutil.which("kreadconfig6"):
+        plasma = subprocess.run(
+            ["kreadconfig6", "--group", "General", "--key", "TerminalApplication"],
+            capture_output=True,
+            text=True,
+            check=False,
+        ).stdout
+        wanted.append(shlex.split(plasma))
+    wanted += [[name] for name in TERMINALS]
+    for command in wanted:
+        if command and shutil.which(command[0]):
+            return [*command, *TERMINALS.get(Path(command[0]).name, ["-e"])]
+    return None
+
+
+def in_terminal(prefix: list[str], checkout: str, command: str) -> list[str]:
+    """A shell command run in a checkout in a terminal, which stays open to read its output. In a
+    scope of its own: the icon's service takes its processes with it when it ends, and pacman must
+    not be among them."""
+    script = f'cd {shlex.quote(checkout)} && {command}; echo; printf "Enter closes this window: "; read -r _'
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *prefix, "sh", "-c", script]
 
 
 def copy_to_clipboard(text: str) -> str | None:
@@ -291,11 +351,14 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.repo: dict[str, Any] = {}
         self.prepared: dict[str, Any] = {}
         self.staging_monitor: Gio.FileMonitor | None = None
+        # pacman's database of the installed packages, which each transaction changes
+        self.pacman_monitor: Gio.FileMonitor | None = None
+        self.settle_source = 0
         # The name the tray knows the item by, as the specification suggests
         self.bus_name = f"org.kde.StatusNotifierItem-{os.getpid()}-1"
         self.status = "Passive"
         self.icon = ICON_UP_TO_DATE
-        self.title = "AUR packages"
+        self.title = "pkgkiln"
         self.tooltip = ""
         self.revision = 0
         self.root = MenuItem()
@@ -341,6 +404,11 @@ class Tray(Gio.Application):  # type: ignore[misc]
                 Gio.FileMonitorFlags.WATCH_MOVES, None
             )
             self.staging_monitor.connect("changed", self.on_changed)
+        self.pacman = syncdb.host()
+        self.pacman_monitor = Gio.File.new_for_path(str(self.pacman / "local")).monitor_directory(
+            Gio.FileMonitorFlags.NONE, None
+        )
+        self.pacman_monitor.connect("changed", self.on_transaction)
         self.reload()
 
     def do_activate(self) -> None:
@@ -486,6 +554,19 @@ class Tray(Gio.Application):  # type: ignore[misc]
             # Events come in bursts, read the file once they're over
             self.reload_source = GLib.timeout_add(300, self.reload)
 
+    def on_transaction(self, *_arguments: object) -> None:
+        """The installed packages change: look again once pacman is done, its hooks included."""
+        if self.settle_source:
+            GLib.source_remove(self.settle_source)
+        self.settle_source = GLib.timeout_add_seconds(SETTLED, self.on_settled)
+
+    def on_settled(self) -> bool:
+        if (self.pacman / "db.lck").exists():
+            return bool(GLib.SOURCE_CONTINUE)
+        self.settle_source = 0
+        self.start([STATUS_SERVICE])
+        return bool(GLib.SOURCE_REMOVE)
+
     def reload(self) -> bool:
         self.reload_source = 0
         self.checking = False
@@ -497,6 +578,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         prepared = read_json(summary_file(self.repo["repository"])) if self.repo.get("repository") else None
         self.prepared = prepared if isinstance(prepared, dict) else {}
         self.notify_new()
+        self.notify_system()
         if "upstream" in self.state:
             self.notify_notes(
                 "upstream", NOTIFIED_UPSTREAM_FILE, "Upstream fix to look at", "upstream fixes to look at"
@@ -573,6 +655,27 @@ class Tray(Gio.Application):  # type: ignore[misc]
         if current != known:
             write_json(NOTIFIED_FILE, sorted(current))
 
+    def notify_system(self) -> None:
+        """Announce the system's updates when there are some again, not each new one, and each package
+        that has to be built before them."""
+        if "updates" not in self.repo:
+            return
+        pending, first = self.repo["updates"], self.repo.get("first") or []
+        notified = read_json(NOTIFIED_SYSTEM_FILE)
+        known = set(notified) if isinstance(notified, list) else set()
+        current = {*(["updates"] if pending else []), *(f"first {base}" for base in first)}
+        new = current - known
+        if new:
+            title = plural(len(pending), "system update") if pending else "Packages to build again"
+            notification = Gio.Notification.new(title)
+            building = [base for base in first if f"first {base}" in new]
+            if building:
+                notification.set_body(f"To build before the upgrade: {', '.join(building)}")
+            notification.set_icon(Gio.ThemedIcon.new(ICON_UPDATES))
+            self.send_notification("system", notification)
+        if current != known:
+            write_json(NOTIFIED_SYSTEM_FILE, sorted(current))
+
     def update(self) -> None:
         updates = self.state.get("updates", [])
         error = self.state.get("error")
@@ -580,14 +683,14 @@ class Tray(Gio.Application):  # type: ignore[misc]
         repository = repository_lines(self.repo, self.prepared)
         if count:
             summary = f"{count} package{'s' if count != 1 else ''} outdated"
+        elif repository:
+            summary = repository[0]
         elif not self.state and not self.repo:
             summary = "Not checked yet"
-        elif not self.state:
-            summary = "Nothing to do" if not repository else repository[0]
         else:
-            summary = "All packages up to date"
+            summary = "Everything up to date"
         lines = [f"{u['package']} {u['current']} → {u['new']}" for u in updates]
-        lines += repository if self.state or not repository else repository[1:]
+        lines += repository if count else repository[1:]
         if error:
             lines.append(f"Check failed: {error}")
         rate_limited = self.state.get("rate_limited") or {}
@@ -603,7 +706,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         lines += [note_line(n) for n in aur]
         self.title = f"pkgkiln: {summary.lower() if count else summary}"
         self.tooltip = "\n".join(lines)
-        self.icon = ICON_UPDATES if count else ICON_UP_TO_DATE
+        self.icon = ICON_UPDATES if count or self.repo.get("updates") else ICON_UP_TO_DATE
         for signal in ("NewTitle", "NewIcon", "NewToolTip"):
             self.emit(ITEM_PATH, ITEM, signal)
         # Passive puts the icon into the tray's overflow; never NeedsAttention. Notes on the maintainers
@@ -623,6 +726,31 @@ class Tray(Gio.Application):  # type: ignore[misc]
             "Copy pkgkiln sync", lambda: self.copy_command("pkgkiln sync", "the sync command", self.repo)
         )
         items = [MenuItem(separator=True)]
+        pending, first = self.repo.get("updates") or [], self.repo.get("first") or []
+        if pending:
+            listed = [MenuItem(f"{u['name']}  {u['old']} → {u['new']}") for u in pending[:LISTED]]
+            if len(pending) > LISTED:
+                listed.append(MenuItem(f"… and {len(pending) - LISTED} more"))
+            items.append(MenuItem(plural(len(pending), "system update"), children=listed))
+        if first:
+            reasons = self.repo.get("rebuilds") or {}
+            items.append(
+                MenuItem(
+                    f"{plural(len(first), 'package')} to build before the upgrade",
+                    children=[MenuItem(shorten(f"{base}: {reasons.get(base, '')}")) for base in first],
+                )
+            )
+        if stuck := self.repo.get("stuck"):
+            items.append(
+                MenuItem(
+                    f"{plural(len(stuck), 'package')} held at an old version by the PKGBUILD",
+                    children=[MenuItem(f"{package}: {needs}") for package, needs in sorted(stuck.items())],
+                )
+            )
+        if pending or first or self.prepared.get("waiting") or self.prepared.get("ready"):
+            items.append(MenuItem("Build and upgrade in a terminal", self.on_upgrade))
+        if self.repo.get("rebuilds") and system_repository(name):
+            items.append(MenuItem("Prepare the rebuilds", self.on_prepare))
         if waiting := self.prepared.get("waiting"):
             items.append(
                 MenuItem(
@@ -779,11 +907,47 @@ class Tray(Gio.Application):  # type: ignore[misc]
             ],
         )
 
-    def on_check(self) -> None:
-        # --no-block: the checks take a while, their files say when they're done. The update check of a
-        # checkout is pkgkiln-dev's (tray install there), the repository's status everyone's
+    def on_upgrade(self) -> None:
+        """Sync and upgrade in a terminal, where the review, the signature and pacman ask."""
+        prefix = terminal()
+        if prefix is None:
+            self.copy_command(UPGRADE, "the upgrade command", self.repo)
+            self.say("No terminal found", "The command is in the clipboard instead")
+            return
+        subprocess.Popen(
+            in_terminal(prefix, self.repo.get("checkout") or ".", UPGRADE),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+
+    def on_prepare(self) -> None:
+        """Start the build user's preparation (sync --prepare), a system service: polkit asks for it.
+        Its summary says when it's done."""
+        unit = f"pkgkiln-prepare@{self.repo.get('registry') or 'ours'}.service"
+        process = Gio.Subprocess.new(
+            ["systemctl", "start", "--no-block", unit], Gio.SubprocessFlags.STDERR_PIPE
+        )
+
+        def done(process: Gio.Subprocess, result: Gio.AsyncResult) -> None:
+            _, _, problem = process.communicate_utf8_finish(result)
+            if not process.get_successful():
+                self.say("The preparation didn't start", (problem or "").strip())
+
+        process.communicate_utf8_async(None, None, done)
+
+    def say(self, title: str, body: str) -> None:
+        """A notification about something asked for in the menu."""
+        notification = Gio.Notification.new(title)
+        notification.set_body(body)
+        self.send_notification("answer", notification)
+
+    def start(self, services: list[str]) -> list[str]:
+        """Start checks, whose files say when they're done, and return what went wrong."""
         problems = []
-        for service in (STATUS_SERVICE, SERVICE):
+        for service in services:
+            # --no-block: they take a while
             result = subprocess.run(
                 ["systemctl", "--user", "start", "--no-block", service],
                 capture_output=True,
@@ -794,6 +958,12 @@ class Tray(Gio.Application):  # type: ignore[misc]
                 problems.append(result.stderr.strip() or f"systemctl failed with {result.returncode}")
             else:
                 self.checking = True
+        return problems
+
+    def on_check(self) -> None:
+        # The update check of a checkout is pkgkiln-dev's (tray install there), the repository's status
+        # everyone's
+        problems = self.start([STATUS_SERVICE, SERVICE])
         if not self.checking:
             self.state["error"] = "; ".join(problems)
         self.update()
@@ -807,9 +977,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         checkout = (source if source is not None else self.state).get("checkout") or "."
         problem = copy_to_clipboard(f"cd {shlex.quote(checkout)} && {command}")
         if problem:
-            notification = Gio.Notification.new(f"Couldn't copy {what}")
-            notification.set_body(problem)
-            self.send_notification("copy", notification)
+            self.say(f"Couldn't copy {what}", problem)
 
 
 def run() -> int:

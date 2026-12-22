@@ -29,6 +29,7 @@ from pkgkiln import (
     lookup,
     overrides,
     pins,
+    rebuild,
     reinstall,
     repos,
     search,
@@ -147,6 +148,7 @@ USER_COMMANDS = frozenset(
         "build",
         "repo",
         "reinstall",
+        "rebuild-check",
         "aur-status",
         "status",
         "tray",
@@ -764,7 +766,7 @@ for _command in (
     ),
     Command(
         "reinstall",
-        "[-n]",
+        "[-n] [-u]",
         "Reinstall the installed packages that the system's aurutils repository has a newer build "
         "of at the same version, as a rebuild (build --dependants --add, a VCS package's) leaves "
         "them: pacman only upgrades to a newer version, and keeps the old builds otherwise. It runs "
@@ -772,10 +774,27 @@ for _command in (
         "which reinstalls a target at the same version and upgrades the rest with it, so nothing is "
         "left half upgraded.\n\n"
         "Run it as the user that installs packages, not the repository's owner. -n prints the "
-        "command instead.",
+        "command instead. With --upgrade it runs pacman -Syu also when there's nothing to reinstall: "
+        "the one command for an upgrade after sync, as pacman -Syu alone keeps the old build of a "
+        "package held at a version (nginx=1.30.9) and stops at it.",
         brief="Reinstall packages rebuilt at the same version",
-        options=(Option(("-n", "--dry-run"), "print the pacman command"),),
-        run=lambda checkout, args: reinstall.run_reinstall(args.dry_run),
+        options=(
+            Option(("-n", "--dry-run"), "print the pacman command"),
+            Option(("-u", "--upgrade"), "upgrade the system also when there's nothing to reinstall"),
+        ),
+        run=lambda checkout, args: reinstall.run_reinstall(args.dry_run, args.upgrade),
+    ),
+    Command(
+        "rebuild-check",
+        "",
+        "List the packages of the system repository that Arch Linux's packages, as pacman last synced "
+        "them, have broken: a library's soname they link to or a version they depend on (nginx=1.30.9) "
+        "that nothing has any more, or files in the folder of an old Python. It needs no network, and "
+        "pacman's hook (pkgkiln-rebuild.hook of the package) runs it as root after each upgrade. "
+        "sync builds them again; status and the preparation (sync --prepare) look at the mirrors' "
+        "current packages instead, so what the next upgrade breaks can be ready before it.",
+        brief="List the packages an upgrade broke",
+        run=lambda checkout, args: rebuild.run_check(),
     ),
     Command(
         "aur-status",
@@ -797,9 +816,11 @@ for _command in (
         "[--state]",
         "What the system repository has for you: what the preparation staged (sync --prepare) and "
         "what waits for your review, which pkgkiln sync publishes; the installed packages rebuilt at "
-        "the same version (reinstall); the rebuilds due; and the AUR's packages to look at "
-        "(aur-status). --state writes it to ~/.local/state/pkgkiln/status.json as well, which the "
-        "tray shows; its user timer (pkgkiln-status.timer, tray install) runs that daily.",
+        "the same version (reinstall); the rebuilds due; the AUR's packages to look at (aur-status); "
+        "and the packages pacman -Syu would upgrade, with the rebuilds to do before that. It goes by "
+        "the mirrors' current packages, in a copy of the sync databases of your own "
+        "(~/.cache/pkgkiln/pacman), so pacman's own stay as they are. --state writes it to ~/.local/state/pkgkiln/status.json as well, which the "
+        "tray shows; its user timer (pkgkiln-status.timer, tray install) runs that every three hours.",
         options=(Option(("--state",), "write it for the tray as well"),),
         brief="Show what the system repository has for you",
         run=lambda checkout, args: status.run_status(checkout, args.state),
@@ -827,26 +848,28 @@ for _command in (
     Command(
         "tray",
         "install|remove",
-        "Install a tray icon (tray run, autostarted) with a daily look at what the system repository "
-        "has for you (pkgkiln status --state, the systemd user units of systemd/): what waits for "
-        "your review and is prepared to publish, what to reinstall, the rebuilds due, the AUR's "
-        "packages to look at. pkgkiln-dev's install adds the update check of this checkout's "
+        "Install a tray icon (tray run, autostarted) with a regular look at what the system repository "
+        "has for you (pkgkiln status --state, the systemd user units of systemd/): the system's updates "
+        "and the rebuilds to do before them, what waits for your review and is prepared to publish, "
+        "what to reinstall, the rebuilds due, the AUR's packages to look at. It looks again after each "
+        "of pacman's transactions; its menu runs sync and the upgrade in a terminal, or starts the "
+        "preparation of the rebuilds. pkgkiln-dev's install adds the update check of this checkout's "
         "packages (updates --state), whose outdated packages it shows and announces once. Or "
         "remove them again",
-        brief="Install or remove the tray icon and its daily checks",
+        brief="Install or remove the tray icon and its checks",
         subcommands=(
             Command(
                 "install",
                 "",
-                "Install the tray icon and its daily checks",
-                brief="Install the tray icon and its daily checks",
+                "Install the tray icon and its checks",
+                brief="Install the tray icon and its checks",
                 run=lambda c, a: tray.run_install(c, TOOL == DEV),
             ),
             Command(
                 "remove",
                 "",
                 "Remove them",
-                brief="Remove the tray icon and its daily checks",
+                brief="Remove the tray icon and its checks",
                 run=lambda c, a: tray.run_remove(c),
             ),
             Command(
@@ -1121,7 +1144,10 @@ def wrap(text: str, initial: str = "", subsequent: str = "") -> str:
 GROUPS = {
     USER: (
         ("Finding packages", ("search", "info", "depends", "fetch")),
-        ("Building and installing", ("sync", "build", "repo", "reinstall", "status", "aur-status")),
+        (
+            "Building and installing",
+            ("sync", "build", "repo", "reinstall", "rebuild-check", "status", "aur-status"),
+        ),
         ("Setup", ("tray", "completion", "help")),
     ),
     DEV: (

@@ -18,8 +18,15 @@ provides at runtime and no package ever has; and it misses powershell, which cop
   finds them; the game's libraries were never declared.
 - a package the database lists whose file is gone from the repository's folder, a -debug one's
   included, e.g. after a clean-up of pacman's cache that had the folder as one (paccache -k0).
+- a version it depends on that nothing has any more (nginx=1.30.9, <, <=), where its package() worked
+  that out from what it was built against. One its PKGBUILD names itself is there again after a
+  rebuild: such a package is stuck until the PKGBUILD changes.
 - files in an interpreter's versioned folder that isn't the current one (usr/lib/python3.13 once
   Python is 3.14), from the repository's files database.
+
+The last three (broken) come from Arch Linux's side, need no network and little time: pacman's hook
+runs them after each transaction (rebuild-check), and against the mirrors' current databases
+(syncdb.py) they say what has to be built before the next upgrade.
 
 The .BUILDINFO, the first member of the archive, is read once per build and kept in a cache of the
 user's, by file name and build date: a rebuild at the same version has the same file name.
@@ -35,8 +42,9 @@ import tarfile
 from collections.abc import Callable, Collection, Mapping
 from pathlib import Path
 
-from pkgkiln import repodb
-from pkgkiln.unneeded import Entry
+from pkgkiln import repodb, resolve
+from pkgkiln.registries import Registries
+from pkgkiln.unneeded import Entry, read_database
 
 SONAME = re.compile(r"^[^<>=]+\.so(=.*)?$")
 PYTHON_FOLDER = re.compile(r"usr/lib/(python3\.\d+)/")
@@ -137,6 +145,103 @@ def needed(entry: Entry, entries: Mapping[str, Entry], providers: Mapping[str, s
     return found
 
 
+def current_python(satisfier: Callable[[str], str | None]) -> str:
+    """Python's versioned folder in Arch Linux's repositories, which can be ahead of the running one:
+    what was built for the old one, pkgkiln itself among it, has to be ready for the upgrade."""
+    minor = sys.version_info.minor
+    while satisfier(f"python>=3.{minor + 1}"):
+        minor += 1
+    return f"python3.{minor}"
+
+
+def pinned(dependency: str) -> bool:
+    """Whether a dependency holds a package at a version or below it. One that asks for a version or a
+    newer one isn't met by a rebuild either, and a soname is checked by itself."""
+    match = resolve.CONSTRAINT.match(dependency)
+    return bool(match and match["op"] in ("=", "<", "<=") and not SONAME.match(dependency))
+
+
+def unmet(entries: Mapping[str, Entry], satisfier: Callable[[str], str | None]) -> dict[str, str]:
+    """The packages of the repository held at a version that nothing has any more, neither Arch Linux's
+    repositories nor this one, each with the first such dependency."""
+    found = {}
+    for name, entry in sorted(entries.items()):
+        for dependency in entry.depends:
+            if (
+                pinned(dependency)
+                and satisfier(dependency) is None
+                and not any(resolve.candidate_satisfies(other, dependency) for other in entries.values())
+            ):
+                found[name] = dependency
+                break
+    return found
+
+
+def stuck(unmet: Mapping[str, str], registries: Registries) -> dict[str, str]:
+    """Those of unmet whose PKGBUILD names the version itself: building them again changes nothing."""
+    if not unmet:
+        return {}
+    candidates = registries.lookup(list(unmet))
+    return {
+        name: dependency
+        for name, dependency in unmet.items()
+        if name in candidates and dependency in candidates[name].depends
+    }
+
+
+def broken(
+    entries: Mapping[str, Entry],
+    satisfier: Callable[[str], str | None],
+    files_database: Path | None = None,
+    python: str = "",
+    without: Collection[str] = (),
+) -> dict[str, str]:
+    """The pkgbases of the repository that what satisfier knows has broken: a soname or a version
+    nothing has any more, an old Python's folder; each with its first reason. Not the versions of the
+    packages in without (stuck)."""
+    provided = {item for entry in entries.values() for item in [entry.name, *entry.provides]}
+    folders = python_folders(files_database) if files_database else {}
+    python = python or (current_python(satisfier) if folders else "")
+    held = unmet(entries, satisfier)
+    reasons: dict[str, str] = {}
+    for name, entry in sorted(entries.items()):
+        if entry.base in reasons or not entry.filename or name.endswith("-debug"):
+            continue
+        for dependency in entry.depends:
+            # A soname's version is part of it (libfoo.so=1-64): a bump to 2 doesn't provide 1
+            if SONAME.match(dependency) and dependency not in provided and satisfier(dependency) is None:
+                reasons[entry.base] = f"links to {dependency}, which nothing provides any more"
+                break
+        if entry.base in reasons:
+            continue
+        if name in held and name not in without:
+            reasons[entry.base] = f"needs {held[name]}, which nothing has any more"
+            continue
+        stale = sorted(folders.get(f"{name}-{entry.version}", set()) - {python})
+        if stale:
+            reasons[entry.base] = (
+                f"has files in usr/lib/{stale[0]}, Python is {python.removeprefix('python')}"
+            )
+    return reasons
+
+
+def run_check() -> int:
+    """rebuild-check, for pacman's hook: say what the transaction broke in the system repository, from
+    what is there already. Nothing to say without such a repository, as on its clients."""
+    from pkgkiln.build import BuildError, SystemRepo  # here: build imports unneeded's users
+
+    try:
+        system = SystemRepo.find()
+    except BuildError:
+        return 0
+    found = broken(read_database(system.db), resolve.system_satisfier(), system.root / f"{system.name}.files")
+    for base, reason in sorted(found.items()):
+        print(f"{base}: {reason}")
+    if found:
+        print("pkgkiln sync builds them again, pkgkiln reinstall installs them")
+    return 0
+
+
 def due(
     entries: Mapping[str, Entry],
     root: Path,
@@ -146,15 +251,13 @@ def due(
     files_database: Path | None = None,
     cache: BuildinfoCache | None = None,
     files: Collection[str] | None = None,
-    python: str = f"python{sys.version_info.major}.{sys.version_info.minor}",
+    python: str = "",
+    without: Collection[str] = (),
 ) -> dict[str, str]:
     """The pkgbases of the repository due for a rebuild, each with its first reason; files are the names
-    of those in its folder, if what's missing counts."""
+    of those in its folder, if what's missing counts, without the packages stuck at a version."""
     ignore, checkdepends = ignore or {}, checkdepends or {}
     cache = cache or BuildinfoCache()
-    # A soname's version is part of it (libfoo.so=1-64): a bump to 2 doesn't provide 1
-    provided = {item for entry in entries.values() for item in [entry.name, *entry.provides]}
-    folders = python_folders(files_database) if files_database else {}
     # Names and what's provided, to the package of the repository that has them (its own name first)
     providers = {bare(item): name for name, entry in entries.items() for item in entry.provides}
     providers.update({name: name for name in entries})
@@ -186,18 +289,7 @@ def due(
             if ours.builddate > entry.builddate:
                 reasons[entry.base] = f"built against {dependency} {version}, built again since"
                 break
-        if entry.base in reasons:
-            continue
-        for dependency in entry.depends:
-            if SONAME.match(dependency) and dependency not in provided and satisfier(dependency) is None:
-                reasons[entry.base] = f"links to {dependency}, which nothing provides any more"
-                break
-        if entry.base in reasons:
-            continue
-        stale = sorted(folders.get(f"{name}-{entry.version}", set()) - {python})
-        if stale:
-            reasons[entry.base] = (
-                f"has files in usr/lib/{stale[0]}, Python is {python.removeprefix('python')}"
-            )
+    for base, reason in broken(entries, satisfier, files_database, python, without).items():
+        reasons.setdefault(base, reason)
     cache.save({cache.key(entry) for entry in entries.values()})
     return reasons

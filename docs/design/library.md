@@ -243,7 +243,7 @@ splits in two:
   that installing a VCS package means. The summary and the review show the upstream commits since
   the last build, as the review shows a PKGBUILD's changes.
 - **The tray** of `pkgkiln` runs as the person logged in, and reads the summary, the state and the
-  database, all of them readable: ready to add, waiting for a review, packages to `reinstall`,
+  database, all of them readable: the system's updates, ready to add, waiting for a review, packages to `reinstall`,
   `aur-status`' findings. With a registry checkout configured, it shows the maintainer's update check
   of `pkgkiln-dev` too.
 
@@ -412,8 +412,15 @@ its own folder without linking to anything. pkgkiln decides from the packages' m
   packages as `depend = libfoo.so=1-64`. When no repository provides that soname any more, the
   package is due, as Arch's `sogrep` finds them. Game libraries were never declared, so they can't
   raise a false alarm.
+- **A version nothing has any more**: `nginx=1.30.9`, `<` or `<=`, neither in Arch's repositories nor
+  in this one. Where `package()` took it from its build, as the nginx modules do, a rebuild takes the
+  new one. Where the PKGBUILD names it (`dotnet-build-deps`), the rebuild would be the same package
+  again, due for ever: compared with the registry's dependencies, such a package is *stuck*, and
+  reported instead. A dependency on a version or newer is no reason: a rebuild doesn't bring it.
 - **An interpreter's versioned folder that is gone**: files in `/usr/lib/python3.13` once Python is
-  3.14, from the package's file list in the `.files` database, without unpacking anything.
+  3.14, from the package's file list in the `.files` database, without unpacking anything. The Python
+  that counts is the repositories', not the running one: pkgkiln is in such a folder itself, and has
+  to be built for the new Python while it still runs on the old one.
 - **What never reaches the output** doesn't count: `checkdepends` by themselves, as they only serve
   `check()`, and what `pkgkiln.toml` lists per package (`[rebuild] ignore`), for a build dependency
   that is only a tool.
@@ -428,6 +435,18 @@ need no review. A rebuild keeps its version, so `reinstall` installs it afterwar
 packages. A package file never changes, so its `.BUILDINFO`, the archive's first member, is read
 once and kept in a cache of the user's by file name: no privilege, and a plan opens no package file
 twice.
+
+**Before the upgrade, not after it.** The last three come from Arch Linux's updates, and pacman stops
+at a package held at an old version, so they're needed first. The host's sync databases only change
+with the upgrade itself, and refreshing them alone would invite a partial one. So `sync`, its
+preparation and `status` have a copy of their own, as `checkupdates` does, in the cache of the user
+running them, and the preparation runs every six hours. What it built can be outdated itself before
+a person publishes it: at the same version it would pass for the rebuild still due, so staged
+packages go through the same checks, and those that fail are built again. After the upgrade,
+pacman's hook runs the offline checks (`rebuild-check`) as root, from the installed code, for what
+wasn't prepared. The tray shows the system's updates with the rebuilds they need, and so replaces
+an update notifier; `reinstall --upgrade` puts the rebuilds, at the same version, and the upgrade
+into one transaction.
 
 ### Review
 
@@ -788,6 +807,8 @@ Each step keeps the tests passing and the current commands working:
     package named like the dependency.
 14. Rebuilds: the `.BUILDINFO` of each package added kept in the state, the three checks, the
     rebuilds in `sync`'s plan and the preparation, `[rebuild] ignore`.
+15. Rebuilds before the upgrade: the copy of the sync databases, the versions nothing has any more,
+    pacman's hook, the system's updates in `status` and the tray, `reinstall --upgrade`.
 
 ## Name
 

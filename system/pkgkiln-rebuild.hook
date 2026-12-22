@@ -1,0 +1,12 @@
+# Says which packages of the system's own repository an upgrade broke, a library's soname, a version
+# they are held at or Python's folder having moved on (pkgkiln rebuild-check): offline, from the
+# metadata, and never in the way of the upgrade.
+[Trigger]
+Operation = Upgrade
+Type = Package
+Target = *
+
+[Action]
+Description = Checking which packages of ours need building again...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/pkgkiln-rebuild

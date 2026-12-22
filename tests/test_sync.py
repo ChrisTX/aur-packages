@@ -279,6 +279,32 @@ def test_reviewed_again(chain_and_state: tuple[Registries, RepoState]) -> None:
     assert planned(False).reasons == {"aurdep": "your edit isn't built yet"}
 
 
+def test_outdated_builds(
+    chain_and_state: tuple[Registries, RepoState], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build that waited for its publication while Arch Linux moved on is built again."""
+    from pkgkiln import system as system_side
+    from tests.test_repodb import package_file
+
+    def nothing(dependency: str) -> str | None:
+        return None
+
+    chain, _ = chain_and_state
+    monkeypatch.setattr(system_side, "STAGING", tmp_path / "staging")
+    assert sync.outdated_builds("aur", {}, nothing, chain) == []
+    staged = tmp_path / "staging" / "aur"
+    staged.mkdir(parents=True)
+    package_file(staged, "module", "1-1", depend=["nginx=1.30"])
+    package_file(staged, "module-doc", "1-1", base=["module"])
+    package_file(staged, "other", "1-1", depend=["module=1-1"])
+    repo = entries(broken="1-1")
+    repo["broken"].depends, repo["broken"].filename = ["nginx=1.29"], "broken.pkg.tar.zst"
+    has = {"nginx=1.30": "extra/nginx"}
+    assert sync.outdated_builds("aur", repo, has.get, chain) == []
+    # Of the staged ones, those of its pkgbase
+    assert sync.outdated_builds("aur", repo, nothing, chain) == ["module", "module-doc"]
+
+
 def test_drop_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from pkgkiln import system as system_side
     from tests.test_repodb import package_file

@@ -1,9 +1,10 @@
-# Prepares the builds of a registry daily, and after a boot that missed it
+# Prepares the builds of a registry every six hours, and after a boot that missed it: what Arch Linux's
+# updates break should be ready before they're installed
 [Unit]
-Description=Prepare the builds of the registry %i for publishing daily
+Description=Prepare the builds of the registry %i for publishing regularly
 
 [Timer]
-OnCalendar=daily
+OnCalendar=0/6:00
 Persistent=true
 RandomizedDelaySec=1h
 

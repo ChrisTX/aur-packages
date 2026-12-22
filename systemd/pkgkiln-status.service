@@ -1,5 +1,5 @@
 # Writes what the system repository has for the user (pkgkiln status: staged and waiting for a review,
-# to reinstall, rebuilds due, the AUR's packages to look at) to ~/.local/state/pkgkiln/status.json,
+# to reinstall, rebuilds due, the AUR's packages to look at, what pacman -Syu would upgrade) to ~/.local/state/pkgkiln/status.json,
 # which the tray icon shows. Installed with pkgkiln tray install, which sets the checkout in a drop-in
 # (checkout.conf).
 [Unit]

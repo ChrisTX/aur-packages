@@ -1,8 +1,9 @@
 """pkgkiln status: what the system repository has for the person using it (docs/design/library.md,
 Preparing and publishing): what the preparation staged and what waits for a review, the installed
-packages rebuilt at the same version (reinstall), the rebuilds due, and the AUR's packages to look at
-(aur-status). With --state the same goes to ~/.local/state/pkgkiln/status.json, which the tray shows;
-a user timer runs it daily.
+packages rebuilt at the same version (reinstall), the rebuilds due, the AUR's packages to look at
+(aur-status), and what pacman -Syu would upgrade, with the rebuilds it needs first. All against the
+mirrors' current databases, in a copy of the user's (syncdb.py). With --state the same goes to
+~/.local/state/pkgkiln/status.json, which the tray shows; a user timer runs it every few hours.
 """
 
 from __future__ import annotations
@@ -15,9 +16,10 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import aurstatus, rebuild, reinstall, resolve
+from pkgkiln import aurstatus, aurweb, rebuild, reinstall, resolve, syncdb
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo
+from pkgkiln.registries import LocalRegistry, Registries
 from pkgkiln.repo import Checkout
 from pkgkiln.state import state_file
 from pkgkiln.unneeded import read_database
@@ -46,20 +48,36 @@ def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[s
         aur = aurstatus.notes(checkout)
     except Exception:  # noqa: BLE001 (the AUR unreachable, whatever the error)
         aur = (previous or {}).get("aur") or []
+    databases = syncdb.refresh()
+    satisfier = resolve.system_satisfier(databases)
+    held = rebuild.unmet(entries, satisfier)
+    try:
+        stuck = rebuild.stuck(held, Registries.default(checkout))
+    except aurweb.AurError:
+        stuck = rebuild.stuck(held, Registries([LocalRegistry("ours", checkout)]))
+    installed = reinstall.installed_entries()
+    files_database = system.root / f"{system.name}.files"
+    broken = rebuild.broken(entries, satisfier, files_database, without=stuck)
     return {
         "checked": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
         "repository": system.name,
         "checkout": str(checkout.root),
         "prepared": prepared(system.name),
-        "reinstall": reinstall.rebuilt(entries, reinstall.installed_entries()),
+        "registry": checkout.config().name,
+        "reinstall": reinstall.rebuilt(entries, installed),
         "rebuilds": rebuild.due(
             entries,
             system.root,
-            resolve.system_satisfier(),
+            satisfier,
             ignore=checkout.config().rebuild_ignore,
-            files_database=system.root / f"{system.name}.files",
+            files_database=files_database,
             files={path.name for path in system.root.iterdir()},
+            without=stuck,
         ),
+        # What an upgrade now would stop at, or leave broken
+        "first": sorted({entries[n].base for n in entries if n in installed} & set(broken)),
+        "stuck": stuck,
+        "updates": syncdb.updates(databases),
         "aur": aur,
     }
 
@@ -82,6 +100,15 @@ def lines(status: dict[str, Any]) -> list[str]:
     if status["reinstall"]:
         found.append(f"To reinstall (pkgkiln reinstall): {' '.join(status['reinstall'])}")
     found += [f"Rebuild due: {base}: {reason}" for base, reason in sorted(status["rebuilds"].items())]
+    found += [
+        f"Needs a new PKGBUILD: {name} is held at {dependency}, which nothing has any more"
+        for name, dependency in sorted(status.get("stuck", {}).items())
+    ]
+    if updates := status.get("updates"):
+        found.append(f"{plural(len(updates), 'package')} to upgrade (pacman -Syu):")
+        found += [f"  {update['name']} {update['old']} -> {update['new']}" for update in updates]
+    if first := status.get("first"):
+        found.append(f"To build before that upgrade (pkgkiln sync): {' '.join(first)}")
     found += [f"AUR: {note['folder']}: {note['message']}" for note in status["aur"]]
     return found
 

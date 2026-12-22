@@ -97,10 +97,15 @@ def main() -> int:
         # it), whatever umask sudo kept of the person's
         os.umask(0o022)
     if os.geteuid() == 0:
-        # As root only the commit of a staged change, from this installed code: never a checkout's,
-        # which its user could change (docs/design/library.md, Who owns what)
+        # As root only the commit of a staged change and the check of pacman's hook, from this
+        # installed code: never a checkout's, which its user could change (docs/design/library.md,
+        # Who owns what)
+        if sys.argv[1:] == ["rebuild-check"]:
+            from pkgkiln.rebuild import run_check
+
+            return run_check()
         if sys.argv[1:3] != ["repo", "commit"] or len(sys.argv) != 4:
-            sys.exit(f"{tool}: doesn't run as root, apart from repo commit through sudo")
+            sys.exit(f"{tool}: doesn't run as root, apart from repo commit through sudo and rebuild-check")
         from pkgkiln.commit import run_commit
 
         return run_commit(Path(sys.argv[3]))

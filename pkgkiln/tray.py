@@ -1,5 +1,5 @@
-"""The tray icon and its daily checks: tray install, remove and run. Everyone's is pkgkiln status
-(pkgkiln-status.timer), what the system repository has for the user; pkgkiln-dev's install adds the
+"""The tray icon and its regular checks: tray install, remove and run. Everyone's is pkgkiln status
+(pkgkiln-status.timer), the system's updates and what the system repository has for the user; pkgkiln-dev's install adds the
 update check of the checkout's packages (pkgkiln-updates.timer)."""
 
 import importlib.util
@@ -102,7 +102,7 @@ def link_units(root: Path, service: str, timer: str, what: str) -> Path:
 
 
 def run_install(checkout: Checkout, dev: bool) -> int:
-    """Install the tray icon's autostart and its daily status of the system repository, and with dev
+    """Install the tray icon's autostart and its regular status of the system repository, and with dev
     (pkgkiln-dev's) the update check of this checkout's packages."""
     root = checkout.root
     replace_old()
@@ -115,7 +115,7 @@ def run_install(checkout: Checkout, dev: bool) -> int:
         dropins.append(link_units(root, SERVICE, TIMER, "whose packages are checked"))
     systemctl("daemon-reload")
     systemctl("enable", "--now", STATUS_TIMER, *([TIMER] if dev else []))
-    autostart = config_home() / "autostart" / AUTOSTART
+    autostart, other = config_home() / "autostart" / AUTOSTART, "arch-update-tray.desktop"
     autostart.parent.mkdir(parents=True, exist_ok=True)
     autostart.write_text(
         "[Desktop Entry]\nType=Application\nName=pkgkiln\n"
@@ -124,6 +124,12 @@ def run_install(checkout: Checkout, dev: bool) -> int:
         f"Exec={exec_argument(str(root / 'pkgkiln-dev'))} tray run\n"
         "NoDisplay=true\nX-GNOME-Autostart-enabled=true\n"
     )
+    if any(
+        path.exists() for path in (config_home() / "autostart" / other, Path("/etc/xdg/autostart") / other)
+    ):
+        print(
+            "arch-update's icon starts as well, which this one replaces: remove arch-update, or its autostart"
+        )
     print(f"Installed the units of {root / 'systemd'}, {', '.join(map(str, dropins))} and {autostart}")
     # A first result for the tray, and the tray itself in a graphical session
     systemctl("start", "--no-block", STATUS_SERVICE, *([SERVICE] if dev else []))

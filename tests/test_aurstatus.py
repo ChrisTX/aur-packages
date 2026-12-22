@@ -5,7 +5,18 @@ from typing import Any
 
 import pytest
 
-from pkgkiln import aurstatus, build, maintainers, rebuild, reinstall, resolve, status, tray_icon, unneeded
+from pkgkiln import (
+    aurstatus,
+    build,
+    maintainers,
+    rebuild,
+    reinstall,
+    resolve,
+    status,
+    syncdb,
+    tray_icon,
+    unneeded,
+)
 from pkgkiln.repo import Checkout
 
 
@@ -116,7 +127,9 @@ def test_aur_notes_of_the_daily_check(monkeypatch: pytest.MonkeyPatch, tmp_path:
     monkeypatch.setattr(status, "SystemRepo", FakeSystem(tmp_path))
     monkeypatch.setattr(status, "read_database", lambda db: {})
     monkeypatch.setattr(reinstall, "installed_entries", dict)
-    monkeypatch.setattr(resolve, "system_satisfier", lambda: None)
+    monkeypatch.setattr(syncdb, "refresh", lambda: tmp_path)
+    monkeypatch.setattr(syncdb, "updates", lambda dbpath: [])
+    monkeypatch.setattr(resolve, "system_satisfier", lambda dbpath: lambda dependency: None)
     monkeypatch.setattr(rebuild, "due", lambda *args, **kwargs: {})
 
     def unreachable(checkout: Any) -> list[dict[str, str]]:

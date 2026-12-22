@@ -92,6 +92,25 @@ def test_launcher_refuses_a_checkouts_code_as_root_or_the_build_user(monkeypatch
         launcher.main()
 
 
+def test_root_runs_the_check_of_pacmans_hook(monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import rebuild
+
+    monkeypatch.setattr(os, "geteuid", lambda: 0)
+    monkeypatch.setattr(launcher, "installed", lambda folder: True)
+    monkeypatch.setattr(rebuild, "run_check", lambda: 0)
+    monkeypatch.setattr(sys, "argv", ["pkgkiln", "rebuild-check"])
+    umask = os.umask(0o022)
+    try:
+        assert launcher.main() == 0
+        # Nothing else, and not with arguments either
+        for arguments in (["rebuild-check", "x"], ["sync"], ["status"]):
+            monkeypatch.setattr(sys, "argv", ["pkgkiln", *arguments])
+            with pytest.raises(SystemExit, match="doesn't run as root"):
+                launcher.main()
+    finally:
+        os.umask(umask)
+
+
 def test_review_shell_reads_an_extracted_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     clone = tmp_path / "clone"
     clone.mkdir()

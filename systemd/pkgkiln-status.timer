@@ -1,12 +1,13 @@
-# Runs pkgkiln status daily, and after a boot if it was missed. The tray reads the summary of the
+# Runs pkgkiln status every three hours, and after a boot if it was missed; the tray runs it after
+# each of pacman's transactions as well. The tray reads the summary of the
 # build user's preparation (pkgkiln-prepare@.timer) itself, as it's written
 [Unit]
-Description=Check what the pkgkiln repository has for you daily
+Description=Check what the pkgkiln repository has for you regularly
 
 [Timer]
-OnCalendar=daily
+OnCalendar=0/3:00
 Persistent=true
-RandomizedDelaySec=1h
+RandomizedDelaySec=15min
 
 [Install]
 WantedBy=timers.target
