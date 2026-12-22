@@ -16,6 +16,8 @@ provides at runtime and no package ever has; and it misses powershell, which cop
   changes; checkdepends and what pkgkiln.toml ignores ([rebuild] ignore) don't either.
 - a soname it links to that nothing provides any more (depend = libfoo.so=1-64), as Arch's sogrep
   finds them; the game's libraries were never declared.
+- a package the database lists whose file is gone from the repository's folder, a -debug one's
+  included, e.g. after a clean-up of pacman's cache that had the folder as one (paccache -k0).
 - files in an interpreter's versioned folder that isn't the current one (usr/lib/python3.13 once
   Python is 3.14), from the repository's files database.
 
@@ -143,9 +145,11 @@ def due(
     checkdepends: Mapping[str, Collection[str]] | None = None,
     files_database: Path | None = None,
     cache: BuildinfoCache | None = None,
+    files: Collection[str] | None = None,
     python: str = f"python{sys.version_info.major}.{sys.version_info.minor}",
 ) -> dict[str, str]:
-    """The pkgbases of the repository due for a rebuild, each with its first reason."""
+    """The pkgbases of the repository due for a rebuild, each with its first reason; files are the names
+    of those in its folder, if what's missing counts."""
     ignore, checkdepends = ignore or {}, checkdepends or {}
     cache = cache or BuildinfoCache()
     # A soname's version is part of it (libfoo.so=1-64): a bump to 2 doesn't provide 1
@@ -155,6 +159,10 @@ def due(
     providers = {bare(item): name for name, entry in entries.items() for item in entry.provides}
     providers.update({name: name for name in entries})
     reasons: dict[str, str] = {}
+    if files is not None:
+        for name, entry in sorted(entries.items()):
+            if entry.filename and entry.filename not in files:
+                reasons.setdefault(entry.base, f"the file of {name} is missing from the repository")
     for name, entry in sorted(entries.items()):
         if entry.base in reasons or not entry.filename or name.endswith("-debug"):
             continue

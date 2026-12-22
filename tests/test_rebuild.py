@@ -129,3 +129,14 @@ def test_a_rebuild_at_the_same_version_is_read_again(tmp_path: Path) -> None:
     assert due(10) == {"app": "built against lib 1-1, the repository has 2-1"}
     build("2-1")
     assert due(20) == {}
+
+
+def test_a_missing_file(tmp_path: Path) -> None:
+    entries = {"app": entry("app", "1-1"), "app-debug": entry("app-debug", "1-1"), "lib": entry("lib", "1-1")}
+    entries["app-debug"].base = "app"
+    due = rebuild.due(
+        entries, tmp_path, nothing, cache=cache(tmp_path, {}), files=["app.pkg.tar.zst", "lib.pkg.tar.zst"]
+    )
+    assert due == {"app": "the file of app-debug is missing from the repository"}
+    # Without the folder's files, nothing is said about them
+    assert rebuild.due(entries, tmp_path, nothing, cache=cache(tmp_path, {})) == {}

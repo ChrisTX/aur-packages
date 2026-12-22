@@ -58,6 +58,7 @@ def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[s
             resolve.system_satisfier(),
             ignore=checkout.config().rebuild_ignore,
             files_database=system.root / f"{system.name}.files",
+            files={path.name for path in system.root.iterdir()},
         ),
         "aur": aur,
     }

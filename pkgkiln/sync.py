@@ -350,6 +350,7 @@ def run_sync(
                 resolve.system_satisfier(),
                 ignore=checkout.config().rebuild_ignore,
                 files_database=system.root / f"{system.name}.files",
+                files={path.name for path in system.root.iterdir()},
             )
             if rebuilds
             else None
