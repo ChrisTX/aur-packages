@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=9
+pkgrel=10
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -38,7 +38,10 @@ checkdepends=(
 )
 optdepends=(
   'nvchecker: for updates, upgrade and the daily check'
-  'pacman-contrib: for upgrade (updpkgsums)'
+  'pacman-contrib: for upgrade and edits in the review (updpkgsums)'
+  'fzf: for the view of the review'
+  'bat: to highlight files in the review'
+  'git-delta: to highlight changes in the review'
   'jq: for the update checks of some packages'
   'github-cli: for its token, in pins and upgrade'
   'python-gobject: for the tray icon'
