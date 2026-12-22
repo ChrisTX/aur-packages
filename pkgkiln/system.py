@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 import pwd
 import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 BUILD_USER = "pkgkiln"
@@ -54,6 +55,27 @@ def as_build_user(command: list[str], cwd: Path = BUILD_HOME) -> list[str]:
     # (a checkout in someone's home), and git, for one, won't start there. sudo keeps the umask as
     # well: with a stricter one, like 027, the person couldn't read what the build user fetched
     return [*sudo(), "-u", BUILD_USER, "--", "sh", "-c", IN_FOLDER, str(cwd), *command]
+
+
+def stoppable(command: Sequence[str], cwd: Path | None = None, env: Mapping[str, str] | None = None) -> int:
+    """Run a command that takes long, through sudo as a rule, so that Ctrl-C stops the whole run and
+    not only what runs innermost: its exit code, or KeyboardInterrupt once it has cleaned up.
+
+    With a terminal as its input, sudo puts it into raw mode and hands Ctrl-C on as a character, to
+    the innermost sudo's terminal: only the makepkg there would stop, which looks like a build that
+    failed. Without, it stays a signal to everything in the foreground, which sudo hands on as well."""
+    stopped = False
+    with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL) as process:
+        while True:
+            try:
+                code = process.wait()
+                break
+            except KeyboardInterrupt:
+                # It got the signal too: makechrootpkg removes its locks and mounts
+                stopped = True
+    if stopped:
+        raise KeyboardInterrupt
+    return code
 
 
 def git(clone: Path, *arguments: str) -> list[str]:

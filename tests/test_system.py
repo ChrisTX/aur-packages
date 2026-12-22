@@ -1,6 +1,8 @@
 """The system side: the build user, its folders and system files, and where only installed code runs."""
 
+import contextlib
 import os
+import pty
 import pwd
 import re
 import shutil
@@ -225,3 +227,31 @@ def test_registry_config(tmp_path: Path) -> None:
         "theirs",
         "https://example.org/r.git",
     )
+
+
+def test_ctrl_c_stops_the_run_after_the_cleanup() -> None:
+    """On a terminal of its own: the command gets Ctrl-C as well, and is waited for."""
+    script = (
+        "import signal\nfrom pkgkiln import system\n"
+        # Ignored where the tests run in the background of a shell, which their processes inherit
+        "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
+        "command = ['sh', '-c', 'trap \"sleep 0.3; echo cleaned up; exit 255\" INT; echo ready; "
+        "sleep 20 & wait']\n"
+        "try:\n    print('code', system.stoppable(command))\n"
+        "except KeyboardInterrupt:\n    print('stopped')\n"
+    )
+    pid, terminal = pty.fork()
+    if pid == 0:
+        os.execv(sys.executable, [sys.executable, "-c", script])
+    output = b""
+    # Linux ends a terminal nothing has open any more with an error
+    with contextlib.suppress(OSError):
+        while data := os.read(terminal, 1024):
+            output += data
+            if b"ready" in data:
+                os.write(terminal, b"\x03")
+    os.close(terminal)
+    os.waitpid(pid, 0)
+    # The terminal echoes the key as ^C
+    assert output.replace(b"^C", b"").split() == [b"ready", b"cleaned", b"up", b"stopped"]
+    assert system.stoppable(["sh", "-c", "exit 3"]) == 3

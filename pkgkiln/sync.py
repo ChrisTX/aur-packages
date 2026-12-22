@@ -642,7 +642,12 @@ def run_sync(
     settings.stage = prepare
     if settings.system_repo is None:
         settings.system_repo = True
-    status = build.run_build(worktree, [], settings, planned=folders)
+    try:
+        status = build.run_build(worktree, [], settings, planned=folders)
+    except KeyboardInterrupt:
+        if upgraded:
+            remove_worktree(checkout, worktree.root)
+        raise
     if prepare:
         # Published by a person, with the records (sync on a terminal)
         write_summary(system.name, result, waiting, status)

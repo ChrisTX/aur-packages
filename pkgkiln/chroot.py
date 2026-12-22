@@ -15,11 +15,11 @@ import shlex
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pkgkiln import repodb
+from pkgkiln import repodb, system
 
 # The variables makechrootpkg passes on to makepkg, which sudo would drop (aur chroot's list)
 PASSED_ON = (
@@ -32,6 +32,12 @@ PASSED_ON = (
     "GNUPGHOME",
     "SSH_AUTH_SOCK",
 )
+
+
+def run(command: list[str], cwd: Path | None = None, env: Mapping[str, str] | None = None) -> None:
+    """One of devtools' commands, which has to succeed; Ctrl-C stops the run (system.stoppable)."""
+    if code := system.stoppable(command, cwd, env):
+        raise subprocess.CalledProcessError(code, command)
 
 
 def auth() -> list[str]:
@@ -108,7 +114,7 @@ class Chroot:
             return
         self.failed = True
         for command in self.prepare_commands():
-            subprocess.run(command, check=True)
+            run(command)
         self.prepared, self.failed = True, False
 
     def build_command(self, preinstall: Sequence[str] = ()) -> list[str]:
@@ -134,7 +140,11 @@ class Chroot:
         environment = {**os.environ, "PKGDEST": str(output)}
         if gnupghome:
             environment["GNUPGHOME"] = gnupghome
-        subprocess.run(self.build_command(preinstall), cwd=folder, env=environment, check=True)
+        try:
+            run(self.build_command(preinstall), folder, environment)
+        except KeyboardInterrupt:
+            shutil.rmtree(output, ignore_errors=True)
+            raise
         return sorted(
             path for path in output.iterdir() if ".pkg.tar" in path.name and not path.name.endswith(".sig")
         )

@@ -1,12 +1,11 @@
 """Clean-chroot builds with devtools, without aur build."""
 
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from pkgkiln import chroot, repodb
+from pkgkiln import chroot, repodb, system
 from tests.test_repodb import package_file
 
 
@@ -68,11 +67,11 @@ def test_auth(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_prepared_once(container: chroot.Chroot, monkeypatch: pytest.MonkeyPatch) -> None:
     runs: list[list[str]] = []
 
-    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], *_: Any) -> int:
         runs.append(command)
-        return subprocess.CompletedProcess(command, 0, stdout="")
+        return 0
 
-    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(system, "stoppable", run)
     (container.root).mkdir(parents=True)
     container.prepare()
     container.prepare()

@@ -119,7 +119,13 @@ def main() -> int:
         sys.path.insert(0, str(root))
     from pkgkiln.cli import run
 
-    return run(root, cwd, sys.argv[1:], tool)
+    try:
+        return run(root, cwd, sys.argv[1:], tool)
+    except KeyboardInterrupt:
+        # The person's own process says it, not the build user's within it
+        if not runs_installed_code_only():
+            print(f"\n{tool}: stopped", file=sys.stderr)
+        return 130
 
 
 def main_dev() -> int:

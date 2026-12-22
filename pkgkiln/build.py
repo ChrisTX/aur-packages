@@ -973,9 +973,7 @@ def build_as_build_user(
     command += [argument for folder in planned for argument in ("--planned", folder)]
     command += list(names)
     # In the clone, which the launcher takes for the checkout to work on
-    return subprocess.run(
-        system_side.as_build_user(command, cwd=registry), cwd=registry, check=False
-    ).returncode
+    return system_side.stoppable(system_side.as_build_user(command, cwd=registry), cwd=registry)
 
 
 def publish_staged(system: SystemRepo, remove: bool) -> int:
@@ -1310,7 +1308,15 @@ def run_build(
                     else system_side.registry_clone(config.name, config.remote)
                 )
                 against_testing(build)
-                status = build_as_build_user(system, registry, build, names, planned or ())
+                try:
+                    status = build_as_build_user(system, registry, build, names, planned or ())
+                except KeyboardInterrupt:
+                    print(
+                        f"Nothing published: what was built is kept in {system_side.staging(system.name)}, "
+                        "where the next run continues",
+                        file=sys.stderr,
+                    )
+                    raise
                 outcome = Outcome.load(system_side.staging(system.name)) if status else None
                 if status and outcome is None:
                     return status

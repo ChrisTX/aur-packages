@@ -527,13 +527,7 @@ def test_build_as_build_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
     monkeypatch.setattr(system_side, "running_as_build_user", lambda: False)
     calls: list[tuple[list[str], Any]] = []
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda command, **kwargs: record(
-            calls, (command, kwargs.get("cwd")), subprocess.CompletedProcess(command, 0)
-        ),
-    )
+    monkeypatch.setattr(system_side, "stoppable", lambda command, cwd=None: record(calls, (command, cwd), 0))
     repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
     settings = build.Build(add=True, fetch_keys=True)
     assert (
@@ -646,6 +640,16 @@ def test_run_build_hands_a_root_repository_to_the_build_user(
     build.Outcome(failed=["app"]).save(staged)
     assert build.run_build(checkout, ["app"], build.Build(add=True)) == 1
     assert built == ["published"]
+    # Ctrl-C publishes nothing either, whatever an earlier build left
+    built.clear()
+
+    def stopped(*args: Any) -> int:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(build, "build_as_build_user", stopped)
+    with pytest.raises(KeyboardInterrupt):
+        build.run_build(checkout, ["app"], build.Build(add=True))
+    assert built == []
 
 
 def test_carry_on_past_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -671,10 +675,12 @@ def test_carry_on_past_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
         package("tool"),
     ]
     tried: list[str] = []
-    offline = False
+    offline = stop = False
 
     def fake_build(self: Any, folder: Path, *_: Any) -> list[Path]:
         tried.append(folder.name)
+        if stop:
+            raise KeyboardInterrupt
         self.failed = offline
         if offline or folder.name == "app":
             raise subprocess.CalledProcessError(255, ["makechrootpkg"])
@@ -711,6 +717,12 @@ def test_carry_on_past_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert outcome == build.Outcome(["app"], {"plugin": "app", "extra": "plugin"}, ["lib"])
     names = [path.name for path in build.without_held(build.package_files(repo), outcome)]
     assert names == ["tool-1-1-x86_64.pkg.tar.zst"]
+    # Ctrl-C isn't a failure to carry on past
+    stop = True
+    with pytest.raises(KeyboardInterrupt):
+        run("stopped", build.Build(stage=True))
+    assert tried == ["lib"]
+    stop = False
     # A build for its own sake stops there
     with pytest.raises(subprocess.CalledProcessError):
         run("private", build.Build())
