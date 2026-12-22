@@ -546,7 +546,7 @@ def test_build_as_build_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     # The installed package's code, in the build user's clone of the registry, into the staging folder
     assert command == [
         "sudo", "-u", "pkgkiln", "--",
-        "env", f"--chdir={tmp_path / 'registry'}",
+        "sh", "-c", system_side.IN_FOLDER, str(tmp_path / "registry"),
         "/usr/bin/pkgkiln", "build", "--stage", "-K", "--planned", "a", "--planned", "/var/lib/pkgkiln/aur/b",
     ]  # fmt: skip
     assert cwd == tmp_path / "registry"
@@ -591,8 +591,10 @@ def test_publish_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "-u",
             "pkgkiln",
             "--",
-            "env",
-            "--chdir=/var/lib/pkgkiln/home",
+            "sh",
+            "-c",
+            system_side.IN_FOLDER,
+            "/var/lib/pkgkiln/home",
             "find",
             str(staged),
             "-mindepth",
@@ -604,8 +606,10 @@ def test_publish_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "-u",
             "pkgkiln",
             "--",
-            "env",
-            "--chdir=/var/lib/pkgkiln/home",
+            "sh",
+            "-c",
+            system_side.IN_FOLDER,
+            "/var/lib/pkgkiln/home",
             "rm",
             "-f",
             "--",

@@ -25,6 +25,8 @@ STAGING = Path("/var/cache/pkgkiln/staging")
 KEYRING = Path("/var/lib/pkgkiln/keyring")
 # The build user's home (system/pkgkiln.sysusers), where its commands start
 BUILD_HOME = Path("/var/lib/pkgkiln/home")
+# Runs a command (the arguments after the folder) in a folder ($0), its files readable by everyone
+IN_FOLDER = 'umask 022 && cd "$0" && exec "$@"'
 
 
 def system_repository(name: str) -> bool:
@@ -49,8 +51,9 @@ def as_build_user(command: list[str], cwd: Path = BUILD_HOME) -> list[str]:
     if running_as_build_user():
         return command
     # In its home: sudo keeps the folder it's run from, which the build user can't enter as a rule
-    # (a checkout in someone's home), and git, for one, won't start there
-    return [*sudo(), "-u", BUILD_USER, "--", "env", f"--chdir={cwd}", *command]
+    # (a checkout in someone's home), and git, for one, won't start there. sudo keeps the umask as
+    # well: with a stricter one, like 027, the person couldn't read what the build user fetched
+    return [*sudo(), "-u", BUILD_USER, "--", "sh", "-c", IN_FOLDER, str(cwd), *command]
 
 
 def git(clone: Path, *arguments: str) -> list[str]:
@@ -82,6 +85,9 @@ def registry_clone(name: str, remote: str) -> Path:
         )
     else:
         subprocess.run(as_build_user(["git", "clone", "--quiet", remote, str(target)]), check=True)
+    if not os.access(target, os.R_OK | os.X_OK):
+        # Else it would pass for a registry without packages
+        raise RuntimeError(f"Can't read {target}, the build user's clone of the registry {name}")
     return target
 
 

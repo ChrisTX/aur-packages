@@ -23,8 +23,10 @@ def test_as_build_user(monkeypatch: pytest.MonkeyPatch) -> None:
         "-u",
         "pkgkiln",
         "--",
-        "env",
-        "--chdir=/var/lib/pkgkiln/home",
+        "sh",
+        "-c",
+        system.IN_FOLDER,
+        "/var/lib/pkgkiln/home",
         "git",
         "fetch",
     ]
@@ -34,8 +36,10 @@ def test_as_build_user(monkeypatch: pytest.MonkeyPatch) -> None:
         "-u",
         "pkgkiln",
         "--",
-        "env",
-        "--chdir=/var/lib/pkgkiln/home",
+        "sh",
+        "-c",
+        system.IN_FOLDER,
+        "/var/lib/pkgkiln/home",
         "git",
     ]
     # The build user itself runs it as it is
@@ -140,6 +144,13 @@ def test_sudoers_parses() -> None:
     assert os.access(ROOT / "system" / "pkgkiln.sudoers", os.R_OK)
 
 
+def test_the_build_users_files_are_readable(tmp_path: Path) -> None:
+    """Whatever the person's umask, which sudo keeps: IN_FOLDER, as as_build_user runs commands."""
+    command = ["sh", "-c", system.IN_FOLDER, str(tmp_path), "touch", "a file"]
+    subprocess.run(command, check=True, umask=0o077)
+    assert (tmp_path / "a file").stat().st_mode & 0o777 == 0o644
+
+
 def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
     monkeypatch.setattr(system, "running_as_build_user", lambda: False)
@@ -148,6 +159,12 @@ def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
     with pytest.raises(RuntimeError, match="no remote"):
         system.registry_clone("ours", "")
+    # A clone the person can't read isn't taken for a registry without packages
+    (tmp_path / "ours").mkdir(mode=0)
+    with pytest.raises(RuntimeError, match="Can't read"):
+        system.registry_clone("ours", "https://example.org/r.git")
+    (tmp_path / "ours").chmod(0o755)
+    commands.clear()
     assert system.registry_clone("ours", "https://example.org/r.git") == tmp_path / "ours"
     assert commands == [
         [
@@ -155,8 +172,10 @@ def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "-u",
             "pkgkiln",
             "--",
-            "env",
-            "--chdir=/var/lib/pkgkiln/home",
+            "sh",
+            "-c",
+            system.IN_FOLDER,
+            "/var/lib/pkgkiln/home",
             "git",
             "clone",
             "--quiet",
@@ -168,7 +187,7 @@ def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     (tmp_path / "ours" / ".git").mkdir(parents=True)
     commands.clear()
     system.registry_clone("ours", "https://example.org/r.git")
-    assert [command[6:] for command in commands] == [
+    assert [command[8:] for command in commands] == [
         system.git(tmp_path / "ours", "fetch", "--quiet", "origin"),
         system.git(tmp_path / "ours", "checkout", "--quiet", "--force", "--detach", "origin/HEAD"),
     ]

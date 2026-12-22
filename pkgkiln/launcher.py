@@ -92,6 +92,10 @@ def main() -> int:
         sys.exit(
             f"{tool}: as root or as the build user only the installed package runs, not a checkout's code"
         )
+    if runs_installed_code_only():
+        # What root and the build user write is for others to read (a repository, the builds staged for
+        # it), whatever umask sudo kept of the person's
+        os.umask(0o022)
     if os.geteuid() == 0:
         # As root only the commit of a staged change, from this installed code: never a checkout's,
         # which its user could change (docs/design/library.md, Who owns what)

@@ -8,6 +8,7 @@ import pytest
 from pkgkiln import lookup, resolve
 from pkgkiln.registries import LocalRegistry
 from pkgkiln.repo import Checkout
+from pkgkiln.system import IN_FOLDER
 from tests.test_resolve import make_chain, system
 
 
@@ -70,6 +71,6 @@ def test_fetch(checkout: Checkout, tmp_path: Path, monkeypatch: pytest.MonkeyPat
     lookup.fetch("other", mirror=False, build_user=True)
     assert commands[-1] == [
         "sudo", "-u", "pkgkiln", "--",
-        "env", "--chdir=/var/lib/pkgkiln/home",
+        "sh", "-c", IN_FOLDER, "/var/lib/pkgkiln/home",
         "git", "clone", "--quiet", "https://aur.archlinux.org/other.git", "/var/lib/pkgkiln/aur/other",
     ]  # fmt: skip

@@ -313,7 +313,11 @@ def run_sync(
             return 2
         config = checkout.config()
         step(f"Updating the build user's clone of the registry ({config.remote})")
-        registry = system_side.registry_clone(config.name, config.remote)
+        try:
+            registry = system_side.registry_clone(config.name, config.remote)
+        except (RuntimeError, subprocess.CalledProcessError) as error:
+            print(error, file=sys.stderr)
+            return 1
         checkout = Checkout(registry, registry)
     chain = Registries.default(checkout)
     # Upstream releases (--upgrade): ours with a newer upstream version, upgraded in a worktree
