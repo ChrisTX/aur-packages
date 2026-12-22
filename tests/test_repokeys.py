@@ -183,7 +183,11 @@ def test_root_trusts_its_keys(system: build.SystemRepo, person: str, monkeypatch
 
 
 def test_resign(
-    system: build.SystemRepo, person: str, homes: Path, capsys: pytest.CaptureFixture[str]
+    system: build.SystemRepo,
+    person: str,
+    homes: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """The packages someone else signed get the person's signature, the files as they are."""
     # The one the repository had, signed by its owner before (an aurutils user)
@@ -199,6 +203,13 @@ def test_resign(
     state = RepoState.load("aur")
     assert repos.run_resign(dry_run=True) == 0
     assert repokeys.signer_of(state.keyring, package) == owner
+    # An installed pkgkiln older than repo resign applies the change without the signatures
+    with monkeypatch.context() as patch:
+        patch.setattr(commit, "commit", lambda change, system: commit.Result())
+        assert repos.run_resign(dry_run=False) == 1
+    output = capsys.readouterr()
+    assert "1 of 1 signatures weren't replaced" in output.err
+    assert "repo signers remove" not in output.out
     assert repos.run_resign(dry_run=False) == 0
     assert repokeys.signer_of(state.keyring, package) == person
     assert package.read_bytes() == content

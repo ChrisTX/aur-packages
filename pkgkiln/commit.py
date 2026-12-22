@@ -94,6 +94,12 @@ class Change:
 
     @classmethod
     def from_manifest(cls, data: dict[str, Any]) -> Change:
+        # From a newer pkgkiln, such as a checkout's: left out, the change would seem to have worked
+        if unknown := sorted(key for key, value in data.items() if value and key not in cls("").manifest()):
+            raise BuildError(
+                f"The installed pkgkiln is too old for this change ({', '.join(unknown)}), nothing was "
+                "changed: upgrade it first"
+            )
         return cls(
             repository=str(data["repository"]),
             add=[Path(path) for path in data.get("add", [])],
@@ -123,6 +129,8 @@ class Result:
     added: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     cleaned: list[Path] = field(default_factory=list)
+    # How many packages got a new signature (repo resign)
+    signed: int = 0
 
 
 def person() -> str:
@@ -376,6 +384,7 @@ def apply(change: Change, system: SystemRepo) -> Result:
             database.write(database_signer(system, state))
         if change.signatures:
             resign(change, system, state)
+            result.signed = len(change.signatures)
         if change.clean:
             result.cleaned = clean(system, state)
         if change.publish:
@@ -493,11 +502,11 @@ def run_commit(staging: Path) -> int:
         )
         return 1
     data = json.loads((staging / MANIFEST).read_text())
-    change = Change.from_manifest(data)
-    # Only the staging folder's own files, whatever paths the manifest names
-    change.add = [staging / Path(name).name for name in data.get("add", [])]
-    change.by = str(data.get("by", "")) or person()
     try:
+        change = Change.from_manifest(data)
+        # Only the staging folder's own files, whatever paths the manifest names
+        change.add = [staging / Path(name).name for name in data.get("add", [])]
+        change.by = str(data.get("by", "")) or person()
         system = SystemRepo.find(change.repository)
         result = apply(change, system)
     except BuildError as error:
@@ -505,7 +514,8 @@ def run_commit(staging: Path) -> int:
         return 1
     print(
         f"{system.name}: added {len(result.added)}, removed {len(result.removed)}, "
-        f"cleaned {len(result.cleaned)} files",
+        f"cleaned {len(result.cleaned)} files"
+        + (f", replaced {result.signed} signatures" if result.signed else ""),
         file=sys.stderr,
     )
     return 0

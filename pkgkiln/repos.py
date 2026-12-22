@@ -394,10 +394,26 @@ def run_resign(dry_run: bool) -> int:
         except (BuildError, subprocess.CalledProcessError) as error:
             print(error, file=sys.stderr)
             return 1
+        # The installed pkgkiln applies it as root, and one older than repo resign ignores signatures
+        kept = [name for name in signatures if not same_signature(system.root / name, signatures[name])]
+        if kept:
+            print(
+                f"{len(kept)} of {len(signatures)} signatures weren't replaced: the installed pkgkiln is "
+                "too old for repo resign, upgrade it first (sync, then pacman -Syu). Keep the other "
+                "signers until then",
+                file=sys.stderr,
+            )
+            return 1
     others = [fingerprint for fingerprint in state.signers if fingerprint != own]
     if others and not missing:
         print(f"No package needs the other signers any more: repo signers remove {' '.join(others)}")
     return 0
+
+
+def same_signature(package: Path, encoded: str) -> bool:
+    """Whether a package's signature in the repository is the one given, in base64."""
+    signature = Path(f"{package}.sig")
+    return signature.is_file() and base64.b64encode(signature.read_bytes()).decode() == encoded
 
 
 def signers_of_packages(system: SystemRepo, state: RepoState, fingerprints: set[str]) -> list[str]:

@@ -114,6 +114,24 @@ def test_run_commit_applies_the_staging_folder(
         commit.run_commit(staging)
 
 
+def test_run_commit_refuses_what_it_does_not_know(
+    system: build.SystemRepo,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A change of a newer pkgkiln's, whose new field would be lost."""
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
+    manifest = {"repository": "aur", "remove": ["old"], "later": ["something"]}
+    (tmp_path / commit.MANIFEST).write_text(json.dumps(manifest))
+    assert commit.run_commit(tmp_path) == 1
+    assert "too old for this change (later)" in capsys.readouterr().err
+    assert "old" in repodb.Database.load(system.db).packages
+    # A new field that's empty changes nothing
+    (tmp_path / commit.MANIFEST).write_text(json.dumps({**manifest, "later": []}))
+    assert commit.run_commit(tmp_path) == 0
+
+
 def test_run_commit_as_root_only_from_the_installed_package(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
