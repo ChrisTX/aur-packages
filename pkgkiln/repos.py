@@ -6,6 +6,7 @@ autoremove takes out what no explicit package needs, to run or to build, with it
 database writer of repodb under repo-add's lock, signed like the database.
 """
 
+import base64
 import pwd
 import re
 import socket
@@ -17,7 +18,7 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import commit, repokeys, signing
+from pkgkiln import commit, repodb, repokeys, signing
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root
 from pkgkiln.repostate import RepoState
@@ -340,6 +341,62 @@ def run_signers(action: str, fingerprints: Sequence[str]) -> int:
         f"Signers of {system.name}: {' '.join(RepoState.load(system.name).signers) or 'none'}",
         file=sys.stderr,
     )
+    return 0
+
+
+def run_resign(dry_run: bool) -> int:
+    """Sign the repository's packages that others signed with the key of the person running it, as they
+    are: checked against the checksums of its database, and that against the repository's key."""
+    system = SystemRepo.find()
+    state = RepoState.load(system.name)
+    own = signing.fingerprint()
+    if not state.key or own not in state.signers:
+        print(
+            f"Your key {own or '(none)'} isn't a signer of {system.name}: repo signers add, after repo init",
+            file=sys.stderr,
+        )
+        return 1
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-resign-") as folder:
+        home = Path(folder) / "gnupg"
+        repokeys.import_key(home, state.public_keys.read_text())
+        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "all"], check=False)
+        if repokeys.signer_of(home, system.db) != state.key:
+            print(f"The database of {system.name} isn't signed by the repository's key", file=sys.stderr)
+            return 1
+        packages = repodb.Database.load(system.db).packages
+        missing, wrong, links = [], [], []
+        for name, package in sorted(packages.items()):
+            path = system.root / package.field("FILENAME")
+            if not path.is_file():
+                missing.append(name)
+            elif Path(f"{path}.sig").is_file() and repokeys.signer_of(home, path) == own:
+                continue
+            elif repodb.checksum(path) != package.field("SHA256SUM"):
+                wrong.append(name)
+            else:
+                # Links, as gpg writes the signature next to what it signs
+                links.append(Path(folder) / path.name)
+                links[-1].symlink_to(path)
+        if missing:
+            print(f"Without a file, sync builds them again: {' '.join(missing)}", file=sys.stderr)
+        if wrong:
+            print(f"Not the files the database lists, nothing signed: {' '.join(wrong)}", file=sys.stderr)
+            return 1
+        print(f"{len(links)} of {len(packages)} packages to sign with {own}", file=sys.stderr)
+        if dry_run or not links:
+            return 0
+        try:
+            commit.sign_packages(links)
+            signatures = {
+                link.name: base64.b64encode(Path(f"{link}.sig").read_bytes()).decode() for link in links
+            }
+            commit.commit(commit.Change(system.name, signatures=signatures), system)
+        except (BuildError, subprocess.CalledProcessError) as error:
+            print(error, file=sys.stderr)
+            return 1
+    others = [fingerprint for fingerprint in state.signers if fingerprint != own]
+    if others and not missing:
+        print(f"No package needs the other signers any more: repo signers remove {' '.join(others)}")
     return 0
 
 

@@ -12,6 +12,7 @@ which only the installed package's code runs.
 
 from __future__ import annotations
 
+import base64
 import getpass
 import json
 import os
@@ -60,6 +61,8 @@ class Change:
     # Signers to add, by fingerprint, with their armoured public keys, and to remove (repo signers)
     signers_add: dict[str, str] = field(default_factory=dict)
     signers_remove: list[str] = field(default_factory=list)
+    # New signatures of packages that are there, base64, by file name (repo resign)
+    signatures: dict[str, str] = field(default_factory=dict)
     # Serve the repository (repo publish): its URL and grace period
     publish: dict[str, Any] = field(default_factory=dict)
     # The armoured key a repository without a key of its own is signed with, for repo publish
@@ -83,6 +86,7 @@ class Change:
             "create_key": self.create_key,
             "signers_add": self.signers_add,
             "signers_remove": self.signers_remove,
+            "signatures": self.signatures,
             "publish": self.publish,
             "public_key": self.public_key,
             "migrate": self.migrate,
@@ -105,6 +109,7 @@ class Change:
             create_key=str(data.get("create_key", "")),
             signers_add={str(key): str(text) for key, text in data.get("signers_add", {}).items()},
             signers_remove=list(data.get("signers_remove", [])),
+            signatures={str(name): str(text) for name, text in data.get("signatures", {}).items()},
             publish=dict(data.get("publish", {})),
             public_key=str(data.get("public_key", "")),
             migrate=str(data.get("migrate", "")),
@@ -190,6 +195,36 @@ def check_signed(system: SystemRepo, state: RepoState, targets: list[Path]) -> N
                 for path in (copied, Path(f"{copied}.sig")):
                     path.unlink(missing_ok=True)
             raise BuildError(f"{target.name} isn't signed by a signer of {system.name} (repo signers)")
+
+
+def resign(change: Change, system: SystemRepo, state: RepoState) -> None:
+    """Replace signatures of packages the repository has (repo resign), all of them or none: each file
+    has to be the one the database lists, by its checksum, and its new signature a signer's."""
+    listed = {
+        package.field("FILENAME"): package for package in repodb.Database.load(system.db).packages.values()
+    }
+    signatures = {}
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-resign-") as folder:
+        for name, encoded in change.signatures.items():
+            path = system.root / name
+            if name not in listed or not PACKAGE_FILE.match(name) or not path.is_file():
+                raise BuildError(f"{name} isn't a package of {system.name}")
+            if repodb.checksum(path) != listed[name].field("SHA256SUM"):
+                raise BuildError(f"{name} isn't the file the database of {system.name} lists")
+            if listed[name].field("PGPSIG"):
+                raise BuildError(f"The database of {system.name} has the signatures itself (PGPSIG)")
+            # Checked next to a link to the package, before anything changes
+            link = Path(folder) / name
+            link.symlink_to(path)
+            signatures[name] = base64.b64decode(encoded, validate=True)
+            Path(f"{link}.sig").write_bytes(signatures[name])
+            if repokeys.signer_of(state.keyring, link) not in state.signers:
+                raise BuildError(f"{name} isn't signed by a signer of {system.name} (repo signers)")
+    for name, signature in signatures.items():
+        temporary = system.root / f".tmp.{name}.sig"
+        temporary.write_bytes(signature)
+        temporary.chmod(0o644)
+        temporary.replace(system.root / f"{name}.sig")
 
 
 def publish(change: Change, system: SystemRepo, state: RepoState) -> None:
@@ -296,6 +331,8 @@ def apply(change: Change, system: SystemRepo) -> Result:
             # A new key signs the database right away, so clients can check it from now on
             database = repodb.Database.load(system.db)
             database.write(database_signer(system, state))
+        if change.signatures:
+            resign(change, system, state)
         if change.clean:
             result.cleaned = clean(system, state)
         if change.publish:

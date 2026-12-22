@@ -487,7 +487,7 @@ for _command in (
     ),
     Command(
         "repo",
-        "list|explicit|asdeps|autoremove|init|signers|migrate|publish|use|clean",
+        "COMMAND",
         "The explicit packages of the system's aurutils repository, like pacman's install reasons: a "
         "package is explicit when asked for, else only needed by others, and autoremove takes out "
         "what no explicit package needs, to run or to build. The explicit packages are the repository owner's, in "
@@ -608,6 +608,17 @@ for _command in (
                 arguments="signer-actions",
                 brief="List, add or remove the repository's signers",
                 run=lambda c, a: run_signers(a.arguments),
+            ),
+            Command(
+                "resign",
+                "[-n]",
+                "Sign the packages someone else signed with your key, so their key isn't needed any more "
+                "(repo signers remove), without building them again: the files stay as they are, each "
+                "checked against the checksum in the database, which the repository's key signed. "
+                "Your key has to be a signer's (repo signers add); -n only counts them",
+                options=(Option(("-n", "--dry-run"), "only say what it would sign"),),
+                brief="Sign the packages others signed with your key",
+                run=lambda c, a: repos.run_resign(a.dry_run),
             ),
             Command(
                 "migrate",

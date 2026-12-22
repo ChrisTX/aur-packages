@@ -114,6 +114,12 @@ def pkginfo(text: str) -> dict[str, list[str]]:
     return values
 
 
+def checksum(path: Path) -> str:
+    """A package file's SHA256SUM, as the database has it."""
+    with path.open("rb") as file:
+        return hashlib.file_digest(file, "sha256").hexdigest()
+
+
 def from_file(path: Path, include_signature: bool = False) -> Package:
     """The entry of a package file, as repo-add makes it: its .PKGINFO, its size and checksum, its
     signature with include_signature (repo-add --include-sigs), and its files (without the metadata

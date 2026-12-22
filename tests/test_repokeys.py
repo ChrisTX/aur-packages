@@ -1,6 +1,7 @@
 """The repository's key and its signers, with throwaway keyrings: repo init, signers, export,
 checking the packages' signatures, and the keyring helpers."""
 
+import base64
 import os
 import shutil
 import subprocess
@@ -179,3 +180,50 @@ def test_root_trusts_its_keys(system: build.SystemRepo, person: str, monkeypatch
     assert repos.run_init("") == 0
     state = RepoState.load("aur")
     assert trusted == [[state.key, person]]
+
+
+def test_resign(
+    system: build.SystemRepo, person: str, homes: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The packages someone else signed get the person's signature, the files as they are."""
+    # The one the repository had, signed by its owner before (an aurutils user)
+    owner = repokeys.generate(homes / "owner", "aurutils <aurutils@example.org>")
+    (package,) = system.root.glob("old-*.pkg.tar.zst")
+    repokeys.sign(homes / "owner", owner, package)
+    content = package.read_bytes()
+    assert repos.run_resign(dry_run=False) == 1
+    assert "isn't a signer" in capsys.readouterr().err
+    assert repos.run_init("") == 0
+    armoured = repokeys.export(homes / "owner", [owner])
+    commit.commit(commit.Change("aur", signers_add={owner: armoured}), system)
+    state = RepoState.load("aur")
+    assert repos.run_resign(dry_run=True) == 0
+    assert repokeys.signer_of(state.keyring, package) == owner
+    assert repos.run_resign(dry_run=False) == 0
+    assert repokeys.signer_of(state.keyring, package) == person
+    assert package.read_bytes() == content
+    assert f"repo signers remove {owner}" in capsys.readouterr().out
+    assert not list(system.root.glob(".tmp.*"))
+    # Nothing left to sign
+    assert repos.run_resign(dry_run=False) == 0
+    assert "0 of 1 packages to sign" in capsys.readouterr().err
+
+    # Root's side checks for itself: a stranger's signature, and a file that isn't the listed one
+    good = Path(f"{package}.sig").read_bytes()
+    stranger = repokeys.generate(homes / "stranger", "Mallory <mallory@example.org>")
+    copy = homes.parent / package.name
+    copy.write_bytes(content)
+    repokeys.sign(homes / "stranger", stranger, copy)
+    theirs = base64.b64encode(Path(f"{copy}.sig").read_bytes()).decode()
+    with pytest.raises(build.BuildError, match="isn't signed by a signer"):
+        commit.commit(commit.Change("aur", signatures={package.name: theirs}), system)
+    package.write_bytes(b"another file")
+    with pytest.raises(build.BuildError, match="isn't the file the database"):
+        commit.commit(commit.Change("aur", signatures={package.name: theirs}), system)
+    with pytest.raises(build.BuildError, match="isn't a package of"):
+        commit.commit(commit.Change("aur", signatures={"../x-1-1-any.pkg.tar.zst": theirs}), system)
+    assert Path(f"{package}.sig").read_bytes() == good
+    # The person's side doesn't sign it either
+    Path(f"{package}.sig").unlink()
+    assert repos.run_resign(dry_run=False) == 1
+    assert "Not the files the database lists" in capsys.readouterr().err
