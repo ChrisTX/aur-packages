@@ -235,6 +235,10 @@ splits in two:
 - **Publishing, on a terminal** (`pkgkiln sync`, as a person): review what waits, build what was
   approved (as `pkgkiln`), then sign everything staged with the person's key and `repo commit` it.
   As the slow builds happened already, this is mostly the review.
+- **A package that fails** doesn't stop the run: what doesn't need it is built and published. The
+  build leaves an `outcome.json` in the staging folder: what failed, what was skipped as it needs
+  that, and what was built but waits there, as a package not built depends on it. Without that file,
+  a run that didn't succeed was stopped, and nothing is published.
 - **VCS packages** build upstream's latest commit, which no review covers: the trust in upstream
   that installing a VCS package means. The summary and the review show the upstream commits since
   the last build, as the review shows a PKGBUILD's changes.

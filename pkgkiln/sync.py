@@ -586,18 +586,18 @@ def run_sync(
         # Published by a person, with the records (sync on a terminal)
         write_summary(system.name, result, waiting, status)
         return status
-    if upgraded:
-        if status == 0:
-            for patch in write_patches(worktree, upgraded, system.name):
-                print(
-                    f"Upgraded, built from {patch}: git apply it in your checkout, then commit",
-                    file=sys.stderr,
-                )
-        remove_worktree(checkout, worktree.root)
     # What the build added, also when another package failed: the VCS revisions it was built from,
     # and the packages asked for that are there now
     after = read_database(system.db)
     built = added_bases(entries, after) & set(queue)
+    if upgraded:
+        added = [f for f in upgraded if status == 0 or Srcinfo.load(worktree.root / f).pkgbase in built]
+        for patch in write_patches(worktree, added, system.name):
+            print(
+                f"Upgraded, built from {patch}: git apply it in your checkout, then commit",
+                file=sys.stderr,
+            )
+        remove_worktree(checkout, worktree.root)
     recorded = {
         base: {result.moved[base].source.key: result.moved[base].remote}
         for base in built

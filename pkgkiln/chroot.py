@@ -60,6 +60,8 @@ class Chroot:
     base_packages: tuple[str, ...] = ("base-devel",)
     binds: tuple[Path, ...] = ()
     prepared: bool = field(default=False, compare=False)
+    # Whether creating or updating the root failed, which no package can build after
+    failed: bool = field(default=False, compare=False)
 
     @property
     def root(self) -> Path:
@@ -104,9 +106,10 @@ class Chroot:
         """Create the root if it's missing, and update it: once per run."""
         if self.prepared:
             return
+        self.failed = True
         for command in self.prepare_commands():
             subprocess.run(command, check=True)
-        self.prepared = True
+        self.prepared, self.failed = True, False
 
     def build_command(self, preinstall: Sequence[str] = ()) -> list[str]:
         """makechrootpkg in a clean, updated copy of the root (-c -u), with the binds and the packages

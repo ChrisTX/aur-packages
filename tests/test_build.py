@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from pkgkiln import build
+from pkgkiln import build, chroot
 from pkgkiln.plugins import dotnet
 from pkgkiln.repo import Checkout, SelectionError
 
@@ -635,11 +635,124 @@ def test_run_build_hands_a_root_repository_to_the_build_user(
     checkout = Checkout(tmp_path, tmp_path)
     assert build.run_build(checkout, ["app"], build.Build(add=True)) == 0
     assert built[0][1] == tmp_path / "clone" and built[0][3] == ["app"] and built[1] == "published"
-    # A failed build publishes nothing
+    # A build that was stopped publishes nothing, one that carried on past a failure the rest
+    monkeypatch.setattr(system_side, "STAGING", tmp_path / "staging")
+    staged = tmp_path / "staging" / "aur"
+    staged.mkdir(parents=True)
     built.clear()
     monkeypatch.setattr(build, "build_as_build_user", lambda *args: 1)
     assert build.run_build(checkout, ["app"], build.Build(add=True)) == 1
     assert built == []
+    build.Outcome(failed=["app"]).save(staged)
+    assert build.run_build(checkout, ["app"], build.Build(add=True)) == 1
+    assert built == ["published"]
+
+
+def test_carry_on_past_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import keys
+    from pkgkiln.repo import Checkout
+    from tests.test_repodb import package_file
+
+    def package(name: str, *needs: str) -> str:
+        folder = tmp_path / "clones" / name
+        folder.mkdir(parents=True)
+        lines = [f"pkgbase = {name}", "\tpkgver = 1", "\tpkgrel = 1", "\tarch = x86_64"]
+        lines += [f"\tmakedepends = {need}" for need in needs]
+        (folder / ".SRCINFO").write_text("\n".join([*lines, f"pkgname = {name}", ""]))
+        (folder / "PKGBUILD").write_text("")
+        return str(folder)
+
+    # lib is built for app, which fails; plugin needs app, extra plugin; tool needs none of them
+    packages = [
+        package("lib"),
+        package("app", "lib>=1"),
+        package("plugin", "app"),
+        package("extra", "plugin"),
+        package("tool"),
+    ]
+    tried: list[str] = []
+    offline = False
+
+    def fake_build(self: Any, folder: Path, *_: Any) -> list[Path]:
+        tried.append(folder.name)
+        self.failed = offline
+        if offline or folder.name == "app":
+            raise subprocess.CalledProcessError(255, ["makechrootpkg"])
+        output = tmp_path / "output" / folder.name
+        output.mkdir(parents=True)
+        return [package_file(output, folder.name, "1-1")]
+
+    monkeypatch.setattr(chroot.Chroot, "build", fake_build)
+    monkeypatch.setattr(build, "aur_only_deps", lambda *_: [])
+    monkeypatch.setattr(build, "pkgkiln", lambda *_, **__: [])
+    monkeypatch.setattr(build, "multilib", lambda *_: False)
+    monkeypatch.setattr(build, "fetch_sources", lambda _: None)
+    monkeypatch.setattr(keys, "keyring", lambda: tmp_path)
+    monkeypatch.setattr(keys, "prepare", lambda *_: None)
+    monkeypatch.setenv("AUR_MAKEPKG_GNUPGHOME", "")
+
+    def run(name: str, settings: build.Build) -> tuple[int, Path]:
+        repo = tmp_path / name
+        repo.mkdir()
+        build.empty_database(repo, build.REPO_NAME)
+        shutil.rmtree(tmp_path / "output", ignore_errors=True)
+        tried.clear()
+        none = tmp_path / "none"
+        status = build.build_packages(
+            Checkout(tmp_path, tmp_path), settings, packages, set(), repo, none, None, none, none, none,
+            none, "multilib.conf", False, False, none, "x86_64",
+        )  # fmt: skip
+        return status, repo
+
+    status, repo = run("staged", build.Build(stage=True))
+    assert status == 1 and tried == ["lib", "app", "tool"]
+    outcome = build.Outcome.load(repo)
+    # lib waits for app, as it could break the one still there
+    assert outcome == build.Outcome(["app"], {"plugin": "app", "extra": "plugin"}, ["lib"])
+    names = [path.name for path in build.without_held(build.package_files(repo), outcome)]
+    assert names == ["tool-1-1-x86_64.pkg.tar.zst"]
+    # A build for its own sake stops there
+    with pytest.raises(subprocess.CalledProcessError):
+        run("private", build.Build())
+    assert tried == ["lib", "app"]
+    # So does one whose container can't be updated: every package would fail
+    offline = True
+    with pytest.raises(subprocess.CalledProcessError):
+        run("offline", build.Build(stage=True))
+    assert tried == ["lib"]
+
+
+@pytest.mark.skipif(shutil.which("repo-remove") is None, reason="needs repo-remove (pacman)")
+def test_publish_staged_keeps_what_waits(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import commit
+    from pkgkiln import system as system_side
+    from tests.test_repodb import package_file
+
+    monkeypatch.setattr(system_side, "STAGING", tmp_path / "staging")
+    monkeypatch.setattr(system_side, "as_build_user", lambda command: command)
+    staged = tmp_path / "staging" / "aur"
+    staged.mkdir(parents=True)
+    build.empty_database(staged, build.REPO_NAME)
+    output = tmp_path / "output"
+    output.mkdir()
+    chroot.add(
+        staged, build.REPO_NAME, [package_file(output, name, "1-1") for name in ("lib", "tool", "other")]
+    )
+    (staged / "pacman.conf").write_text("")
+    build.Outcome(["app"], {}, ["lib"]).save(staged)
+    changes: list[commit.Change] = []
+    monkeypatch.setattr(commit, "sign_packages", lambda files: None)
+    monkeypatch.setattr(commit, "commit", lambda change, system: changes.append(change))
+    repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    assert build.publish_staged(repository, remove=False) == 0
+    assert sorted(path.name for path in changes[0].add) == [
+        "other-1-1-x86_64.pkg.tar.zst",
+        "tool-1-1-x86_64.pkg.tar.zst",
+    ]
+    # The next build continues there, with the package that waits, in the files and the database
+    assert [path.name for path in build.package_files(staged)] == ["lib-1-1-x86_64.pkg.tar.zst"]
+    assert build.repo_names(staged / f"{build.REPO_NAME}.db.tar.gz") == {"lib"}
+    assert (staged / "pacman.conf").exists() and build.Outcome.load(staged) is None
 
 
 def test_stage_refuses_add() -> None:

@@ -17,7 +17,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +52,8 @@ TARGETS = {
 # The packages of the commands $AUR_PACMAN_AUTH may name
 AUTH_PACKAGES = {"sudo": "sudo", "sudo-rs": "sudo-rs", "run0": "systemd", "doas": "opendoas"}
 DEPENDS = re.compile(r"^(depends|makedepends|checkdepends)(_\w+)?$")
+# What a build that carried on past failures leaves in the staging folder (Outcome)
+OUTCOME = "outcome.json"
 
 
 class BuildError(Exception):
@@ -560,6 +562,61 @@ def held_back(entries: dict[str, Any], unbuilt: dict[str, list[str]]) -> set[str
     return held
 
 
+@dataclass
+class Outcome:
+    """What a build that carried on past failures left: the packages that failed, those skipped as they
+    need one of them, with it, and the packages built that have to wait for them (held_back)."""
+
+    failed: list[str] = field(default_factory=list)
+    skipped: dict[str, str] = field(default_factory=dict)
+    held: list[str] = field(default_factory=list)
+
+    @classmethod
+    def load(cls, folder: Path) -> Outcome | None:
+        """The one of a staging folder, if its last build carried on past failures to its end."""
+        try:
+            data = json.loads((folder / OUTCOME).read_text())
+        except FileNotFoundError:
+            return None
+        return cls(list(data["failed"]), dict(data["skipped"]), list(data["held"]))
+
+    def save(self, folder: Path) -> None:
+        (folder / OUTCOME).write_text(json.dumps(asdict(self), indent=2) + "\n")
+
+    def report(self) -> None:
+        """What wasn't built or has to wait, on stderr."""
+        if self.failed:
+            print(f"Failed: {' '.join(self.failed)}", file=sys.stderr)
+        for package, needed in self.skipped.items():
+            print(f"Not built: {package}, which needs {needed}", file=sys.stderr)
+        if self.held:
+            print(
+                f"Held back until those are built, as they need them: {' '.join(self.held)}", file=sys.stderr
+            )
+
+
+def without_held(files: Sequence[Path], outcome: Outcome | None) -> list[Path]:
+    """Package files without those that have to wait."""
+    held = set(outcome.held) if outcome else set()
+    return [file for file in files if (match := PACKAGE_FILE.match(file.name)) and match["name"] not in held]
+
+
+def package_names(folder: Path) -> set[str]:
+    """The names a folder's packages have or provide."""
+    return {bare(value) for key, value in srcinfo_lines(folder) if key in ("pkgname", "provides")}
+
+
+def build_needs(folder: Path) -> list[str]:
+    """What a folder's packages need, to run or to build."""
+    return [value for key, value in srcinfo_lines(folder) if DEPENDS.match(key)]
+
+
+def needs_unbuilt(folder: Path, unbuilt: dict[str, set[str]]) -> str | None:
+    """The first of the packages not built (with the names they'd provide) that a folder needs."""
+    needs = {bare(dependency) for dependency in build_needs(folder)}
+    return next((package for package, names in unbuilt.items() if names & needs), None)
+
+
 def add_built(
     checkout: Checkout,
     repo: Path,
@@ -577,7 +634,7 @@ def add_built(
         return
     entries = read_database(database)
     unbuilt = {
-        folder: [value for key, value in srcinfo_lines(checkout.root / folder) if DEPENDS.match(key)]
+        folder: build_needs(checkout.root / folder)
         for folder in packages
         if not built_already(checkout.root / folder, repo, makepkg_conf)
     }
@@ -924,11 +981,13 @@ def build_as_build_user(
 def publish_staged(system: SystemRepo, remove: bool) -> int:
     """Publish what the build user staged for a repository: copies of its package files, signed by
     the person running pkgkiln in a folder of theirs, as one change (repo commit); then the build
-    user empties its staging folder, so nothing is published twice."""
+    user empties its staging folder, so nothing is published twice, but for what has to wait for a
+    package that failed (Outcome)."""
     from pkgkiln import commit  # here: commit imports this module
 
     staged = system_side.staging(system.name)
-    files = newest_builds(package_files(staged)) if staged.is_dir() else []
+    outcome = Outcome.load(staged)
+    files = without_held(newest_builds(package_files(staged)), outcome) if staged.is_dir() else []
     if not files:
         print(f"Nothing staged for {system.name}", file=sys.stderr)
         return 0
@@ -940,7 +999,16 @@ def publish_staged(system: SystemRepo, remove: bool) -> int:
             copies.append(copy)
         commit.sign_packages(copies)
         commit.commit(commit.Change(system.name, add=copies, remove_replaced=remove), system)
-    subprocess.run(system_side.as_build_user(["find", str(staged), "-mindepth", "1", "-delete"]), check=True)
+    if outcome and outcome.held:
+        # Out of its database first, which the next build resolves dependencies from
+        listed = sorted(repo_names(staged / f"{REPO_NAME}.db.tar.gz") - set(outcome.held))
+        commands = [["repo-remove", "-q", str(staged / f"{REPO_NAME}.db.tar.gz"), *listed]] if listed else []
+        gone = [*without_held(package_files(staged), outcome), staged / OUTCOME]
+        commands.append(["rm", "-f", "--", *map(str, gone)])
+    else:
+        commands = [["find", str(staged), "-mindepth", "1", "-delete"]]
+    for command in commands:
+        subprocess.run(system_side.as_build_user(command), check=True)
     # The preparation's summary goes with it: nothing is ready any more, and the review is done
     summary = system_side.summary_file(system.name)
     subprocess.run(system_side.as_build_user(["rm", "-f", "--", str(summary)]), check=True)
@@ -1243,7 +1311,16 @@ def run_build(
                 )
                 against_testing(build)
                 status = build_as_build_user(system, registry, build, names, planned or ())
-                return status or publish_staged(system, build.remove)
+                outcome = Outcome.load(system_side.staging(system.name)) if status else None
+                if status and outcome is None:
+                    return status
+                published = publish_staged(system, build.remove)
+                if outcome:
+                    outcome.report()
+                return published or status
+        if build.stage:
+            # Of an earlier build; this one leaves its own once it's through
+            (system_side.staging(SystemRepo.find().name) / OUTCOME).unlink(missing_ok=True)
         return build_all(checkout, names, build, planned)
     except BuildError as error:
         if str(error):
@@ -1510,6 +1587,11 @@ def build_packages(
     # The packages of this repository built so far, or taken from the system's repository, by the
     # names of their packages
     built: set[str] = set()
+    # What goes into a repository of the system carries on past a package that fails, with everything
+    # that doesn't need it; a build for its own sake stops there
+    carry_on = build.method == "chroot" and (build.add or build.stage)
+    outcome = Outcome()
+    unbuilt: dict[str, set[str]] = {}
 
     for package in packages:
         folder = root / package
@@ -1557,17 +1639,34 @@ def build_packages(
             print(f"(cd {package} && {chroot.shown(command)})")
         elif build.reuse and built_already(folder, repo, makepkg_conf):
             print(f">>> {package} is in {repo} already", file=sys.stderr)
+        elif needed := needs_unbuilt(folder, unbuilt):
+            print(
+                f">>> Skipping {package}, it needs {Path(needed).name}, which wasn't built", file=sys.stderr
+            )
+            outcome.skipped[folder.name] = Path(needed).name
+            unbuilt[package] = package_names(folder)
+            continue
         else:
             print(f">>> Building {package}", file=sys.stderr)
-            fetch_sources(folder)
-            with pkgbuild_kept(folder):
-                if container is not None:
-                    built_files = container.build(
-                        folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
-                    )
-                    chroot.add(repo, REPO_NAME, built_files)
-                else:
-                    run(command, cwd=folder)
+            try:
+                fetch_sources(folder)
+                with pkgbuild_kept(folder):
+                    if container is not None:
+                        built_files = container.build(
+                            folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
+                        )
+                        chroot.add(repo, REPO_NAME, built_files)
+                    else:
+                        run(command, cwd=folder)
+            except (BuildError, subprocess.CalledProcessError) as error:
+                # A container that can't be created or updated fails every package
+                if not carry_on or (container is not None and container.failed):
+                    raise
+                reason = str(error) if isinstance(error, BuildError) else f"exit code {error.returncode}"
+                print(f">>> {package} failed ({reason}), carrying on without it", file=sys.stderr)
+                outcome.failed.append(folder.name)
+                unbuilt[package] = package_names(folder)
+                continue
         # By the names of its packages, which the packages to preinstall are looked up by
         built.update(Srcinfo.load(folder).packages)
 
@@ -1587,6 +1686,14 @@ def build_packages(
                 chroot.add(cross_repo, CROSS_NAME, built_files)
                 check_cross_built(folder, cross_repo)
 
+    if unbuilt:
+        from pkgkiln.unneeded import read_database  # here: unneeded imports this module
+
+        entries = read_database(repo / f"{REPO_NAME}.db.tar.gz")
+        outcome.held = sorted(held_back(entries, {p: build_needs(root / p) for p in unbuilt}))
+        outcome.report()
+        if build.stage:
+            outcome.save(repo)
     if system is not None:
         if dry:
             print(
@@ -1596,8 +1703,9 @@ def build_packages(
                 file=sys.stderr,
             )
         else:
-            # Once all have been built; after a failure, add_built adds what nothing failed depends on
-            system.add(package_files(repo), bool(build.signing), build.remove)
+            # Once all have been built or failed; add_built does it for a build that was stopped
+            if files := without_held(package_files(repo), outcome):
+                system.add(files, bool(build.signing), build.remove)
     if build.method == "chroot" and build.keep and not dry:
         print(f"Repository kept at {repo}", file=sys.stderr)
         if build.sanitise:
@@ -1607,7 +1715,7 @@ def build_packages(
             )
         if cross:
             print(f"The aarch64 packages are in {cross_repo}", file=sys.stderr)
-    return 0
+    return 1 if unbuilt else 0
 
 
 def newer(version: str, than: str) -> bool:
