@@ -9,8 +9,10 @@ commit, is shown first and makes approval need the package's name typed, not a k
 reviewed before anything is built; without a terminal nothing is approved.
 """
 
+import hashlib
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -23,6 +25,7 @@ from pkgkiln import system
 
 Ask = Callable[[str], str]
 Show = Callable[[str], None]
+Record = Callable[[dict[str, str]], None]
 
 
 @dataclass
@@ -56,8 +59,14 @@ class Pending:
 
 
 def git(clone: Path, *arguments: str) -> str:
-    """git in a clone, also one of the build user's, which the review only reads."""
-    return subprocess.run(system.git(clone, *arguments), capture_output=True, text=True, check=True).stdout
+    """git in a clone, also one of the build user's, which the review only reads. What isn't UTF-8 (a
+    Latin-1 patch) is escaped, so that it's shown rather than left out."""
+    return git_bytes(clone, *arguments).decode("utf-8", "backslashreplace")
+
+
+def git_bytes(clone: Path, *arguments: str) -> bytes:
+    """git's output as it is, for files that needn't be text."""
+    return subprocess.run(system.git(clone, *arguments), capture_output=True, check=True).stdout
 
 
 def fetched_head(clone: Path) -> str:
@@ -111,8 +120,24 @@ def changes(item: Pending) -> str:
 
 def files(item: Pending) -> str:
     """The files of the commit to review, in full."""
-    names = git(item.clone, "ls-tree", "-r", "--name-only", item.head).split()
-    return "".join(f"==> {name} <==\n{git(item.clone, 'show', f'{item.head}:{name}')}\n" for name in names)
+    names = git_bytes(item.clone, "ls-tree", "-r", "-z", "--name-only", item.head).split(b"\0")
+    return "".join(
+        f"==> {name.decode('utf-8', 'backslashreplace')} <==\n"
+        f"{readable(git_bytes(item.clone, 'show', f'{item.head}:{os.fsdecode(name)}'))}\n"
+        for name in names
+        if name
+    )
+
+
+def readable(content: bytes) -> str:
+    """A file's content to read: a binary one (with a NUL byte, as git tells them) is only named as
+    such, never left out silently; other bytes that aren't UTF-8 are escaped."""
+    if b"\0" in content:
+        checksum = hashlib.sha256(content).hexdigest()
+        return (
+            f"(binary, not shown: {len(content)} bytes, sha256 {checksum}; e opens a shell to look at it)\n"
+        )
+    return content.decode("utf-8", "backslashreplace")
 
 
 def commits(item: Pending) -> list[str]:
@@ -169,10 +194,29 @@ def review(
     ask: Ask = input,
     show: Show = pager,
     open_shell: Callable[[Pending], None] = shell,
+    record: Record = lambda approved: None,
 ) -> tuple[dict[str, str], bool]:
     """Review packages, one after the other: the commit approved for each, by pkgbase (those skipped
-    are left out), and whether the run was quit."""
+    are left out), and whether the run was quit. record gets what was approved however the review
+    ends, also by q, Ctrl-C, an error or a terminal that's gone (SIGHUP, a lost SSH connection)."""
     approved: dict[str, str] = {}
+    before = signal.signal(signal.SIGHUP, lambda number, frame: sys.exit(128 + number))
+    try:
+        return approved, ask_each(items, approved, ask, show, open_shell)
+    finally:
+        signal.signal(signal.SIGHUP, before)
+        if approved:
+            record(approved)
+
+
+def ask_each(
+    items: Sequence[Pending],
+    approved: dict[str, str],
+    ask: Ask,
+    show: Show,
+    open_shell: Callable[[Pending], None],
+) -> bool:
+    """The question for each package, adding what's approved to approved; whether the run was quit."""
     for index, item in enumerate(items, 1):
         state = (
             f"since {item.reviewed[:12]}" if item.reviewed and item.descends else "in full, never reviewed"
@@ -202,8 +246,8 @@ def review(
             elif answer == "e":
                 open_shell(item)
             elif answer == "q":
-                return approved, True
-    return approved, False
+                return True
+    return False
 
 
 def interactive() -> bool:

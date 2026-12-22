@@ -1,5 +1,7 @@
 """The review: a decision per package, about what is new."""
 
+import dataclasses
+import signal
 import subprocess
 from collections.abc import Iterator
 from pathlib import Path
@@ -123,3 +125,51 @@ def test_a_rewritten_history(aur: tuple[Path, Path, list[str]]) -> None:
     shown: list[str] = []
     review.review([item], answers("s"), shown.append)
     assert "==> PKGBUILD <==" in shown[0]
+
+
+def test_files_that_are_not_utf8(aur: tuple[Path, Path, list[str]]) -> None:
+    work, clone, _ = aur
+    # A detached signature starts with 0x89; an old patch in Latin-1; an archive
+    (work / "tool.sig").write_bytes(b"\x89\x02\x33")
+    (work / "umlaut fix.patch").write_bytes("+für\n".encode("latin-1"))
+    (work / "data.bin").write_bytes(b"\x1f\x8b\x00\x00")
+    head = commit(work, "add files")
+    git(work, "push", "-q", "origin", "master")
+    git(clone, "fetch", "-q", "origin")
+    item = review.pending("tool", clone, None, [])
+    assert item is not None and item.head == head
+    text = review.files(item)
+    # Text in another encoding is shown, escaped; a binary file is named, not left out
+    assert "==> tool.sig <==\n\\x89" in text
+    assert "==> umlaut fix.patch <==\n+f\\xfcr" in text
+    assert "==> data.bin <==\n(binary, not shown: 4 bytes, sha256 " in text
+    # The diff and the commits show them as well
+    changed = review.pending("tool", clone, {"commit": aur[2][2]}, [])
+    assert changed is not None and "+f\\xfcr" in review.changes(changed)
+
+
+@pytest.mark.parametrize("end", ["quit", "error", "hangup"])
+def test_approvals_are_recorded_however_the_review_ends(aur: tuple[Path, Path, list[str]], end: str) -> None:
+    _, clone, commits = aur
+    item = review.pending("tool", clone, None, [])
+    assert item is not None
+    recorded: list[dict[str, str]] = []
+    replies = iter(["a", "q"])
+
+    def ask(prompt: str) -> str:
+        reply = next(replies)
+        if reply == "q" and end == "error":
+            raise KeyboardInterrupt
+        if reply == "q" and end == "hangup":
+            signal.raise_signal(signal.SIGHUP)
+        return reply
+
+    before = signal.getsignal(signal.SIGHUP)
+    items = [item, dataclasses.replace(item, base="other")]
+    if end == "quit":
+        assert review.review(items, ask, lambda text: None, record=recorded.append)[1]
+    else:
+        with pytest.raises(KeyboardInterrupt if end == "error" else SystemExit):
+            review.review(items, ask, lambda text: None, record=recorded.append)
+    assert recorded == [{"tool": commits[2]}]
+    assert signal.getsignal(signal.SIGHUP) == before

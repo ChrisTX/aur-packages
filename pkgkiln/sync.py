@@ -5,10 +5,10 @@ The packages of the repository (or those named, which become explicit) that a re
 newer version, the VCS packages whose remote has moved on, and what the resolver adds that the
 repository lacks, in one queue in build order: ours and the AUR's alike. The AUR's are fetched and
 reviewed first, all of them before anything is built; one turned down is left out with what needs
-it. The reviews are recorded in the repository's state as they're given: they approve what the AUR's
-repository has, whether the build then succeeds or not. Then the reviewed commits are checked out and
-everything is built and added, and the VCS revisions of what was added are recorded, also when
-another package fails.
+it. The approvals are recorded in the repository's state once the review ends, however it does: they
+approve what the AUR's repository has, whether the build then succeeds or not. Then the reviewed
+commits are checked out and everything is built and added, and the VCS revisions of what was added
+are recorded, also when another package fails.
 """
 
 import datetime
@@ -400,6 +400,17 @@ def run_sync(
     aur_bases = [base for base in result.order if result.representative(base).folder is None]
     approved: dict[str, str] = {}
     items: list[review.Pending] = []
+
+    def record(approvals: dict[str, str]) -> None:
+        """Record approvals: they approve the AUR's commits, not that they build."""
+        newly = {
+            base: {"commit": approval, "maintainers": maintainers(result.representative(base))}
+            for base, approval in approvals.items()
+            if state.reviewed.get(base, {}).get("commit") != approval
+        }
+        if newly:
+            commit.commit(commit.Change(system.name, reviewed=newly), system)
+
     for base in aur_bases:
         candidate = result.representative(base)
         item = review.pending(base, clone_of(base), state.reviewed.get(base), maintainers(candidate))
@@ -415,19 +426,17 @@ def run_sync(
             file=sys.stderr,
         )
     elif items:
-        decided, quit = review.review(items)
+        # Recorded however the review ends, so the next run asks only about the rest
+        decided, quit = review.review(items, record=record)
         if quit:
-            print("Quit before building anything", file=sys.stderr)
+            print(
+                f"Quit before building anything; {len(decided)} approvals are recorded",
+                file=sys.stderr,
+            )
             return 1
         approved.update(decided)
-    # Recorded now: the reviews approve the AUR's commits, not that they build
-    newly = {
-        base: {"commit": approval, "maintainers": maintainers(result.representative(base))}
-        for base, approval in approved.items()
-        if state.reviewed.get(base, {}).get("commit") != approval
-    }
-    if newly:
-        commit.commit(commit.Change(system.name, reviewed=newly), system)
+    if no_review:
+        record(approved)
     waiting = [base for base in aur_bases if base not in approved]
     left_out = without(result, set(waiting))
     queue = [base for base in result.order if base not in left_out]
