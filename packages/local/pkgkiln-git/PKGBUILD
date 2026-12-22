@@ -5,7 +5,7 @@
 pkgname=pkgkiln-git
 _repo=aur-packages
 pkgver=0.1.0.dev0.r2502.g8e444a1
-pkgrel=10
+pkgrel=11
 pkgdesc="Registries of PKGBUILDs and local pacman repositories, and the upkeep of AUR packages"
 arch=(any)
 url="https://github.com/ChrisTX/aur-packages"
@@ -111,5 +111,8 @@ package() {
   install -Dm644 system/pkgkiln.apparmor "$pkgdir/etc/apparmor.d/tunables/home.d/pkgkiln"
   # The unattended preparation of a registry's builds (pkgkiln-prepare@<registry>.timer)
   install -Dm644 -t "$pkgdir/usr/lib/systemd/system" system/pkgkiln-prepare@.service system/pkgkiln-prepare@.timer
+  # What an upgrade of Arch Linux's packages broke, by pacman's hook
+  install -Dm644 -t "$pkgdir/usr/share/libalpm/hooks" system/pkgkiln-rebuild.hook
+  install -Dm755 -t "$pkgdir/usr/share/libalpm/scripts" system/pkgkiln-rebuild
   install -Dm644 LICENSES/0BSD.txt "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
