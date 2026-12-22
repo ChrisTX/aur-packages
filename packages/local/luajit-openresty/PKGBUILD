@@ -12,6 +12,7 @@ pkgver=2.1.20261117
 _tag=v2.1-${pkgver##*.}
 # Its .relver, the commit's time, which LuaJIT 2.1 takes for its version (luajit -v): Arch Linux's
 # luajit is versioned with it, so luajit is provided in that scheme, where it compares with Arch's
+# version: the time of pkgver's commit
 _relver=1794898267
 # Above the AUR's 2.1.20261117-1, which is built without OpenResty's Lua 5.2 extensions (see
 # build()): our build, for nginx-mod-lua, until the AUR's next release
