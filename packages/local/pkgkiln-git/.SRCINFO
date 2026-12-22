@@ -17,7 +17,6 @@ pkgbase = pkgkiln-git
 	makedepends = python-installer
 	makedepends = python-setuptools
 	makedepends = python-wheel
-	depends = aurutils
 	depends = devtools
 	depends = git
 	depends = pacman
