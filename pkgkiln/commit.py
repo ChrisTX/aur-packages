@@ -281,6 +281,23 @@ def clean(system: SystemRepo, state: RepoState) -> list[Path]:
     return removed
 
 
+def put(file: Path, target: Path) -> None:
+    """Copy a file into the repository, readable by everyone, in one step: writing over one that's
+    there would keep its permissions, and a client could download half of it."""
+    temporary = target.with_name(f".{target.name}.new")
+    shutil.copyfile(file, temporary)
+    temporary.chmod(0o644)
+    temporary.replace(target)
+
+
+def make_readable(folder: Path) -> None:
+    """Let everyone read the packages and signatures of a repository that belongs to root, also those
+    an earlier owner's umask kept from it: pacman's download user and a web server read them."""
+    for path in folder.glob("*.pkg.tar*"):
+        if not path.is_symlink() and (mode := path.stat().st_mode) & 0o444 != 0o444:
+            path.chmod(mode & 0o777 | 0o444)
+
+
 def apply(change: Change, system: SystemRepo) -> Result:
     """Apply a change, the privileged part: the files and the database under repo-add's lock, then
     the state. Not over a newer version (repo-add --prevent-downgrade)."""
@@ -300,10 +317,10 @@ def apply(change: Change, system: SystemRepo) -> Result:
             copied = []
             for file in change.add:
                 target = system.root / file.name
-                shutil.copyfile(file, target)
+                put(file, target)
                 signature = Path(f"{file}.sig")
                 if signature.is_file():
-                    shutil.copyfile(signature, f"{target}.sig")
+                    put(signature, Path(f"{target}.sig"))
                 else:
                     # One of an earlier build of the same file wouldn't match it
                     Path(f"{target}.sig").unlink(missing_ok=True)
@@ -337,6 +354,8 @@ def apply(change: Change, system: SystemRepo) -> Result:
             result.cleaned = clean(system, state)
         if change.publish:
             publish(change, system, state)
+        if (SYSTEM_STATE / system.name).is_dir():
+            make_readable(system.root)
     for base, entry in change.reviewed.items():
         state.reviewed[base] = {**entry, **({"by": change.by} if change.by else {})}
     state.vcs.update(change.vcs)

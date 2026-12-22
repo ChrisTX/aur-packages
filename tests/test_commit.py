@@ -181,3 +181,29 @@ def test_signing_waits_for_the_person(monkeypatch: pytest.MonkeyPatch, tmp_path:
     with pytest.raises(subprocess.CalledProcessError):
         commit.sign_packages([tmp_path / "a"])
     assert tries == ["a"]
+
+
+def test_files_everyone_can_read(
+    system: build.SystemRepo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A build at the same version as one an owner's umask kept from everyone else."""
+    built = tmp_path / "built"
+    built.mkdir()
+    new = package_file(built, "new", "2-1")
+    Path(f"{new}.sig").write_bytes(b"new signature")
+    Path(f"{new}.sig").chmod(0o600)
+    earlier = system.root / f"{new.name}.sig"
+    earlier.write_bytes(b"signature")
+    other = system.root / "old-1-1-x86_64.pkg.tar.zst.sig"
+    other.write_bytes(b"signature")
+    for path in (earlier, other):
+        path.chmod(0o640)
+    commit.apply(commit.Change("aur", add=[new]), system)
+    assert earlier.read_bytes() == b"new signature" and earlier.stat().st_mode & 0o777 == 0o644
+    assert not list(system.root.glob(".*.new"))
+    # The others only in a repository that belongs to root, not in someone's own
+    assert other.stat().st_mode & 0o777 == 0o640
+    monkeypatch.setattr(commit, "SYSTEM_STATE", tmp_path / "system")
+    (tmp_path / "system" / "aur").mkdir(parents=True)
+    commit.apply(commit.Change("aur", explicit=["new"]), system)
+    assert other.stat().st_mode & 0o777 == 0o644
