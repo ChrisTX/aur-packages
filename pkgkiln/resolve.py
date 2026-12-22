@@ -127,11 +127,20 @@ def resolve(
     system: SystemSatisfier,
     checkdepends: bool = True,
     repository: Collection[str] = (),
+    current: Callable[[Candidate], bool] = lambda candidate: False,
 ) -> Plan:
     """The plan to build targets (names of packages of the registries) with what they need; a
     provider the target repository has (repository: its packages' names) comes before the package
-    named like a dependency, as pacman's rules have it."""
+    named like a dependency, as pacman's rules have it. A dependency that is current there needn't be
+    built, so only what it needs to run is followed, not what its build would take."""
     plan = Plan()
+
+    def needs(candidate: Candidate) -> tuple[str, ...]:
+        if candidate.name not in targets and current(candidate):
+            return tuple(candidate.depends)
+        checks = candidate.checkdepends if checkdepends else ()
+        return (*candidate.depends, *candidate.makedepends, *checks)
+
     unknown = [name for name in targets if name not in registries.lookup(targets)]
     for name in unknown:
         plan.missing.setdefault(name, []).append("(target)")
@@ -144,19 +153,10 @@ def resolve(
             if candidate is None or name in plan.packages:
                 continue
             plan.packages[name] = candidate
-            needs = (
-                *candidate.depends,
-                *candidate.makedepends,
-                *(candidate.checkdepends if checkdepends else ()),
-            )
-            level += [dependency for dependency in needs if dependency]
+            level += [dependency for dependency in needs(candidate) if dependency]
         wanted = []
         for dependency in dict.fromkeys(level):
-            needer = next(
-                c.name
-                for c in plan.packages.values()
-                if dependency in (*c.depends, *c.makedepends, *(c.checkdepends if checkdepends else ()))
-            )
+            needer = next(c.name for c in plan.packages.values() if dependency in needs(c))
             chosen = choose(dependency, plan, registries, system, repository)
             if chosen is None:
                 plan.missing.setdefault(dependency, []).append(needer)

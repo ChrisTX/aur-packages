@@ -65,6 +65,34 @@ def test_resolve(chain: registries.Registries) -> None:
     assert "bats" not in resolve.resolve(["app"], chain, system, checkdepends=False).system
 
 
+def test_a_current_dependency_isnt_built(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # kit runs downloader, whose build takes an SDK, as nwi-server-kit-git does steamdepotdownloader
+    srcinfo = {
+        "kit": "pkgbase = kit\n\tpkgver = 1\n\tpkgrel = 1\n\tdepends = downloader\n\npkgname = kit\n",
+        "downloader": "pkgbase = downloader\n\tpkgver = 1\n\tpkgrel = 1\n\tmakedepends = sdk\n"
+        "\tcheckdepends = tester\n\tdepends = runtime\n\npkgname = downloader\n",
+        "sdk": "pkgbase = sdk\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = sdk\n",
+        "runtime": "pkgbase = runtime\n\tpkgver = 1\n\tpkgrel = 1\n\npkgname = runtime\n",
+    }
+    for folder, text in srcinfo.items():
+        (tmp_path / folder).mkdir()
+        (tmp_path / folder / "PKGBUILD").write_text("")
+        (tmp_path / folder / ".SRCINFO").write_text(text)
+    monkeypatch.setattr(aurweb, "call", lambda path, data=None: [])
+    monkeypatch.setattr(registries, "carch", lambda: "x86_64")
+    chain = registries.Registries.default(Checkout(tmp_path, tmp_path))
+
+    def planned(*targets: str) -> resolve.Plan:
+        return resolve.resolve(targets, chain, system, current=lambda c: c.name == "downloader")
+
+    # What it runs with is still looked at, as the repository may lack it
+    assert set(planned("kit").packages) == {"kit", "downloader", "runtime"}
+    assert planned("kit").missing == {}
+    # A target is built, current or not
+    assert "sdk" in planned("kit", "downloader").packages
+    assert planned("downloader").missing == {"tester": ["downloader"]}
+
+
 def test_versions_and_providers(chain: registries.Registries) -> None:
     lib = chain.lookup(["lib"])["lib"]
     assert resolve.candidate_satisfies(lib, "lib>=2") and not resolve.candidate_satisfies(lib, "lib>3")

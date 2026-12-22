@@ -164,7 +164,13 @@ def plan(
     targets = [c.name for c in found.values() if c.base in result.reasons]
     if not targets:
         return result
-    resolved = resolve.resolve(targets, chain, system, repository=set(entries))
+    resolved = resolve.resolve(
+        targets,
+        chain,
+        system,
+        repository=set(entries),
+        current=lambda candidate: not newer_in_registry(candidate, entries.get(candidate.name)),
+    )
     result.missing = resolved.missing
     for base in resolved.order:
         candidates = [c for c in resolved.packages.values() if c.base == base]
