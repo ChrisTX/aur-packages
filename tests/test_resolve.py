@@ -110,3 +110,11 @@ def test_a_provider_the_repository_has(tmp_path: Path, monkeypatch: pytest.Monke
     assert set(resolve.resolve(["shell-lts", "module"], chain, system).packages) == {"module", "shell-lts"}
     # A repository that has both keeps the one named like it
     assert "shell" in resolve.resolve(["module"], chain, system, repository={"shell", "shell-lts"}).packages
+
+
+def test_a_constraint_with_an_epoch() -> None:
+    """The colon of an epoch isn't the one before an optional dependency's description."""
+    assert resolve.satisfies("1:0.1.35rc3-2", "lua-resty-core<1:0.1.36rc1")
+    assert resolve.satisfies("1:0.1.35rc3-2", "lua-resty-core>=1:0.1.35rc3")
+    assert not resolve.satisfies("0.1.35rc3-2", "lua-resty-core>=1:0.1.35rc3")
+    assert resolve.satisfies("2.0-1", "git>=2: for git sources")

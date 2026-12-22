@@ -32,7 +32,7 @@ def vercmp(a: str, b: str) -> int:
 
 def satisfies(version: str, dependency: str) -> bool:
     """Whether a version satisfies a dependency's constraint (none: any version)."""
-    match = CONSTRAINT.match(dependency.split(":", 1)[0])
+    match = CONSTRAINT.match(dependency.split(": ", 1)[0])
     if not match:
         return True
     order = vercmp(version, match["version"])
@@ -54,7 +54,7 @@ def candidate_satisfies(candidate: Candidate, dependency: str) -> bool:
         if bare(provide) != name:
             continue
         version = provided_version(provide)
-        if (version and satisfies(version, dependency)) or not CONSTRAINT.match(dependency.split(":", 1)[0]):
+        if (version and satisfies(version, dependency)) or not CONSTRAINT.match(dependency.split(": ", 1)[0]):
             return True
     return False
 
@@ -89,7 +89,9 @@ def system_satisfier() -> SystemSatisfier:
 
     def satisfier(dependency: str) -> str | None:
         for database in databases:
-            if (package := pyalpm.find_satisfier(database.pkgcache, dependency.split(":", 1)[0])) is not None:
+            if (
+                package := pyalpm.find_satisfier(database.pkgcache, dependency.split(": ", 1)[0])
+            ) is not None:
                 return f"{database.name}/{package.name}"
         return None
 
