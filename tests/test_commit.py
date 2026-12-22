@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -151,3 +152,32 @@ def test_find(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert build.SystemRepo.find().name == "aur"
     with pytest.raises(build.BuildError, match="isn't a repository"):
         build.SystemRepo.find("core")
+
+
+def test_signing_waits_for_the_person(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The passphrase's prompt gives up after a minute: asked again on a terminal, not without one."""
+    tries: list[str] = []
+
+    def sign(path: Path) -> None:
+        tries.append(path.name)
+        if len(tries) < 3:
+            raise subprocess.CalledProcessError(2, ["gpg"])
+
+    monkeypatch.setattr(commit.signing_module, "sign", sign)  # type: ignore[attr-defined]
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: False, raising=False)
+    with pytest.raises(subprocess.CalledProcessError):
+        commit.sign_packages([tmp_path / "a"])
+    tries.clear()
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(sys.stderr, "isatty", lambda: True, raising=False)
+    monkeypatch.setenv("GPG_TTY", "/dev/pts/0")
+    monkeypatch.setattr(sys.stdin, "fileno", lambda: 0, raising=False)
+    monkeypatch.setattr(os, "ttyname", lambda descriptor: "/dev/pts/1")
+    monkeypatch.setattr("builtins.input", lambda prompt: "")
+    commit.sign_packages([tmp_path / "a", tmp_path / "b"])
+    assert tries == ["a", "a", "a", "b"]
+    tries.clear()
+    monkeypatch.setattr("builtins.input", lambda prompt: "q")
+    with pytest.raises(subprocess.CalledProcessError):
+        commit.sign_packages([tmp_path / "a"])
+    assert tries == ["a"]

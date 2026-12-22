@@ -349,9 +349,27 @@ def writable(system: SystemRepo) -> bool:
 
 
 def sign_packages(files: list[Path]) -> None:
-    """Sign package files as the person running pkgkiln, before the change: <file>.sig next to each."""
+    """Sign package files as the person running pkgkiln, before the change: <file>.sig next to each.
+
+    The builds before it can take hours, and the prompt for the passphrase gives up after a minute: on
+    a terminal it's asked again once there's someone there."""
+    terminal = sys.stdin.isatty() and sys.stderr.isatty()
+    if terminal:
+        # Where to ask: a command over ssh has no shell configuration that sets it
+        os.environ.setdefault("GPG_TTY", os.ttyname(sys.stdin.fileno()))
     for file in files:
-        signing_module.sign(file)
+        while True:
+            try:
+                signing_module.sign(file)
+                break
+            except subprocess.CalledProcessError:
+                if not terminal:
+                    raise
+                # The bell, for whoever left the terminal to build
+                print(f"\a{file.name} isn't signed.", file=sys.stderr)
+                answer = input("Enter to try again, q to stop (the builds are kept): ")
+                if answer.strip().lower().startswith("q"):
+                    raise
 
 
 def commit(change: Change, system: SystemRepo | None = None) -> Result:
