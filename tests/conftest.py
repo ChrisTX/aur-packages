@@ -36,3 +36,10 @@ def isolated_makepkg_key(monkeypatch: pytest.MonkeyPatch) -> None:
     from pkgkiln import signing
 
     monkeypatch.setattr(signing, "makepkg_key", lambda: "")
+
+
+@pytest.fixture(autouse=True)
+def isolated_sources(monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory) -> None:
+    """Keep the sources the tests download out of makepkg's folder: in a chroot build of pkgkiln-git,
+    whose check() runs them, that's the package's own."""
+    monkeypatch.setenv("SRCDEST", str(tmp_path_factory.mktemp("sources")))
