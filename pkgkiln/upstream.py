@@ -1,4 +1,5 @@
-"""The upstream issues, pull requests and commits the packages refer to, on GitHub.
+"""The upstream issues, pull requests and commits the packages refer to, on GitHub, and on GitLab
+instances by their URL.
 
 For each one in the comments of a package's PKGBUILD: its state, and for a merged pull request or a
 commit whether the upstream version the package builds contains it, so that its backport can go, or
@@ -10,6 +11,7 @@ import json as jsonlib
 import re
 import sys
 import threading
+import urllib.parse
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
@@ -35,6 +37,15 @@ URL = re.compile(rf"https://github\.com/({NAME}/{NAME})/(?:pull|issues)/([0-9]+)
 SHORT = re.compile(rf"(?<![\w./-])({NAME}/{NAME})#([0-9]+)\b")
 BARE = re.compile(r"(?<![\w/#])#([0-9]+)\b")
 COMMIT = re.compile(rf"(?<![\w./-])({NAME}/{NAME})@([0-9a-f]{{7,40}})\b")
+# https://gitlab.example.org/group/repo/-/merge_requests/1, /-/issues/1 or /-/commit/0e3f7dbc
+GITLAB_URL = re.compile(
+    rf"https://(gitlab\.[A-Za-z0-9.-]+)/({NAME}(?:/{NAME})+)/-/(?:(merge_requests|issues)/([0-9]+)|commit/([0-9a-f]{{7,40}}))"
+)
+# A source on GitLab: a git checkout, or an archive or release of a tag
+GITLAB_SOURCE = re.compile(
+    rf"https://(gitlab\.[A-Za-z0-9.-]+)/({NAME}(?:/{NAME})+?)"
+    r"(?:(?:\.git)?(?:\?signed)?#(?:tag|commit)=([^?]+)|/-/(?:archive|releases)/([^/]+)/)"
+)
 # The tag, commit or branch of a source on GitHub: a git checkout or an archive
 SOURCE_REF = re.compile(r"#(?:tag|commit|branch)=([^?]+)|/archive/(?:refs/tags/)?(.+?)\.(?:tar\.gz|zip)$")
 
@@ -44,10 +55,13 @@ class Reference:
     repository: str
     number: int | None = None
     commit: str | None = None
+    # A GitLab instance, GitHub if empty; merge requests and issues have numbers of their own there
+    host: str = ""
+    merge_request: bool = False
 
     def __str__(self) -> str:
         return (
-            f"{self.repository}#{self.number}"
+            f"{self.repository}{'!' if self.merge_request else '#'}{self.number}"
             if self.number is not None
             else f"{self.repository}@{self.commit}"
         )
@@ -67,6 +81,15 @@ def sources(srcinfo: Srcinfo) -> dict[str, str]:
     return found
 
 
+def gitlab_sources(srcinfo: Srcinfo) -> dict[str, str]:
+    """The package's sources on GitLab: host/group/repository and its tag or commit."""
+    found: dict[str, str] = {}
+    for entry in srcinfo.base.get("source", []):
+        if match := GITLAB_SOURCE.search(entry.split("::", 1)[-1]):
+            found.setdefault(f"{match[1]}/{match[2].removesuffix('.git')}", match[3] or match[4])
+    return found
+
+
 def source(srcinfo: Srcinfo) -> tuple[str, str]:
     """owner/repository and the tag or commit of the package's first source on GitHub, empty if none."""
     return next(iter(sources(srcinfo).items()), ("", ""))
@@ -75,7 +98,10 @@ def source(srcinfo: Srcinfo) -> tuple[str, str]:
 def text_references(text: str, own: str) -> list[Reference]:
     """The references in a text, in their order."""
     found: list[Reference] = []
-    text = URL.sub(lambda m: f"{m[1]}#{m[2]}", text)
+    for match in GITLAB_URL.finditer(text):
+        number = int(match[4]) if match[4] else None
+        found.append(Reference(match[2], number, match[5], match[1], match[3] == "merge_requests"))
+    text = URL.sub(lambda m: f"{m[1]}#{m[2]}", GITLAB_URL.sub("", text))
     for match in SHORT.finditer(text):
         found.append(Reference(match[1], number=int(match[2])))
     if own:
@@ -208,6 +234,10 @@ def final(url: str, data: Any) -> dict[str, Any] | None:
     """
     if not isinstance(data, dict):
         return None
+    if "/api/v4/" in url:
+        # A merged merge request of GitLab's; a closed one can be opened again
+        keys = ("state", "sha", "merge_commit_sha", "squash_commit_sha")
+        return {key: data.get(key) for key in keys} if data.get("state") == "merged" else None
     if re.search(r"/issues/[0-9]+$", url):
         return {"pull_request": data["pull_request"]} if "pull_request" in data else {}
     if re.search(r"/pulls/[0-9]+$", url) and data.get("state") == "closed":
@@ -371,10 +401,51 @@ def since(repository: str, commit: str) -> str:
     return committed(json(f"{API}/{repository}/commits/{commit}"))
 
 
+def newest_tag(tags: Iterable[str]) -> str:
+    """The newest of a repository's tags by the numbers in their names, without prereleases (rc)."""
+    versions = [tag for tag in tags if re.fullmatch(r"\D*[0-9]+(?:[._-][0-9]+)*", tag)]
+    return max(versions, key=lambda tag: [int(part) for part in re.findall(r"[0-9]+", tag)], default="")
+
+
+def gitlab_state(reference: Reference, version: str) -> tuple[str, bool]:
+    """state of a reference on GitLab, whose API is public for public repositories: version is the
+    tag or commit the package builds of its repository, empty if it isn't one of its sources."""
+    project = f"https://{reference.host}/api/v4/projects/{urllib.parse.quote(reference.repository, safe='')}"
+    commit, kind = reference.commit, "commit"
+    if commit is None:
+        kind = "merge_requests" if reference.merge_request else "issues"
+        found = json(f"{project}/{kind}/{reference.number}")
+        if not isinstance(found, dict) or "state" not in found:
+            return "not found", False
+        opened = found["state"] in ("opened", "locked")
+        if not reference.merge_request:
+            return f"issue {'open' if opened else found['state']}", False
+        if opened:
+            return "open (draft)" if found.get("draft") else "open", False
+        if found["state"] != "merged":
+            return "closed, not merged", False
+        # A merge without a merge commit (fast-forward) has the branch's
+        commit, kind = (
+            found.get("merge_commit_sha") or found.get("squash_commit_sha") or found["sha"],
+            "merged",
+        )
+    refs = json(f"{project}/repository/commits/{commit}/refs?type=tag&per_page=100")
+    if not isinstance(refs, list):
+        return f"{kind}, not found in the repository", False
+    tags = [str(ref["name"]) for ref in refs]
+    if version and version in tags:
+        return f"{kind}, in the packaged {version}", True
+    prefix = f"not in the packaged {short(version)}, " if version else ""
+    newest = newest_tag(tags)
+    return f"{kind}, " + (f"{prefix}in {newest}" if newest else "not released yet"), False
+
+
 def state(
     reference: Reference, own: str, version: str, others: dict[str, str] | None = None
 ) -> tuple[str, bool]:
     """A reference's state, and whether the packaged version contains its fix."""
+    if reference.host:
+        return gitlab_state(reference, (others or {}).get(f"{reference.host}/{reference.repository}", ""))
     if reference.commit is not None:
         where, packaged = released(reference, reference.commit, own, version, others)
         return f"commit, {where}", packaged
@@ -416,15 +487,25 @@ def note(text: str, packaged: bool) -> str | None:
 
 
 def url(reference: Reference) -> str:
+    if reference.host:
+        page = (
+            f"commit/{reference.commit}"
+            if reference.number is None
+            else f"{'merge_requests' if reference.merge_request else 'issues'}/{reference.number}"
+        )
+        return f"https://{reference.host}/{reference.repository}/-/{page}"
     if reference.number is None:
         return f"https://github.com/{reference.repository}/commit/{reference.commit}"
     return f"https://github.com/{reference.repository}/issues/{reference.number}"
 
 
 def package_directives(checkout: Checkout, name: str) -> tuple[list[Directive], str, str, dict[str, str]]:
-    """A package's directives, its own repository and version, and its sources on GitHub."""
-    found = sources(Srcinfo.load(checkout.root / name))
+    """A package's directives, its own repository on GitHub and version, and its sources there and
+    on GitLab."""
+    srcinfo = Srcinfo.load(checkout.root / name)
+    found = sources(srcinfo)
     own, version = next(iter(found.items()), ("", ""))
+    found |= gitlab_sources(srcinfo)
     parsed, _ = directives((checkout.root / name / "PKGBUILD").read_text(), own)
     return parsed, own, version, found
 

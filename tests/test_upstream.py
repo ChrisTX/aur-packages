@@ -289,3 +289,45 @@ def test_released_in_a_pinned_source(monkeypatch: pytest.MonkeyPatch) -> None:
         "not in the pinned ee25abdaa38f, in 1.13.0.7498",
         False,
     )
+
+
+def test_gitlab(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = "https://gitlab.archlinux.org/archlinux/devtools/-"
+    text = f"pending {page}/merge_requests/354 and {page}/issues/279, {page}/commit/0e3f7dbc; o/r#1"
+    request, issue, commit, github = upstream.text_references(text, "own/repo")
+    assert [str(r) for r in (request, issue, commit, github)] == [
+        "archlinux/devtools!354",
+        "archlinux/devtools#279",
+        "archlinux/devtools@0e3f7dbc",
+        "o/r#1",
+    ]
+    assert upstream.url(request) == f"{page}/merge_requests/354"
+    assert upstream.url(issue) == f"{page}/issues/279" and upstream.url(commit) == f"{page}/commit/0e3f7dbc"
+    srcinfo = Srcinfo.parse(
+        "pkgbase = x\n\tsource = https://gitlab.archlinux.org/archlinux/devtools/-/releases/v1.5.3/"
+        "downloads/devtools-1.5.3.tar.gz\n\tsource = git+https://gitlab.com/a/b/c.git#tag=2.0?signed\n"
+    )
+    others = upstream.gitlab_sources(srcinfo)
+    assert others == {"gitlab.archlinux.org/archlinux/devtools": "v1.5.3", "gitlab.com/a/b/c": "2.0"}
+    api = "https://gitlab.archlinux.org/api/v4/projects/archlinux%2Fdevtools"
+    merged = {"state": "merged", "sha": "abc", "merge_commit_sha": None, "squash_commit_sha": None}
+    tags = [{"name": "v1.5.9"}, {"name": "v1.5.10"}, {"name": "v1.6.0rc1"}]
+    answers = {f"{api}/repository/commits/abc/refs?type=tag&per_page=100": tags}
+    monkeypatch.setattr(upstream, "json", answers.get)
+
+    def state(answer: object, version: dict[str, str]) -> tuple[str, bool]:
+        answers[f"{api}/merge_requests/354"] = answer  # type: ignore[assignment]
+        return upstream.state(request, "own/repo", "1", version)
+
+    assert state({"state": "opened", "draft": False}, others) == ("open", False)
+    assert state({"state": "closed"}, others) == ("closed, not merged", False)
+    assert state(merged, others) == ("merged, not in the packaged v1.5.3, in v1.5.10", False)
+    released = {"gitlab.archlinux.org/archlinux/devtools": "v1.5.10"}
+    assert state(merged, released) == ("merged, in the packaged v1.5.10", True)
+    tags.clear()
+    assert state(merged, others) == ("merged, not released yet", False)
+    assert state(None, others) == ("not found", False)
+    # Kept: what can't change any more
+    assert upstream.final(f"{api}/merge_requests/354", merged) == merged
+    assert upstream.final(f"{api}/merge_requests/354", {"state": "closed"}) is None
+    assert upstream.final(f"{api}/issues/1", {"state": "opened"}) is None
