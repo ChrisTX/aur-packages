@@ -691,3 +691,18 @@ def test_newest_builds() -> None:
     ]
     found = build.newest_builds([Path(name) for name in names])
     assert [file.name for file in found] == [names[2], names[1]]
+
+
+def test_builds_for_the_repository_follow_testing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The build user's (--stage) like --add's: it fell back to the stable chroot."""
+    monkeypatch.setattr(build, "uses_testing", lambda: True)
+    staged = build.Build(stage=True)
+    build.validate(staged)
+    assert staged.testing
+    # A test build stays with stable
+    private = build.Build()
+    build.validate(private)
+    assert not private.testing
+    monkeypatch.setattr(build, "uses_testing", lambda: False)
+    with pytest.raises(build.BuildError, match="which the system doesn't use"):
+        build.validate(build.Build(stage=True, testing=True))

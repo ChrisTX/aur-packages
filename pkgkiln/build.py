@@ -1119,6 +1119,20 @@ def provider_aliases(
     return alias
 
 
+def against_testing(build: Build) -> None:
+    """Build for the system's repository against the repositories the system uses: a package built
+    against stable can depend on a library soname testing has replaced."""
+    if uses_testing():
+        if not build.testing:
+            print(
+                "The system uses the testing repositories, building against them (--testing)",
+                file=sys.stderr,
+            )
+            build.testing = True
+    elif build.testing:
+        raise BuildError("--testing builds against the testing repositories, which the system doesn't use")
+
+
 def validate(build: Build) -> SystemRepo | None:
     """The combinations of options a build can't do, and what --add and --target imply; the system's
     repository for --add."""
@@ -1173,19 +1187,9 @@ def validate(build: Build) -> SystemRepo | None:
         build.signing = system.signing(build.signing)
         if not build.dry_run:
             system.check(build.signing)
-        # Against the repositories the system uses: a package built against stable can depend on a
-        # library soname testing has replaced
-        if uses_testing():
-            if not build.testing:
-                print(
-                    "The system uses the testing repositories, building against them (--testing)",
-                    file=sys.stderr,
-                )
-                build.testing = True
-        elif build.testing:
-            raise BuildError(
-                "--testing builds against the testing repositories, which the system doesn't use"
-            )
+    # --stage builds for the system's repository as well, as the build user
+    if build.add or build.stage:
+        against_testing(build)
     if build.testing and build.target:
         raise BuildError("--testing is for Arch Linux's testing repositories, not those of its ports")
     if build.target and os.uname().machine != "x86_64":
@@ -1237,6 +1241,7 @@ def run_build(
                     if checkout.root.is_relative_to(system_side.REGISTRY_CLONES)
                     else system_side.registry_clone(config.name, config.remote)
                 )
+                against_testing(build)
                 status = build_as_build_user(system, registry, build, names, planned or ())
                 return status or publish_staged(system, build.remove)
         return build_all(checkout, names, build, planned)
@@ -1344,6 +1349,10 @@ def build_all(
             build.keep = True
             if not (repo / "pacman.conf").is_file():
                 raise BuildError(f"{repo} isn't a repository of ./pkgkiln-dev build --keep")
+            if staged is not None:
+                # The system may have changed its repositories (testing) since the last run
+                conf_text = devtools_pacman_conf(devtools_conf, repo, build.system)
+                (repo / "pacman.conf").write_text(conf_text)
             refresh_databases(repo)
         else:
             if staged is not None:
