@@ -1,5 +1,7 @@
 """Rebuilds from the packages' metadata: their build environments, sonames and Python folders."""
 
+import io
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -29,9 +31,9 @@ def entry(
 
 
 def cache(tmp_path: Path, environments: dict[str, dict[str, str]]) -> rebuild.BuildinfoCache:
-    """The build environments, as if read from the package files."""
+    """The build environments, as if read from the package files (of entry's default build date)."""
     found = rebuild.BuildinfoCache(tmp_path / "buildinfo.json")
-    found.data = {f"{name}.pkg.tar.zst": environment for name, environment in environments.items()}
+    found.data = {found.key(entry(name, "")): environment for name, environment in environments.items()}
     return found
 
 
@@ -99,3 +101,31 @@ def test_an_old_python_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
 def test_installed() -> None:
     text = "format = 2\ninstalled = dotnet-markdig-1.7.0-1-any\ninstalled = gcc-libs-15.2.1+r22-1-x86_64\n"
     assert rebuild.installed(text) == {"dotnet-markdig": "1.7.0-1", "gcc-libs": "15.2.1+r22-1"}
+
+
+def test_a_rebuild_at_the_same_version_is_read_again(tmp_path: Path) -> None:
+    """A rebuild has the file name of the build it replaces: with the build environment cached by name
+    alone, it stayed due for ever."""
+
+    def build(lib: str) -> None:
+        text = f"format = 2\ninstalled = lib-{lib}-any\n".encode()
+        with tarfile.open(tmp_path / "app.pkg.tar.zst", "w:zst") as archive:
+            member = tarfile.TarInfo(".BUILDINFO")
+            member.size = len(text)
+            archive.addfile(member, io.BytesIO(text))
+
+    def due(builddate: int) -> dict[str, str]:
+        entries = {
+            "lib": entry("lib", "2-1", builddate=5),
+            "app": entry("app", "1-1", builddate=builddate, makedepends=["lib"]),
+        }
+        # A cache of each run's own, from the file the run before wrote
+        found = rebuild.BuildinfoCache(tmp_path / "buildinfo.json")
+        return rebuild.due(entries, tmp_path, nothing, cache=found)
+
+    # Not readable (yet): not kept as built against nothing
+    assert due(10) == {}
+    build("1-1")
+    assert due(10) == {"app": "built against lib 1-1, the repository has 2-1"}
+    build("2-1")
+    assert due(20) == {}

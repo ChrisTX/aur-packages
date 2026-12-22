@@ -19,8 +19,8 @@ provides at runtime and no package ever has; and it misses powershell, which cop
 - files in an interpreter's versioned folder that isn't the current one (usr/lib/python3.13 once
   Python is 3.14), from the repository's files database.
 
-A package file never changes, so its .BUILDINFO is read once, the first member of the archive, and
-kept in a cache of the user's by file name.
+The .BUILDINFO, the first member of the archive, is read once per build and kept in a cache of the
+user's, by file name and build date: a rebuild at the same version has the same file name.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ def read_buildinfo(path: Path) -> dict[str, str]:
 
 
 class BuildinfoCache:
-    """The build environments of package files, by file name, kept between runs."""
+    """The build environments of package files, by file name and build date (key), kept between runs."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path or cache_file()
@@ -87,14 +87,23 @@ class BuildinfoCache:
             self.data = {}
         self.changed = False
 
-    def get(self, root: Path, filename: str) -> dict[str, str]:
-        if filename not in self.data:
-            self.data[filename] = read_buildinfo(root / filename)
+    @staticmethod
+    def key(entry: Entry) -> str:
+        return f"{entry.filename} {entry.builddate}"
+
+    def get(self, root: Path, entry: Entry) -> dict[str, str]:
+        key = self.key(entry)
+        if key not in self.data:
+            found = read_buildinfo(root / entry.filename)
+            if not found:
+                # Unreadable now, perhaps not the next time
+                return found
+            self.data[key] = found
             self.changed = True
-        return self.data[filename]
+        return self.data[key]
 
     def save(self, keep: Collection[str]) -> None:
-        """Write the cache, with only the files of the repository now."""
+        """Write the cache, with only the builds (keys) of the repository now."""
         if not self.changed:
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -150,7 +159,7 @@ def due(
         if entry.base in reasons or not entry.filename or name.endswith("-debug"):
             continue
         skipped = {*ignore.get(name, ()), *ignore.get(entry.base, ()), *checkdepends.get(entry.base, ())}
-        environment = cache.get(root, entry.filename)
+        environment = cache.get(root, entry)
         dependencies = needed(entry, entries, providers)
         for dependency, version in sorted(environment.items()):
             ours = entries.get(dependency)
@@ -182,5 +191,5 @@ def due(
             reasons[entry.base] = (
                 f"has files in usr/lib/{stale[0]}, Python is {python.removeprefix('python')}"
             )
-    cache.save({entry.filename for entry in entries.values()})
+    cache.save({cache.key(entry) for entry in entries.values()})
     return reasons
