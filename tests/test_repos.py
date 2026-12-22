@@ -8,6 +8,7 @@ from pathlib import Path
 import pytest
 
 from pkgkiln import build, repodb, repokeys, repos, signing
+from pkgkiln import system as system_side
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
 
@@ -132,3 +133,16 @@ def test_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Cap
     assert "Server = https://repo.example.org/aur" in out
     assert f"Leaving out {stranger}" in err
     assert repos.run_use("", "https://x", fingerprint, dry_run=True) == 2
+
+
+def test_clean_of_a_root_repository_leaves_the_result_to_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    system = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
+    monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
+    monkeypatch.setattr(build.SystemRepo, "remove_unlisted", lambda self: [])
+    assert repos.run_clean() == 0
+    assert "has no files its database doesn't list" in capsys.readouterr().err
+    monkeypatch.setattr(system_side, "system_repository", lambda name: True)
+    assert repos.run_clean() == 0
+    assert capsys.readouterr().err == ""

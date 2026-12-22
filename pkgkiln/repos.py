@@ -117,7 +117,8 @@ def run_clean() -> int:
     """Delete the package files the database doesn't list, older than it (SystemRepo.remove_unlisted)."""
     system = SystemRepo.find()
     removed = system.remove_unlisted()
-    if not removed:
+    # For one that belongs to root, root's side did it and said how many
+    if not removed and not system_side.system_repository(system.name):
         print(f"{system.name}'s folder has no files its database doesn't list", file=sys.stderr)
     return 0
 
