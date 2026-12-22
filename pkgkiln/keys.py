@@ -169,18 +169,6 @@ def prepare(folders: Iterable[Path], home: Path | None, fetch: bool) -> None:
         raise MissingKeys("\n".join(lines))
 
 
-def aur_queue(names: Sequence[str], options: Sequence[str] = ()) -> list[Path]:
-    """The folders of the packages aur sync would build for names, with their AUR dependencies,
-    fetched by it without building (--no-build)."""
-    if not names and not {"--upgrades", "--rebuild-all"} & set(options):
-        return []
-    result = subprocess.run(
-        ["aur", "sync", "--no-build", "--no-view", "--noconfirm", *options, *names],
-        capture_output=True, text=True, check=False,
-    )  # fmt: skip
-    return [Path(line) for line in result.stdout.splitlines() if line.startswith("/")]
-
-
 def run_keys(checkout: Checkout, paths: Sequence[str], fetch: bool) -> int:
     """That each package ships the keys of its validpgpkeys, and only those (the hook); with fetch,
     add the missing ones, from a keyserver through a temporary keyring, as export-pkgbuild-keys."""

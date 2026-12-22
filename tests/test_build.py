@@ -5,7 +5,6 @@ import os
 import shutil
 import subprocess
 import tarfile
-from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -301,7 +300,7 @@ def test_validate_refuses() -> None:
     with pytest.raises(build.BuildError, match="i686 builds in Arch Linux 32"):
         build.validate(build.Build(target="pentium4"))
     with pytest.raises(build.BuildError, match="are for the packages --add adds"):
-        # local: CI has makepkg, but not aurutils, which a chroot build requires first
+        # local: CI has makepkg, but not devtools, which a chroot build requires first
         build.validate(build.Build(method="local", signing=True))
     with pytest.raises(build.BuildError, match="--remove is for the packages --add adds"):
         build.validate(build.Build(method="local", remove=True))
@@ -434,36 +433,6 @@ def test_satisfies() -> None:
     assert build.satisfies("1:0.1.35rc3-1", ">=1:0.1.35rc3")
     assert build.satisfies("1:0.1.35rc3-1", "<1:0.1.36rc1")
     assert build.satisfies("2-1", "")
-
-
-def test_pkgkiln() -> None:
-    aur = {
-        "xeus": {"Name": "xeus", "Version": "5.2.3-1", "Provides": []},
-        "xeus3": {"Name": "xeus3", "Version": "3.2.0-2", "Provides": ["xeus=3.2.0"]},
-        "xeus6": {"Name": "xeus6", "Version": "6.2.1-1", "Provides": ["xeus=6.2.1"]},
-        "kokkos": {"Name": "kokkos", "Version": "5.3.1-1", "Provides": []},
-    }
-
-    def query(kind: str, names: Sequence[str], by: str | None) -> list[dict[str, Any]]:
-        if kind == "search":
-            assert by == "provides"
-            return [
-                r
-                for r in aur.values()
-                if r["Name"] in names or any(p.split("=")[0] in names for p in r["Provides"])
-            ]
-        return [aur[name] for name in names if name in aur]
-
-    # The package of the name if its version fits, else the newest that provides one that does
-    assert build.pkgkiln({"xeus": {">=6"}, "kokkos": set(), "xeus-zmq": set()}, query) == [
-        "xeus6",
-        "kokkos",
-    ]
-    provided: dict[str, str] = {}
-    build.pkgkiln({"xeus": {">=6"}}, query, provided)
-    assert provided == {"xeus": "xeus6"}
-    assert build.pkgkiln({"xeus": {">=5"}}, query) == ["xeus"]
-    assert build.pkgkiln({"xeus": {">=7"}, "nothing": set()}, query) == []
 
 
 def test_held_back() -> None:
@@ -677,7 +646,7 @@ def test_carry_on_past_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     tried: list[str] = []
     offline = stop = False
 
-    def fake_build(self: Any, folder: Path, *_: Any) -> list[Path]:
+    def fake_build(self: Any, folder: Path, *_: Any, **__: Any) -> list[Path]:
         tried.append(folder.name)
         if stop:
             raise KeyboardInterrupt
@@ -690,7 +659,6 @@ def test_carry_on_past_a_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 
     monkeypatch.setattr(chroot.Chroot, "build", fake_build)
     monkeypatch.setattr(build, "aur_only_deps", lambda *_: [])
-    monkeypatch.setattr(build, "pkgkiln", lambda *_, **__: [])
     monkeypatch.setattr(build, "multilib", lambda *_: False)
     monkeypatch.setattr(build, "fetch_sources", lambda _: None)
     monkeypatch.setattr(keys, "keyring", lambda: tmp_path)

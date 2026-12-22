@@ -123,9 +123,9 @@ class Chroot:
             run(command)
         self.prepared, self.failed = True, False
 
-    def build_command(self, preinstall: Sequence[str] = ()) -> list[str]:
+    def build_command(self, preinstall: Sequence[str] = (), nocheck: bool = False) -> list[str]:
         """makechrootpkg in a clean, updated copy of the root (-c -u), with the binds and the packages
-        to preinstall."""
+        to preinstall; with nocheck, makepkg doesn't run check() nor install checkdepends."""
         return [
             *auth_with_environment(),
             "makechrootpkg",
@@ -135,9 +135,16 @@ class Chroot:
             "-c",
             "-u",
             *(argument for package in preinstall for argument in ("-I", package)),
+            *(["--", "--nocheck"] if nocheck else []),
         ]
 
-    def build(self, folder: Path, preinstall: Sequence[str] = (), gnupghome: str | None = None) -> list[Path]:
+    def build(
+        self,
+        folder: Path,
+        preinstall: Sequence[str] = (),
+        gnupghome: str | None = None,
+        nocheck: bool = False,
+    ) -> list[Path]:
         """Build the package of a folder; its package files, in a temporary folder the caller empties
         by moving them (add)."""
         self.prepare()
@@ -147,7 +154,7 @@ class Chroot:
         if gnupghome:
             environment["GNUPGHOME"] = gnupghome
         try:
-            run(self.build_command(preinstall), folder, environment)
+            run(self.build_command(preinstall, nocheck), folder, environment)
         except KeyboardInterrupt:
             shutil.rmtree(output, ignore_errors=True)
             raise

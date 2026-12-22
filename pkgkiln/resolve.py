@@ -198,7 +198,7 @@ def resolve(
                     else "test"
                 )
                 plan.needed.setdefault(chosen, Need(needer, dependency, purpose))
-    plan.order = order_bases(plan)
+    plan.order = order_bases(plan, checkdepends)
     return plan
 
 
@@ -232,12 +232,13 @@ def choose(
     return providers[0].name if providers else None
 
 
-def order_bases(plan: Plan) -> list[str]:
+def order_bases(plan: Plan, checkdepends: bool = True) -> list[str]:
     """The pkgbases in an order to build them, each after the pkgbases it needs (a cycle is broken
     where it closes)."""
     needs: dict[str, set[str]] = {base: set() for base in plan.bases()}
     for candidate in plan.packages.values():
-        for dependency in candidate.dependencies:
+        checks = candidate.checkdepends if checkdepends else ()
+        for dependency in (*candidate.depends, *candidate.makedepends, *checks):
             for other in plan.packages.values():
                 if other.base != candidate.base and candidate_satisfies(other, dependency):
                     needs[candidate.base].add(other.base)

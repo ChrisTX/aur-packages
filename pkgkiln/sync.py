@@ -17,13 +17,13 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from pkgkiln import (
+    approvals,
     aurweb,
     build,
     commit,
@@ -38,8 +38,8 @@ from pkgkiln import (
     workcopy,
 )
 from pkgkiln import system as system_side
+from pkgkiln.approvals import approved_before, drop_staged, edit_changed, maintainers
 from pkgkiln.lookup import fetch
-from pkgkiln.maintainers import names as maintainer_names
 from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
 from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState, state_dir
@@ -305,11 +305,6 @@ def write_patches(worktree: Checkout, folders: Sequence[str], repository: str) -
     return written
 
 
-def maintainers(candidate: Candidate) -> list[str]:
-    """The AUR's maintainer and co-maintainers of a package."""
-    return maintainer_names(candidate.record)
-
-
 def reviewable(requested: Sequence[str], entries: dict[str, Entry], chain: Registries) -> str:
     """Why sync --review can't review the packages named, empty if it can."""
     if not requested:
@@ -322,13 +317,6 @@ def reviewable(requested: Sequence[str], entries: dict[str, Entry], chain: Regis
     return ""
 
 
-def edit_changed(reviewed: dict[str, Any] | None, approval: review.Approval) -> bool:
-    """Whether an approval has another edit than the repository's builds: than the approval before, or
-    that one's wasn't built either."""
-    before = reviewed or {}
-    return approval.patch != before.get("patch", "") or bool(before.get("unbuilt"))
-
-
 def unchanged(
     result: SyncPlan, approved: Mapping[str, review.Approval], reviewed: Mapping[str, dict[str, Any]]
 ) -> set[str]:
@@ -339,18 +327,6 @@ def unchanged(
         if result.reasons[base] == REVIEW_AGAIN
         and (base not in approved or not edit_changed(reviewed.get(base), approved[base]))
     }
-
-
-def drop_staged(repository: str, names: set[str]) -> None:
-    """Delete the staged builds of packages approved differently now: at the same version, the build
-    would take them for what it's to build."""
-    folder = system_side.staging(repository)
-    if not folder.is_dir():
-        return
-    names = names | {f"{name}-debug" for name in names}
-    files = [path for name in sorted(names) for path in build.package_files(folder, name)]
-    if files:
-        subprocess.run(system_side.as_build_user(["rm", "-f", "--", *map(str, files)]), check=True)
 
 
 def outdated_builds(
@@ -370,20 +346,6 @@ def outdated_builds(
     stuck = rebuild.stuck(rebuild.unmet(together, satisfier), chain)
     found = rebuild.broken(together, satisfier, without=stuck)
     return sorted(name for name, entry in staged.items() if entry.base in found)
-
-
-def approved_before(reviewed: dict[str, Any] | None) -> review.Approval:
-    """The approval a repository's state records for a package."""
-    return review.Approval(reviewed["commit"], reviewed.get("patch", "")) if reviewed else review.Approval("")
-
-
-def submitted(candidate: Candidate) -> str:
-    """Who submitted a package to the AUR and when, for its review."""
-    record = candidate.record
-    if not record.get("FirstSubmitted"):
-        return ""
-    day = time.strftime("%Y-%m-%d", time.gmtime(record["FirstSubmitted"]))
-    return f"submitted {day} by {record.get('Submitter') or 'someone whose account is gone'}"
 
 
 def step(message: str) -> None:
@@ -541,44 +503,18 @@ def run_sync(
     unasked: dict[str, review.Approval] = {}
     items: list[review.Pending] = []
 
-    def record(approvals: dict[str, review.Approval]) -> None:
-        """Record approvals: they approve the AUR's commits, not that they build."""
-        newly = {
-            base: {
-                "commit": approval.commit,
-                "maintainers": maintainers(result.representative(base)),
-                **({"patch": approval.patch} if approval.patch else {}),
-                # Until the repository has it
-                **({"unbuilt": True} if edit_changed(state.reviewed.get(base), approval) else {}),
-            }
-            for base, approval in approvals.items()
-            # Approved again under other maintainers: those are the ones to compare with from now on
-            if approved_before(state.reviewed.get(base)) != approval
-            or state.reviewed[base].get("maintainers") != maintainers(result.representative(base))
-        }
-        if newly:
-            commit.commit(commit.Change(system.name, reviewed=newly), system)
-            if build_user:
-                changed = {
-                    name
-                    for name, c in result.packages.items()
-                    if c.base in newly and approved_before(state.reviewed.get(c.base)) != approvals[c.base]
-                }
-                drop_staged(system.name, changed)
+    def record(decided: dict[str, review.Approval]) -> None:
+        approvals.record(system, result.packages, state.reviewed, decided)
 
     for base in aur_bases:
         candidate = result.representative(base)
-        item = review.pending(
-            base,
+        item = approvals.pending(
+            candidate,
             clone_of(base),
             state.reviewed.get(base),
-            maintainers(candidate),
+            result.reasons[base],
             again and not {c.name for c in result.packages.values() if c.base == base}.isdisjoint(requested),
         )
-        if item:
-            item.submitted = submitted(candidate)
-            item.reason = result.reasons[base]
-            item.version, item.flagged = candidate.version, aurweb.flagged(candidate.record)
         if item is None:
             approved[base] = approved_before(state.reviewed[base])
             before = state.reviewed[base].get("maintainers")

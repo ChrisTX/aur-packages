@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import aurweb, pins, sync, unneeded
+from pkgkiln import approvals, aurweb, pins, sync, unneeded
 from pkgkiln.registries import Registries
 from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState
@@ -314,10 +314,10 @@ def test_drop_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(system_side, "STAGING", tmp_path)
     monkeypatch.setattr(system_side, "as_build_user", lambda command: command)
-    sync.drop_staged("aur", {"app"})
+    approvals.drop_staged("aur", {"app"})
     staged = tmp_path / "aur"
     staged.mkdir()
     for name in ("app", "app-debug", "app-extra"):
         package_file(staged, name, "1-1")
-    sync.drop_staged("aur", {"app"})
+    approvals.drop_staged("aur", {"app"})
     assert [path.name for path in staged.glob("*.pkg.tar.zst")] == ["app-extra-1-1-x86_64.pkg.tar.zst"]

@@ -232,61 +232,6 @@ def satisfies(version: str, constraint: str) -> bool:
     return {"<": order < 0, "<=": order <= 0, "=": order == 0, ">=": order >= 0, ">": order > 0}[op]
 
 
-def aur_query(kind: str, names: Sequence[str], by: str | None = None) -> list[dict[str, Any]]:
-    """The AUR's results for names, one request (aur query)."""
-    if not names:
-        return []
-    command = ["aur", "query", "-t", kind, *(["-b", by] if by else []), *names]
-    result = subprocess.run(command, capture_output=True, text=True, check=True)
-    return list(json.loads(result.stdout).get("results", []))
-
-
-def pkgkiln(
-    wanted: dict[str, set[str]],
-    query: Callable[[str, Sequence[str], str | None], list[dict[str, Any]]] = aur_query,
-    provided: dict[str, str] | None = None,
-) -> list[str]:
-    """The AUR packages to build for dependencies only the AUR has, by name with their constraints.
-
-    The package of the name, if its version satisfies them; else one that provides the name in a
-    version that does, the newest, as pacman would take it: 'xeus>=6' is xeus6 (xeus=6.2.1), not the
-    AUR's xeus 5.2.3. A name the AUR has no package of, nor one that satisfies, is left out.
-    The providers come first, and provided gets the names they stand in for (xeus: xeus6): aur sync
-    resolves the dependencies of the others through the AUR again (xeus-zmq's xeus>=6), with
-    pacman's copy of the build's repository, which doesn't have the provider yet, so it has to
-    ignore those names, which pacman then installs from the build's repository.
-    """
-    versions = {str(r["Name"]): str(r["Version"]) for r in query("info", sorted(wanted), None)}
-    chosen, providers = set(), set()
-    for name, wants in sorted(wanted.items()):
-        if name in versions and all(satisfies(versions[name], c) for c in wants):
-            chosen.add(name)
-            continue
-        if not wants:
-            continue
-        candidates = [str(r["Name"]) for r in query("search", [name], "provides")]
-        best: tuple[str, str] | None = None
-        for result in query("info", candidates, None):
-            for entry in result.get("Provides") or []:
-                match = re.match(r"^(?P<name>[^=]+)=(?P<version>.+)$", str(entry))
-                if (
-                    not match
-                    or match["name"] != name
-                    or not all(satisfies(match["version"], c) for c in wants)
-                ):
-                    continue
-                if best is None or newer(match["version"], best[1]):
-                    best = (str(result["Name"]), match["version"])
-        if best:
-            print(
-                f">>> {name}{','.join(sorted(wants))}: {best[0]} provides {name}={best[1]}", file=sys.stderr
-            )
-            providers.add(best[0])
-            if provided is not None:
-                provided[name] = best[0]
-    return sorted(providers) + sorted(chosen - providers)
-
-
 # A package file as makepkg names it, NAME-PKGVER-PKGREL-ARCH and its PKGEXT: .pkg.tar, compressed
 # with any of the compressions makepkg.conf offers, or not
 PACKAGE_FILE = re.compile(r"^(?P<name>.+)-[^-]+-[^-]+-[^-]+\.pkg\.tar(\.(gz|bz2|xz|zst|lzo|lrz|lz4|lz|Z))?$")
@@ -311,18 +256,6 @@ def newest_builds(files: Sequence[Path]) -> list[Path]:
         if name not in newest or repodb.vercmp(version, newest[name][0]) > 0:
             newest[name] = (version, file)
     return sorted(file for _, file in newest.values())
-
-
-def repo_provides(repo: Path, name: str) -> bool:
-    """Whether a package in a repository folder is called name or provides it."""
-    pattern = re.compile(rf"^(pkgname|provides) = {re.escape(name)}([<>=].*)?$", re.MULTILINE)
-    for file in package_files(repo):
-        info = subprocess.run(
-            ["bsdtar", "-xOf", str(file), ".PKGINFO"], capture_output=True, text=True, check=False
-        )
-        if pattern.search(info.stdout):
-            return True
-    return False
 
 
 def devtools_pacman_conf(name: str, repo: Path, system: tuple[str, Path] | None = None) -> str:
@@ -1054,6 +987,8 @@ class Build:
     stage: bool = False
     # Dependencies from the system's aurutils repository: None for the default, with --add
     system_repo: bool | None = None
+    # Build AUR dependencies without asking about them (--no-review)
+    no_review: bool = False
     system: tuple[str, Path] | None = None
     targets: list[str] = field(default_factory=list)
     alias: dict[str, str] = field(default_factory=dict)
@@ -1216,9 +1151,9 @@ def validate(build: Build) -> SystemRepo | None:
         )
     tools = [("makepkg", "pacman")]
     if build.method == "chroot":
-        tools += [("aur", "aurutils"), ("makechrootpkg", "devtools"), ("arch-nspawn", "devtools")]
+        tools += [("makechrootpkg", "devtools"), ("arch-nspawn", "devtools")]
     if build.add:
-        tools += [("aur", "aurutils"), ("repo-add", "pacman"), ("gpg", "gnupg")]
+        tools += [("repo-add", "pacman"), ("gpg", "gnupg")]
     if build.target:
         # And the command that runs the setup of the target's root as root
         command = auth()[0]
@@ -1485,7 +1420,6 @@ def build_packages(
 ) -> int:  # fmt: skip
     root, dry = checkout.root, build.dry_run
     conf = repo / "pacman.conf"
-    chroot_args: list[str] = []
     # A native build runs everything in the root of the target's port: Arch Linux ARM under QEMU,
     # Arch Linux 32 as it is
     if native:
@@ -1497,18 +1431,13 @@ def build_packages(
             makepkg_conf.write_text(
                 archlinux32_makepkg_conf((native_dir / "root" / "etc" / "makepkg.conf").read_text())
             )
-        chroot_args += ["--makepkg-conf", str(makepkg_conf)]
-    chroot_args += ["--directory", str(chroot_dir)]
     # Test builds with the sanitisers take their flags from a makepkg.conf of their own
-    sanitise_args: list[str] = []
     build_makepkg = makepkg_conf
     if build.sanitise:
         sanitise_conf = repo / "makepkg-sanitise.conf"
-        sanitise_args = ["--makepkg-conf", str(sanitise_conf)]
         build_makepkg = sanitise_conf
         if not dry:
             sanitise_conf.write_text(sanitise_makepkg_conf(makepkg_conf, build.sanitise))
-        chroot_args += sanitise_args
     # The containers the packages build in (chroot.Chroot: devtools, without aur build)
     main_chroot = chroot.Chroot(chroot_dir, conf, build_makepkg)
     multilib_chroot = chroot.Chroot(
@@ -1535,58 +1464,20 @@ def build_packages(
         )
         cross_makepkg.write_text(cross_makepkg_conf(alarm))
 
-    # Dependencies only the AUR has, built by aurutils into the private repository first (with their
-    # own AUR dependencies): e.g. lasso for sogo, or Microsoft's .NET of a -bin selector. Names that
-    # aren't packages in the AUR are provides of the ones built, e.g. dotnet-runtime-11.0.
+    # Dependencies only the AUR has, with their own, before the packages that need them: e.g. lasso
+    # for sogo, or Microsoft's .NET of a -bin selector
+    from_aur: list[Path] = []
+    nocheck: set[str] = set()
     if build.method == "chroot":
-        aur_deps = aur_only_deps(checkout, DEVTOOLS / "pacman.conf.d" / multilib_conf, packages)
-        versioned = constraints(checkout, packages)
-        provided: dict[str, str] = {}
-        aur_names = pkgkiln({name: versioned.get(name, set()) for name in aur_deps}, provided=provided)
-        ignored = ["--ignore", ",".join(sorted(provided))] if provided else []
+        from pkgkiln import aurdeps  # here: aurdeps imports this module
+
+        if names := aur_only_deps(checkout, DEVTOOLS / "pacman.conf.d" / multilib_conf, packages):
+            from_aur, nocheck = aurdeps.prepend(checkout, build, packages, names, repo)
         if not dry:
-            # Verified with the keyring of aur sync -K, which aur build passes to makepkg in the chroot
+            # Verified with the keyring of the sources' keys, which makepkg gets in the chroot
             home = keys.keyring()
             os.environ["AUR_MAKEPKG_GNUPGHOME"] = str(home)
-            keys.prepare([root / p for p in packages] + keys.aur_queue(aur_names), home, build.fetch_keys)
-        for name in aur_names:
-            command = ["aur", "sync", "--chroot", "--no-sync", "--database", REPO_NAME, "--root", str(repo),
-                       "--pacman-conf", str(conf), *chroot_args, *ignored, "--no-view", "--noconfirm", name]  # fmt: skip
-            if dry and build.system and package_files(build.system[1], name):
-                print(f"# {name}: in {build.system[0]} already", file=sys.stderr)
-            elif dry:
-                print(" ".join(command))
-            elif package_files(repo, name):
-                print(f">>> {name} is in {repo} already", file=sys.stderr)
-            elif build.system and package_files(build.system[1], name):
-                print(f">>> {name} is in {build.system[0]} already", file=sys.stderr)
-            elif system_side.running_as_build_user():
-                # aur sync builds unreviewed; for a repository that belongs to root, sync reviews it
-                raise BuildError(f"{name} is only in the AUR: pkgkiln sync {name} builds it, with its review")
-            else:
-                print(f">>> Building {name} (aur sync)", file=sys.stderr)
-                # 22: the dependencies have a cycle, which checkdepends can make (python-celery's on
-                # python-pytest-celery, which depends on it): built without check(), as aur sync suggests
-                code = subprocess.run(command, check=False).returncode
-                if code == 22:
-                    print(
-                        f">>> {name}: its dependencies have a cycle, building them without check()",
-                        file=sys.stderr,
-                    )
-                    run([*command, "--no-check"])
-                elif code:
-                    raise BuildError(f"pkgkiln: {name}: aur sync failed with exit code {code}", code)
-        for name in aur_deps:
-            if name in aur_names:
-                continue
-            if dry:
-                print(f"# {name}: provided by the AUR packages above", file=sys.stderr)
-            elif not repo_provides(repo, name) and not (
-                build.system and repo_provides(build.system[1], name)
-            ):
-                raise BuildError(
-                    f"pkgkiln: {name} is neither in the repositories, nor a package of this repository or the AUR, nor provided by one"
-                )
+            keys.prepare([root / p for p in packages], home, build.fetch_keys)
     if build.method == "local" and not dry:
         # makepkg with the builder's own configuration and keyring, only checked
         keys.prepare([root / p for p in packages], None, fetch=False)
@@ -1659,7 +1550,10 @@ def build_packages(
                 with pkgbuild_kept(folder):
                     if container is not None:
                         built_files = container.build(
-                            folder, preinstalled, os.environ.get("AUR_MAKEPKG_GNUPGHOME")
+                            folder,
+                            preinstalled,
+                            os.environ.get("AUR_MAKEPKG_GNUPGHOME"),
+                            nocheck=package in nocheck,
                         )
                         chroot.add(repo, REPO_NAME, built_files)
                     else:
@@ -1676,7 +1570,7 @@ def build_packages(
         # By the names of its packages, which the packages to preinstall are looked up by
         built.update(Srcinfo.load(folder).packages)
 
-        if cross and "aarch64" in arches:
+        if cross and "aarch64" in arches and folder not in from_aur:
             command = cross_chroot.build_command(preinstalled)
             if dry:
                 print(f"(cd {package} && {chroot.shown(command)})")

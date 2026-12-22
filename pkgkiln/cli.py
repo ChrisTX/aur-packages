@@ -243,6 +243,7 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
         system_repo=system_repo(args),
         dependants=args.dependants,
         stage=args.stage,
+        no_review=args.no_review,
     )
     return build.run_build(checkout, args.arguments, settings, args.planned or None)
 
@@ -414,9 +415,11 @@ for _command in (
         "--keep keeps the chroot repo, and --repo DIR continues in the repo of an earlier --keep, "
         "skipping the packages already built there. --dependants also builds everything of this "
         "repository that depends on them, to run or to build, directly or through others, e.g. after "
-        "an upgrade of a library, as its users would get them.\n\n"
+        "an upgrade of a library, as its users would get them. Dependencies only the AUR has are built "
+        "first, after a review like sync's, which sync's approvals spare; --no-review builds them "
+        "without.\n\n"
         "In a chroot, --dotnet-bin builds with Microsoft's .NET (the -bin selector, e.g. "
-        "dotnet-build-deps-10.0-bin, with the SDK of the current .NET built by aur sync), and "
+        "dotnet-build-deps-10.0-bin, with the SDK of the current .NET from the AUR), and "
         "--nuget-bin with the libraries from nuget.org (powershell-build-deps-bin) instead of the "
         "source-built ones. A .NET Arch Linux doesn't have, e.g. a prerelease, is always "
         "Microsoft's.\n\n"
@@ -485,6 +488,7 @@ for _command in (
             ),
             Option(("--repo",), "continue in the repo of an earlier --keep", "DIR", "dirs"),
             Option(("-K", "--auto-key-retrieve"), "fetch the PGP keys the packages need, like aur sync -K"),
+            Option(("--no-review",), "build AUR dependencies without asking about them"),
             Option(
                 ("--system-repo",),
                 "take dependencies from the system's aurutils repository (default with --add)",

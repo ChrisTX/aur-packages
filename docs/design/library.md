@@ -782,7 +782,8 @@ Each step keeps the tests passing and the current commands working:
    lock), state file, explicit/asdeps, autoremove, clean, keys and signing apart; import the
    explicit list from the installed packages once; `publish` and `use` for served repositories.
 4. Registries and resolving over pyalpm; `fetch`/`info`/`depends`.
-5. Sync with review, replacing `aur sync` and `sysupgrade`; then `build` without `aur build`.
+5. Sync with review, replacing `aur sync` and `sysupgrade`; then `build` without `aur build`, and
+   last its dependencies that only the AUR has without `aur sync` (`aurdeps.py`).
 6. Publishing to the AUR without aurpublish.
 7. Rename, document, package; drop the wrapper: `sysupgrade` and `unneeded` dropped for `sync` and
    `repo autoremove`, the commands split into `pkgkiln` and `pkgkiln-dev`, `aur_packages/` renamed
