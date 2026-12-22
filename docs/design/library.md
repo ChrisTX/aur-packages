@@ -448,7 +448,9 @@ per package, and only about what is new:
   sources changed, the checksums, and shows the whole edit again before it counts. Both run the
   PKGBUILD's code, so only once it's approved, and as the build user. The edit is recorded with the
   approval as a patch on the AUR's commit, so an unattended rebuild has it too; a newer commit's
-  review starts with it if it still applies, and says so if it doesn't.
+  review starts with it if it still applies, and says so if it doesn't. `sync --review NAME` opens a
+  package again that is approved at its current commit, to edit it or to drop the edit, and builds it
+  only if the edit changed.
 - **By commit, if wanted**: `c` goes through the commits since the reviewed one, oldest
   first, each with its message, author and diff (`git log -p --reverse reviewed..new`, one at a time),
   and can approve up to one of them: the next run then starts after it. The default view is the
