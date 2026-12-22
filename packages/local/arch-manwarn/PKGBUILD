@@ -5,9 +5,9 @@
 
 # Quoted: shellcheck takes arch-manwarn for arithmetic on $arch otherwise (SC2100)
 pkgname='arch-manwarn'
-pkgver=1.4.1
-# Above the AUR's 1.4.1-1: built against OpenSSL 4, until the AUR's next release
-pkgrel=1.1
+pkgver=1.4.2
+# Below the AUR's next release, 1.4.2-1: upstream supports OpenSSL 4 since 1.4.2, the AUR has 1.4.1
+pkgrel=0.1
 pkgdesc="Rust-based pacman hook that blocks updates if unread Arch News posts require manual intervention"
 arch=(x86_64 aarch64)
 url="https://github.com/NLion74/arch-manwarn"
@@ -15,20 +15,12 @@ license=(Unlicense)
 depends=(glibc libgcc openssl pacman)
 makedepends=(cargo)
 conflicts=(informant)
-source=(
-  "$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-  arch-manwarn-openssl-4.patch
-)
-sha512sums=('d93f9c88925f4f1614296b4e0eb343c99f3fa1a8a2509f8827ee5b3a71d200ba020e6e4f447f1557a34f4aeefaca713c88ddeb2425e112b5f887a3f820ff874c'
-  '512340ae62ba4f2361b6d8610204e2ad75cacdab3daa287416d300e4e980a3905fd93c3bbf0f174934c1eb6cb40c7bde24fca5ab5b264b7a464d7f85c8616378')
-b2sums=('317ad7cd09d7e7a55ed65589a66247408a1cd0dc42a8c50d9d3e9e700d1b68d8f51aa676bdd7faf5217b9816379ec5dd05fee9e482b74d7b528fbc8e508824b2'
-  '0a3dcc622dda118ec20eb1b054230ca2392218a23e5492117f5a2580da349a7d9e435256dc721c8121c6ea1f9bab02781aec648052ead7e78b0a1f4b274f68c5')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha512sums=('e4b841564677110137bfbea6856a48bd12696f8cf4e3b3017b0eea27cf3592f6354f1110ca3b0c71425ba49bbfc6f9843d492f7a6df3b0d5ccda3c25a5fca0be')
+b2sums=('a67a8ea8640d49a9c7daa30e1dc5c6ea02f14421fccdbb62789b4c7753401552c3caf5835789c0d148a14905f9b3665284dcdb3f4461d6f8af7ce42a46725bfe')
 
 prepare() {
   cd "$pkgname-$pkgver" || exit
-  # The lock file's openssl-sys 0.9.111 refuses OpenSSL 4; its current release supports it
-  # upstream: pending NLion74/arch-manwarn#40
-  patch -Np1 -i ../arch-manwarn-openssl-4.patch
   cargo fetch --locked --target "$(rustc --print host-tuple)"
 }
 

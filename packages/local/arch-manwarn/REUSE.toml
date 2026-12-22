@@ -26,8 +26,3 @@ path = [
 ]
 SPDX-FileCopyrightText = "Arch Linux contributors"
 SPDX-License-Identifier = "0BSD"
-
-[[annotations]]
-path = "arch-manwarn-openssl-4.patch"
-SPDX-FileCopyrightText = "arch-manwarn contributors"
-SPDX-License-Identifier = "Unlicense"
