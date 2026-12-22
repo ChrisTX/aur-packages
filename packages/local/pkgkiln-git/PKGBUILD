@@ -28,9 +28,11 @@ makedepends=(
   python-wheel
 )
 # All of the tests' tools, so that none is skipped: groff renders the man pages, shfmt parses
-# PKGBUILDs (the environment check), typos checks commit messages, python-gobject is the tray's
+# PKGBUILDs (the environment check), typos checks commit messages, python-gobject is the tray's,
+# pacman-contrib has updpkgsums, for the review's edits
 checkdepends=(
   groff
+  pacman-contrib
   python-gobject
   python-pytest
   shfmt

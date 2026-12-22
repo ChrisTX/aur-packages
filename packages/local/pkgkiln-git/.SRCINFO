@@ -7,6 +7,7 @@ pkgbase = pkgkiln-git
 	arch = any
 	license = 0BSD
 	checkdepends = groff
+	checkdepends = pacman-contrib
 	checkdepends = python-gobject
 	checkdepends = python-pytest
 	checkdepends = shfmt
