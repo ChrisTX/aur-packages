@@ -95,10 +95,13 @@ def keys(beside: bool) -> str:
 
 
 def browse(copy: WorkCopy, title: str, everything: bool) -> None:
-    """Go through the files of a package, all of them or the changed ones, and edit them."""
+    """Go through the files of a package, all of them or the changed ones, and edit them. The title's
+    first line is the frame's, where fzf cuts off what doesn't fit; a second one is above the file,
+    where it wraps."""
     if not (sys.stdout.isatty() and shutil.which("fzf")):
         pager(copy.text(everything))
         return
+    title, _, subtitle = title.partition("\n")
     paths = {}
     # At the width where the preview gets narrower than --preview-window's limit
     footer = (
@@ -106,12 +109,15 @@ def browse(copy: WorkCopy, title: str, everything: bool) -> None:
         f"else printf %s {shlex.quote(keys(False))}; fi\n"
     )
     for name, script in {**scripts(copy), "keys": footer}.items():
+        if subtitle and name in ("full", "diff"):
+            # The first line stays empty for fzf's line counter, which covers its end
+            script = f"printf '\\n%s\\n\\n' {shlex.quote(subtitle)}\n{script}"
         paths[name] = copy.folder / f"{name}.sh"
         paths[name].write_text(script)
     commands = {name: f"sh {shlex.quote(str(path))} {{}}" for name, path in paths.items()}
     names = copy.names(everything)
     subprocess.run(
-        fzf(commands, title, "diff" if copy.base and not everything else "full"),
+        fzf(commands, title, "diff" if copy.base and not everything else "full", 3 if subtitle else 0),
         cwd=copy.files,
         input=b"\0".join(os.fsencode(name) for name in names),
         # What is selected at the end means nothing
@@ -120,7 +126,9 @@ def browse(copy: WorkCopy, title: str, everything: bool) -> None:
     )
 
 
-def fzf(commands: dict[str, str], title: str, first: str) -> Sequence[str]:
+def fzf(commands: dict[str, str], title: str, first: str, header: int = 0) -> Sequence[str]:
+    # The preview's first lines, which stay when it scrolls
+    fixed = f",~{header}" if header else ""
     binds = {
         "j": "down",
         "k": "up",
@@ -152,7 +160,7 @@ def fzf(commands: dict[str, str], title: str, first: str) -> Sequence[str]:
         f"--bind=start,resize:transform-footer({commands['keys']})",
         f"--preview={commands[first]}",
         # Wrapped: what follows many spaces on a line must not be out of sight
-        "--preview-window=right,75%,wrap,border-left,<70(down,70%,wrap,border-top)",
+        f"--preview-window=right,75%,wrap,border-left{fixed},<70(down,70%,wrap,border-top{fixed})",
         *options,
     ]
 

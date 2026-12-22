@@ -175,8 +175,11 @@ def plan(
     for base in resolved.order:
         candidates = [c for c in resolved.packages.values() if c.base == base]
         # A dependency the repository lacks, or has older than the registry's
-        if base not in result.reasons and any(newer_in_registry(c, entries.get(c.name)) for c in candidates):
-            result.reasons[base] = "needed, not in the repository"
+        newer = [c for c in candidates if newer_in_registry(c, entries.get(c.name))]
+        if base not in result.reasons and newer:
+            had = entries.get(newer[0].name)
+            change = f"{had.version} -> {newer[0].version}" if had else "not in the repository"
+            result.reasons[base] = f"{resolved.why(base)}; {change}"
         if base in result.reasons:
             result.order.append(base)
             result.packages.update({c.name: c for c in candidates})
@@ -574,6 +577,7 @@ def run_sync(
         )
         if item:
             item.submitted = submitted(candidate)
+            item.reason = result.reasons[base]
             item.version, item.flagged = candidate.version, aurweb.flagged(candidate.record)
         if item is None:
             approved[base] = approved_before(state.reviewed[base])

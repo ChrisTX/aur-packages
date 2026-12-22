@@ -261,6 +261,7 @@ def test_who_maintains_it(aur: tuple[Path, Path, list[str]], capsys: pytest.Capt
     assert new and taken and orphan
     new.submitted = "submitted 2022-02-19 by someone"
     orphan.version, orphan.flagged = "1-1", "flagged out of date since 2026-12-21"
+    new.reason = "needed to run app; not in the repository"
     prompts: list[str] = []
 
     def skip(prompt: str) -> str:
@@ -272,9 +273,12 @@ def test_who_maintains_it(aur: tuple[Path, Path, list[str]], capsys: pytest.Capt
         skip,
         browse=lambda copy, title, everything: titles.append(title),
     )
-    assert "by someone, helper, submitted 2022-02-19 by someone" in capsys.readouterr().err
+    printed = capsys.readouterr().err
+    assert "by someone, helper, submitted 2022-02-19 by someone" in printed
+    # Why it's in the run: above the question, and in the view on a line of its own
+    assert "\n  needed to run app; not in the repository\n" in printed
     # In the view's title, the warning first, as a narrow terminal cuts off its end
-    assert titles[0].endswith("never reviewed, by someone, helper")
+    assert titles[0].endswith("never reviewed, by someone, helper\nneeded to run app; not in the repository")
     assert titles[1].startswith("WARNING, its maintainers changed: old -> stranger")
     assert titles[2].startswith("flagged out of date since 2026-12-21 · [3/3] tool 1-1: ")
     assert titles[2].endswith("orphaned")

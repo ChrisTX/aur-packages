@@ -73,6 +73,8 @@ class Pending:
     # but no reason not to trust it, as the warnings are
     version: str = ""
     flagged: str = ""
+    # Why the run builds it: a new version, or what needs it
+    reason: str = ""
 
     @property
     def warnings(self) -> list[str]:
@@ -227,6 +229,8 @@ def review(
             print(f"\n{paint(title, BOLD, sys.stderr)}", file=sys.stderr)
             people = f"by {', '.join(item.maintainers)}" if item.maintainers else "orphaned"
             print(f"  {people}{f', {item.submitted}' if item.submitted else ''}", file=sys.stderr)
+            if item.reason:
+                print(f"  {item.reason}", file=sys.stderr)
             if item.flagged:
                 print(f"  {paint(item.flagged, WARNING, sys.stderr)}", file=sys.stderr)
                 title = f"{item.flagged} · {title}"
@@ -234,6 +238,8 @@ def review(
             title += f", {people}"
             if item.warnings:
                 title = f"WARNING, {'; '.join(item.warnings)} · {title}"
+            if item.reason:
+                title += f"\n{item.reason}"
             with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
                 copy = WorkCopy(Path(folder), item.clone, item.head, since)
                 approval, quit = decide(item, copy, title, ask, show, browse, open_shell, regenerate)

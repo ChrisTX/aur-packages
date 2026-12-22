@@ -91,6 +91,10 @@ def test_a_current_dependency_isnt_built(tmp_path: Path, monkeypatch: pytest.Mon
     # A target is built, current or not
     assert "sdk" in planned("kit", "downloader").packages
     assert planned("downloader").missing == {"tester": ["downloader"]}
+    # Why each is there, up to the target
+    assert planned("kit").why("runtime") == "needed to run downloader, to run kit"
+    assert planned("downloader").why("sdk") == "needed to build downloader"
+    assert planned("kit").why("kit") == ""
 
 
 def test_versions_and_providers(chain: registries.Registries) -> None:

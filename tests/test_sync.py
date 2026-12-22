@@ -35,7 +35,10 @@ def test_plan(chain_and_state: tuple[Registries, RepoState]) -> None:
     # aurdep needs nowhere, which nothing satisfies
     assert result.missing == {"nowhere": ["aurdep"]}
     assert result.gone == ["gone"]
-    assert result.reasons == {"app": "0.9-1 -> 1-1", "prov": "needed, not in the repository"}
+    assert result.reasons == {
+        "app": "0.9-1 -> 1-1",
+        "prov": "needed to run app (virtual); not in the repository",
+    }
     assert result.order == ["prov", "app"]
     # Up to date: nothing to build
     current = sync.plan(entries(app="1-1", lib="2.1-1"), state, chain, system, remote=lambda source: None)

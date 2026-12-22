@@ -104,14 +104,39 @@ def system_satisfier(dbpath: Path | None = None) -> SystemSatisfier:
 
 
 @dataclass
+class Need:
+    """Why a package is in a plan: the package that needs it, by which dependency, and what for (to
+    run, build or test that one)."""
+
+    by: str
+    dependency: str
+    purpose: str
+
+
+@dataclass
 class Plan:
     """The packages to build (by pkgbase, each after what it needs), what the system satisfies, and
-    what nothing does, with who needs it."""
+    what nothing does, with who needs it; and why each package that isn't a target is there."""
 
     order: list[str] = field(default_factory=list)
     packages: dict[str, Candidate] = field(default_factory=dict)
     system: dict[str, str] = field(default_factory=dict)
     missing: dict[str, list[str]] = field(default_factory=dict)
+    needed: dict[str, Need] = field(default_factory=dict)
+
+    def why(self, base: str) -> str:
+        """What needs a pkgbase, up to a target, the nearest first: needed to build downloader
+        (sdk-9.0), to run kit. Empty for a target."""
+        # The first of its packages the plan came across, the closest to a target
+        name = next((c.name for c in self.packages.values() if c.base == base), "")
+        steps: list[str] = []
+        while need := self.needed.get(name):
+            # The dependency's name where the package's doesn't tell: provided, or of a split package
+            other = bare(need.dependency)
+            alias = f" ({other})" if not steps and other != base else ""
+            steps.append(f"to {need.purpose} {need.by}{alias}")
+            name = need.by
+        return f"needed {', '.join(steps)}" if steps else ""
 
     def bases(self) -> dict[str, list[Candidate]]:
         """The packages of each pkgbase."""
@@ -164,6 +189,15 @@ def resolve(
                 plan.system[dependency] = chosen.removeprefix("system:")
             elif chosen not in plan.packages:
                 wanted.append(chosen)
+                needed_by = plan.packages[needer]
+                purpose = (
+                    "run"
+                    if dependency in needed_by.depends
+                    else "build"
+                    if dependency in needed_by.makedepends
+                    else "test"
+                )
+                plan.needed.setdefault(chosen, Need(needer, dependency, purpose))
     plan.order = order_bases(plan)
     return plan
 
