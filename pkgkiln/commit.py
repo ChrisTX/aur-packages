@@ -298,6 +298,25 @@ def make_readable(folder: Path) -> None:
             path.chmod(mode & 0o777 | 0o444)
 
 
+def left_over(database: repodb.Database, root: Path, added: list[str]) -> list[str]:
+    """The packages new builds leave behind: of a pkgbase just added, in an older version than its,
+    without a file. Its PKGBUILD doesn't build them any more (a split package dropped, a -debug
+    package without debug symbols now), so sync would build it again each time for the missing file.
+    One whose file is still there stays: it can be installed."""
+    versions = {
+        package.field("BASE") or package.name: package.version
+        for package in (database.packages[name] for name in added)
+    }
+    return sorted(
+        name
+        for name, package in database.packages.items()
+        if name not in added
+        and (version := versions.get(package.field("BASE") or name))
+        and repodb.vercmp(package.version, version) < 0
+        and not (root / package.field("FILENAME")).exists()
+    )
+
+
 def apply(change: Change, system: SystemRepo) -> Result:
     """Apply a change, the privileged part: the files and the database under repo-add's lock, then
     the state. Not over a newer version (repo-add --prevent-downgrade), but for a changed edit."""
@@ -338,6 +357,11 @@ def apply(change: Change, system: SystemRepo) -> Result:
                     filename = old.field("FILENAME") if old else ""
                     if filename and filename != target.name:
                         replaced.append(filename)
+            for name in left_over(database, system.root, result.added):
+                database.remove(name)
+                state.mark_dependency([name])
+                result.removed.append(name)
+                print(f"{name}: dropped, its PKGBUILD doesn't build it any more and its file is gone")
             dropped = []
             for name in change.remove:
                 if (gone := database.remove(name)) is not None:

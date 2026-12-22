@@ -220,3 +220,23 @@ def test_an_edit_dropped_lowers_the_version(system: build.SystemRepo, tmp_path: 
     commit.apply(commit.Change("aur", reviewed={"tool": {"commit": "a", "unbuilt": True}}), system)
     assert commit.apply(older, system).added == ["tool"]
     assert repodb.Database.load(system.db).packages["tool"].version == "1-1"
+
+
+def test_entries_a_newer_build_leaves_behind(system: build.SystemRepo, tmp_path: Path) -> None:
+    built = tmp_path / "built"
+    built.mkdir()
+    names = ("lua", "lua51", "lua52", "lua-debug")
+    first = [package_file(built, name, "1-1", base=["lua"]) for name in names]
+    other = package_file(built, "other", "1-1")
+    commit.apply(commit.Change("aur", add=[*first, other], explicit=["lua", "lua51"]), system)
+    for name in ("lua", "lua-debug", "other"):
+        (system.root / f"{name}-1-1-x86_64.pkg.tar.zst").unlink()
+    # The same version again: what's missing can still be built
+    commit.apply(commit.Change("aur", add=[first[1]]), system)
+    assert set(repodb.Database.load(system.db).packages) == {"old", "other", *names}
+    # A newer one with lua51 only: lua52's file can still be installed, other is another pkgbase
+    newer = package_file(built, "lua51", "1-1.1", base=["lua"])
+    result = commit.apply(commit.Change("aur", add=[newer]), system)
+    assert result.removed == ["lua", "lua-debug"]
+    assert set(repodb.Database.load(system.db).packages) == {"old", "other", "lua51", "lua52"}
+    assert RepoState.load("aur").explicit == {"lua51"}
