@@ -562,6 +562,8 @@ def test_publish_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
     staged = tmp_path / "staging" / "aur"
     staged.mkdir(parents=True)
+    # Built twice while it waited, a VCS package: only the newer one is published
+    package_file(staged, "new", "0.r9-1")
     package_file(staged, "new", "1-1")
     signed: list[str] = []
     changes: list[commit.Change] = []
@@ -570,7 +572,13 @@ def test_publish_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
         commit, "sign_packages", lambda files: signed.extend(str(file.parent) for file in files)
     )
     monkeypatch.setattr(commit, "commit", lambda change, system: changes.append(change))
-    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
+    real_run = subprocess.run
+
+    def run(command: list[str], **kwargs: Any) -> Any:
+        # The build user's commands only, not vercmp
+        return commands.append(command) if command[0] == "sudo" else real_run(command, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", run)
     repository = build.SystemRepo("aur", tmp_path, tmp_path / "aur.db.tar.zst")
     assert build.publish_staged(repository, remove=True) == 0
     # Copies signed outside the build user's folder, committed, then the staging folder emptied as it
@@ -590,7 +598,19 @@ def test_publish_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
             "-mindepth",
             "1",
             "-delete",
-        ]
+        ],
+        [
+            "sudo",
+            "-u",
+            "pkgkiln",
+            "--",
+            "env",
+            "--chdir=/var/lib/pkgkiln/home",
+            "rm",
+            "-f",
+            "--",
+            str(tmp_path / "staging" / "aur.json"),
+        ],
     ]
 
 
@@ -656,3 +676,14 @@ def test_groups_and_providers(tmp_path: Path) -> None:
     assert alias == {"shell": "packages/aur/shell-lts"}
     assert ("packages/aur/shell-lts", "packages/aur/module") in build.edges(checkout, alias)
     assert ("packages/aur/shell", "packages/aur/module") not in build.edges(checkout, alias)
+
+
+def test_newest_builds() -> None:
+    names = [
+        "tool-git-0.r99.gabc-1-any.pkg.tar.zst",
+        "tool-git-0.r100.gdef-1-any.pkg.tar.zst",
+        "tool-1:1-2-x86_64.pkg.tar.zst",
+        "tool-2-1-x86_64.pkg.tar.zst",
+    ]
+    found = build.newest_builds([Path(name) for name in names])
+    assert [file.name for file in found] == [names[2], names[1]]

@@ -155,12 +155,14 @@ def write_summary(repository: str, result: SyncPlan, waiting: Sequence[str], sta
     staged = system_side.staging(repository)
     summary = {
         "time": datetime.datetime.now(datetime.UTC).isoformat(timespec="seconds"),
-        "ready": sorted(path.name for path in build.package_files(staged)) if staged.is_dir() else [],
+        "ready": [path.name for path in build.newest_builds(build.package_files(staged))]
+        if staged.is_dir()
+        else [],
         "waiting": sorted(waiting),
         "planned": {base: result.reasons[base] for base in result.order},
         "failed": status != 0,
     }
-    path = staged.with_name(f"{repository}.json")
+    path = system_side.summary_file(repository)
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_name(f".{path.name}.new")
     temporary.write_text(json.dumps(summary, indent=2) + "\n")
@@ -382,6 +384,8 @@ def run_sync(
         return 1
     if not result.order:
         print(f"{system.name} is up to date", file=sys.stderr)
+        if prepare:
+            write_summary(system.name, result, [], 0)
         return 0
     if settings.dry_run:
         for base in result.order:

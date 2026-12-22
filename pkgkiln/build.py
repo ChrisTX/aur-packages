@@ -299,6 +299,18 @@ def package_files(repo: Path, name: str | None = None) -> list[Path]:
     )
 
 
+def newest_builds(files: Sequence[Path]) -> list[Path]:
+    """Package files without those of a package that has a newer version among them: a VCS package is
+    built again by each run while it waits in the staging folder, at a version of its own."""
+    newest: dict[str, tuple[str, Path]] = {}
+    for file in files:
+        name, pkgver, pkgrel, _ = file.name.rsplit("-", 3)
+        version = f"{pkgver}-{pkgrel}"
+        if name not in newest or repodb.vercmp(version, newest[name][0]) > 0:
+            newest[name] = (version, file)
+    return sorted(file for _, file in newest.values())
+
+
 def repo_provides(repo: Path, name: str) -> bool:
     """Whether a package in a repository folder is called name or provides it."""
     pattern = re.compile(rf"^(pkgname|provides) = {re.escape(name)}([<>=].*)?$", re.MULTILINE)
@@ -916,7 +928,7 @@ def publish_staged(system: SystemRepo, remove: bool) -> int:
     from pkgkiln import commit  # here: commit imports this module
 
     staged = system_side.staging(system.name)
-    files = package_files(staged) if staged.is_dir() else []
+    files = newest_builds(package_files(staged)) if staged.is_dir() else []
     if not files:
         print(f"Nothing staged for {system.name}", file=sys.stderr)
         return 0
@@ -929,6 +941,9 @@ def publish_staged(system: SystemRepo, remove: bool) -> int:
         commit.sign_packages(copies)
         commit.commit(commit.Change(system.name, add=copies, remove_replaced=remove), system)
     subprocess.run(system_side.as_build_user(["find", str(staged), "-mindepth", "1", "-delete"]), check=True)
+    # The preparation's summary goes with it: nothing is ready any more, and the review is done
+    summary = system_side.summary_file(system.name)
+    subprocess.run(system_side.as_build_user(["rm", "-f", "--", str(summary)]), check=True)
     print(f"Added {len(files)} files to {system.name}, pacman -Syu installs them", file=sys.stderr)
     return 0
 

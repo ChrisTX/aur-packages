@@ -30,7 +30,7 @@ def status_file() -> Path:
 
 def prepared(repository: str) -> dict[str, Any] | None:
     """The preparation's summary of a repository that belongs to root (sync --prepare), if any."""
-    path = system_side.STAGING / f"{repository}.json"
+    path = system_side.summary_file(repository)
     try:
         found = json.loads(path.read_text())
     except OSError, ValueError:

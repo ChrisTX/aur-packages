@@ -88,3 +88,8 @@ def registry_clone(name: str, remote: str) -> Path:
 def staging(repository: str) -> Path:
     """The staging folder of a repository: what the build user built for it, until published."""
     return STAGING / repository
+
+
+def summary_file(repository: str) -> Path:
+    """The preparation's summary (sync --prepare), next to the staging folder; gone once published."""
+    return STAGING / f"{repository}.json"

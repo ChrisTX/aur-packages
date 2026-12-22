@@ -28,7 +28,7 @@ from typing import Any
 from gi.repository import Gio, GLib
 
 from pkgkiln.status import plural
-from pkgkiln.system import STAGING
+from pkgkiln.system import STAGING, summary_file
 
 APP_ID = "info.rev_crew.PkgkilnTray"
 SERVICE = "pkgkiln-updates.service"
@@ -493,10 +493,9 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.state = state if isinstance(state, dict) else {}
         repo = read_json(STATUS_FILE)
         self.repo = repo if isinstance(repo, dict) else {}
-        prepared = (
-            read_json(STAGING / f"{self.repo['repository']}.json") if self.repo.get("repository") else None
-        )
-        self.prepared = prepared if isinstance(prepared, dict) else self.repo.get("prepared") or {}
+        # Not status.json's copy without it: publishing takes the summary away
+        prepared = read_json(summary_file(self.repo["repository"])) if self.repo.get("repository") else None
+        self.prepared = prepared if isinstance(prepared, dict) else {}
         self.notify_new()
         if "upstream" in self.state:
             self.notify_notes(
@@ -639,7 +638,9 @@ class Tray(Gio.Application):  # type: ignore[misc]
                 )
             )
         if self.prepared.get("failed"):
-            items.append(MenuItem(shorten(f"The preparation failed: {self.prepared['failed']}")))
+            log = "journalctl -u 'pkgkiln-prepare@*'"
+            copy_log = MenuItem(f"Copy {log}", lambda: self.copy_command(log, "the command", self.repo))
+            items.append(MenuItem("The preparation failed", children=[copy_log]))
         if reinstall := self.repo.get("reinstall"):
             copy = MenuItem(
                 "Copy pkgkiln reinstall",
