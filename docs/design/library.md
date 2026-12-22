@@ -138,6 +138,10 @@ extracting it to a temporary folder. pkgkiln instead:
 
 - Writes once per run: a `sync` that adds forty packages and removes three is one new database, not
   forty-three, and the state (explicit list, reviewed commits) changes in the same step.
+- A run (`sync`, `build --add`, the preparation) holds a lock of its own on the repository from its plan
+  until it has published, `flock` on the folder of the repository's state, which the build user and
+  the people who publish can both take without writing there (`locks.py`). `repo commit` needs only
+  the next one, under which it reads the state as well, so no change undoes another.
 - Takes `repo-add`'s lock, `<db>.lck` created exclusively with its PID, waiting like `-w`, so
   `repo-add`, aurutils and pkgkiln never write the same repository at once during the move.
 - Writes the new archives under a temporary name and renames them into place, signatures first,

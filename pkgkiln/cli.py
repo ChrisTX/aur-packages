@@ -26,6 +26,7 @@ from pkgkiln import (
     hooks,
     keys,
     local,
+    locks,
     lookup,
     overrides,
     pins,
@@ -221,6 +222,22 @@ def system_repo(args: argparse.Namespace) -> bool | None:
     return True if args.system_repo else False if args.no_system_repo else None
 
 
+def alone(run: Callable[[], int], plan_only: bool = False, unattended: bool = False) -> int:
+    """Run what plans, builds for and publishes to the system's repository while no other run does: it
+    waits for one, but for a plan (-n), which would be out of date by the end of it, and unattended
+    (the preparation), whose timer comes round again."""
+    try:
+        name = build.SystemRepo.find().name
+        with locks.repository(name, wait=not (plan_only or unattended)):
+            return run()
+    except build.BuildError as error:
+        print(error, file=sys.stderr)
+        return error.code
+    except locks.Busy as busy:
+        print(f"{busy}\n{'Left to the next time' if unattended else 'Nothing planned'}", file=sys.stderr)
+        return 0 if unattended else 1
+
+
 def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
     if args.chroot and args.local:
         print(f"{TOOL}: --chroot and --local contradict each other", file=sys.stderr)
@@ -245,7 +262,36 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
         stage=args.stage,
         no_review=args.no_review,
     )
-    return build.run_build(checkout, args.arguments, settings, args.planned or None)
+
+    def run() -> int:
+        return build.run_build(checkout, args.arguments, settings, args.planned or None)
+
+    return alone(run) if args.add and not args.dry_run else run()
+
+
+def run_sync(checkout: Checkout, args: argparse.Namespace) -> int:
+    settings = build.Build(
+        dry_run=args.dry_run,
+        signing=signing(args),
+        remove=args.remove,
+        fetch_keys=args.auto_key_retrieve,
+        reuse=args.repo or "",
+    )
+    return alone(
+        lambda: sync.run_sync(
+            checkout,
+            args.arguments,
+            settings,
+            no_review=args.no_review,
+            vcs_record=args.vcs_record,
+            upgrade=args.upgrade,
+            rebuilds=not args.no_rebuild,
+            prepare=args.prepare,
+            again=args.review,
+        ),
+        plan_only=args.dry_run,
+        unattended=args.prepare,
+    )
 
 
 SANITISERS = ("undefined", "address", "address,undefined")
@@ -742,7 +788,9 @@ for _command in (
         "upstream releases (nvchecker, as upgrade does) in a worktree of this checkout and builds "
         "them from there, keeping each change as a patch in the repository's state folder "
         "($XDG_STATE_HOME/pkgkiln/repos/REPO/patches) to apply in your checkout and commit; nothing "
-        "is committed or pushed. Run it as the repository's owner.",
+        "is committed or pushed. Run it as the repository's owner.\n\n"
+        "One run at a time works on a repository: a second one, or build --add, waits until the first "
+        "is done and plans then; -n doesn't wait, and --prepare leaves it to its timer's next time.",
         brief="Upgrade the aurutils repository from the registries",
         options=(
             DRY_RUN,
@@ -759,23 +807,7 @@ for _command in (
             Option(("--prepare",), "as the build user: build what needs no review, publish nothing"),
         ),
         arguments="packages",
-        run=lambda c, a: sync.run_sync(
-            c,
-            a.arguments,
-            build.Build(
-                dry_run=a.dry_run,
-                signing=signing(a),
-                remove=a.remove,
-                fetch_keys=a.auto_key_retrieve,
-                reuse=a.repo or "",
-            ),
-            a.no_review,
-            a.vcs_record,
-            a.upgrade,
-            not a.no_rebuild,
-            a.prepare,
-            a.review,
-        ),
+        run=lambda checkout, args: run_sync(checkout, args),
     ),
     Command(
         "reinstall",

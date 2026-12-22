@@ -16,10 +16,11 @@ import shutil
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from pkgkiln import repodb, system
+from pkgkiln import locks, repodb, system
 
 # The variables makechrootpkg passes on to makepkg, which sudo would drop (aur chroot's list)
 PASSED_ON = (
@@ -119,8 +120,14 @@ class Chroot:
         if self.prepared:
             return
         self.failed = True
-        for command in self.prepare_commands():
+        *create, update = self.prepare_commands()
+        for command in create:
             run(command)
+        # devtools' own lock of the root, as its archbuild takes it: mkarchroot creates it, and
+        # makechrootpkg holds it while it copies the root, which must not be half updated then
+        lock = Path(f"{self.root}.lock")
+        with locks.held(lock, f"the chroot {self.root}") if lock.exists() else nullcontext():
+            run(update)
         self.prepared, self.failed = True, False
 
     def build_command(self, preinstall: Sequence[str] = (), nocheck: bool = False) -> list[str]:

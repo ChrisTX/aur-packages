@@ -326,20 +326,21 @@ def left_over(database: repodb.Database, root: Path, added: list[str]) -> list[s
 
 
 def apply(change: Change, system: SystemRepo) -> Result:
-    """Apply a change, the privileged part: the files and the database under repo-add's lock, then
+    """Apply a change, the privileged part, under repo-add's lock: the files and the database, then
     the state. Not over a newer version (repo-add --prevent-downgrade), but for a changed edit."""
-    result = Result()
-    if change.migrate:
-        migrate(system, Path(change.migrate))
-    state = RepoState.load(system.name)
-    update_keys(change, system, state)
-    signed = system.signed() or bool(state.key)
-    for file in change.add:
-        if not PACKAGE_FILE.match(file.name):
-            raise BuildError(f"Not a package file: {file}")
-        if signed and not Path(f"{file}.sig").is_file():
-            raise BuildError(f"The database of {system.name} is signed, {file.name} isn't")
+    # The state too is read under the lock, or of two changes at once the later would undo the other's
     with system.locked():
+        result = Result()
+        if change.migrate:
+            migrate(system, Path(change.migrate))
+        state = RepoState.load(system.name)
+        update_keys(change, system, state)
+        signed = system.signed() or bool(state.key)
+        for file in change.add:
+            if not PACKAGE_FILE.match(file.name):
+                raise BuildError(f"Not a package file: {file}")
+            if signed and not Path(f"{file}.sig").is_file():
+                raise BuildError(f"The database of {system.name} is signed, {file.name} isn't")
         if change.add or change.remove:
             copied = []
             for file in change.add:
@@ -391,15 +392,15 @@ def apply(change: Change, system: SystemRepo) -> Result:
             publish(change, system, state)
         if (SYSTEM_STATE / system.name).is_dir():
             make_readable(system.root)
-    for base, entry in change.reviewed.items():
-        state.reviewed[base] = {**entry, **({"by": change.by} if change.by else {})}
-    state.vcs.update(change.vcs)
-    state.mark_explicit(change.explicit)
-    state.mark_dependency(change.dependency)
-    if change.forget_missing:
-        state.forget_missing(read_entries(system))
-    state.save()
-    return result
+        for base, entry in change.reviewed.items():
+            state.reviewed[base] = {**entry, **({"by": change.by} if change.by else {})}
+        state.vcs.update(change.vcs)
+        state.mark_explicit(change.explicit)
+        state.mark_dependency(change.dependency)
+        if change.forget_missing:
+            state.forget_missing(read_entries(system))
+        state.save()
+        return result
 
 
 def read_entries(system: SystemRepo) -> dict[str, Any]:

@@ -21,7 +21,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import chroot, keys, maintainers, overrides, plugins, repodb, sources
+from pkgkiln import chroot, keys, locks, maintainers, overrides, plugins, repodb, sources
 from pkgkiln import system as system_side
 from pkgkiln.repo import AUR, OVERRIDES, Checkout, SelectionError, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
@@ -1260,8 +1260,14 @@ def run_build(
                     outcome.report()
                 return published or status
         if build.stage:
-            # Of an earlier build; this one leaves its own once it's through
-            (system_side.staging(SystemRepo.find().name) / OUTCOME).unlink(missing_ok=True)
+            staged = system_side.staging(SystemRepo.find().name)
+            staged.mkdir(exist_ok=True)
+            # Besides the repository's lock of the run that started this one, which may be gone while
+            # this still builds (a lost connection)
+            with locks.held(staged, f"the staging folder {staged}"):
+                # Of an earlier build; this one leaves its own once it's through
+                (staged / OUTCOME).unlink(missing_ok=True)
+                return build_all(checkout, names, build, planned)
         return build_all(checkout, names, build, planned)
     except BuildError as error:
         if str(error):
