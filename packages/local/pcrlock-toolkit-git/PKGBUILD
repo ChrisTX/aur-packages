@@ -1,0 +1,65 @@
+# Maintainer: Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# shellcheck disable=SC2034,SC2154
+# shellcheck shell=bash
+
+pkgname=pcrlock-toolkit-git
+_repo=pcrlock-toolkit
+pkgver=r59.c8a84fe
+pkgrel=1
+pkgdesc="Tools around systemd-pcrlock: declarative component generation, UKI locking, initrd platform security baseline and PCR 15 initrd seal"
+arch=(any)
+url="https://github.com/ChrisTX/pcrlock-toolkit"
+license=(0BSD)
+depends=(
+  bash
+  coreutils
+  # cmp
+  diffutils
+  grep
+  jq
+  # modprobe in the initrd
+  kmod
+  # pcrlock decode
+  python
+  # systemd-pcrlock, systemd-pcrextend, varlinkctl
+  systemd
+  tpm2-tss
+)
+makedepends=(git)
+# make check: dash -n, Python's syntax; make test: pytest
+checkdepends=(dash python-pytest)
+optdepends=(
+  'dracut: initrd modules platsec and pcr15seal'
+  'tpm2-openssl: TPM2-backed DKMS module signing via sign-file-tpm2'
+  'openssl: certificate details in pcrlock decode'
+)
+provides=(pcrlock-toolkit)
+conflicts=(pcrlock-toolkit)
+backup=(
+  etc/pcrlock-toolkit/pcrlock.conf
+  etc/pcrlock-toolkit/platsec.conf
+  etc/pcrlock-toolkit/openssl-tpm2.cnf
+)
+install=$pkgname.install
+source=("git+$url.git")
+sha512sums=('SKIP')
+b2sums=('SKIP')
+
+pkgver() {
+  cd "$_repo" || exit
+  # r<commits>.<hash> until the first tag, then <tag>.r<commits since>.<hash>
+  if git describe --tags >/dev/null 2>&1; then
+    git describe --long --abbrev=7 --tags | sed 's/^v//;s/\([^-]*-g\)/r\1/;s/-/./g'
+  else
+    printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+  fi
+}
+
+check() {
+  make -C "$_repo" check test
+}
+
+package() {
+  make -C "$_repo" DESTDIR="$pkgdir" install
+  install -Dm644 "$_repo/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+}
