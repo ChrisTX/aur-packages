@@ -238,3 +238,15 @@ def test_an_edit_that_breaks_is_not_approved(aur: tuple[Path, Path, list[str]]) 
         regenerate=fail,
     )
     assert approved == {}
+
+
+def test_reviewed_again_at_the_same_commit(aur: tuple[Path, Path, list[str]]) -> None:
+    _, clone, commits = aur
+    reviewed = {"commit": commits[2]}
+    assert review.pending("tool", clone, reviewed, []) is None
+    item = review.pending("tool", clone, reviewed, [], again=True)
+    assert item is not None and item.again
+    shown: list[str] = []
+    approved, _ = review.review([item], answers("a"), browse=browser(shown))
+    # In full, as there is no change to show
+    assert "==> PKGBUILD <==" in shown[0] and approved == {"tool": Approval(commits[2])}

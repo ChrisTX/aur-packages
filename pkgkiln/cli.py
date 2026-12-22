@@ -713,7 +713,8 @@ for _command in (
         "order. The AUR's are fetched and reviewed first, all of them before anything is built, "
         "each a decision (approve, skip, by commit, quit), showing only what changed since the "
         "reviewed commit, in a view (fzf, bat, delta) from which the files can be edited; approving an "
-        "edit updates .SRCINFO and the checksums, and keeps it for the next builds; one skipped is left out with what needs it. The approvals are recorded in the "
+        "edit updates .SRCINFO and the checksums, and keeps it for the next builds; --review shows the "
+        "packages named again, approved or not, and builds those whose edit changed; one skipped is left out with what needs it. The approvals are recorded in the "
         "repository's state once the review ends, also by quitting or an error, as they approve the "
         "AUR's commits, whether those build or not. Then the approved commits are built in clean chroots and added, and the VCS "
         "revisions of what was added recorded, also when another package fails; --repo continues "
@@ -729,6 +730,7 @@ for _command in (
         brief="Upgrade the aurutils repository from the registries",
         options=(
             DRY_RUN,
+            Option(("--review",), "review the AUR packages named again, e.g. to change or drop an edit"),
             Option(("--no-review",), "approve without asking"),
             Option(("--vcs-record",), "record the VCS packages' remote revisions, build nothing"),
             Option(("--upgrade",), "upgrade ours to newer upstream releases first (nvchecker)"),
@@ -756,6 +758,7 @@ for _command in (
             a.upgrade,
             not a.no_rebuild,
             a.prepare,
+            a.review,
         ),
     ),
     Command(

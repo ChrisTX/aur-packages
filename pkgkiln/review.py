@@ -56,6 +56,8 @@ class Pending:
     descends: bool = True
     # The edit the reviewed commit was approved with
     patch: str = ""
+    # Reviewed at this commit already, and asked for once more
+    again: bool = False
 
     @property
     def warnings(self) -> list[str]:
@@ -97,12 +99,17 @@ def fetched_head(clone: Path) -> str:
 
 
 def pending(
-    base: str, clone: Path, reviewed: dict[str, Any] | None, maintainers: Sequence[str]
+    base: str,
+    clone: Path,
+    reviewed: dict[str, Any] | None,
+    maintainers: Sequence[str],
+    again: bool = False,
 ) -> Pending | None:
-    """What there is to review of a package, None if its fetched commit is the reviewed one."""
+    """What there is to review of a package, None if its fetched commit is the reviewed one, unless
+    it's to be reviewed again."""
     head = fetched_head(clone)
     commit = reviewed.get("commit") if reviewed else None
-    if commit == head:
+    if commit == head and not again:
         return None
     descends = True
     if commit:
@@ -121,6 +128,7 @@ def pending(
         list(reviewed["maintainers"]) if reviewed and "maintainers" in reviewed else None,
         descends,
         reviewed.get("patch", "") if reviewed else "",
+        commit == head,
     )
 
 
@@ -188,15 +196,15 @@ def review(
     before = signal.signal(signal.SIGHUP, lambda number, frame: sys.exit(128 + number))
     try:
         for index, item in enumerate(items, 1):
-            state = (
-                f"since {item.reviewed[:12]}"
-                if item.reviewed and item.descends
-                else "in full, never reviewed"
-            )
+            since = item.reviewed if item.descends and not item.again else None
+            if item.again:
+                state = "in full, reviewed before"
+            else:
+                state = f"since {since[:12]}" if since else "in full, never reviewed"
             title = f"[{index}/{len(items)}] {item.base}: {item.head[:12]}, {state}"
             print(f"\n{title}", file=sys.stderr)
             with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
-                copy = WorkCopy(Path(folder), item.clone, item.head, item.reviewed if item.descends else None)
+                copy = WorkCopy(Path(folder), item.clone, item.head, since)
                 approval, quit = decide(item, copy, title, ask, show, browse, open_shell, regenerate)
             if quit:
                 return approved, True

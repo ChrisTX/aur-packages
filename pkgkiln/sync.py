@@ -32,6 +32,9 @@ from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.status import plural
 from pkgkiln.unneeded import Entry, read_database
 
+# The reason of a package only named to review it again (--review)
+REVIEW_AGAIN = "reviewed again"
+
 
 @dataclass
 class SyncPlan:
@@ -92,11 +95,13 @@ def plan(
     remote: Callable[[vcs.VcsSource], str | None] = vcs.remote_revision,
     rebuilds: Mapping[str, str] | None = None,
     progress: Callable[[str], None] = lambda message: None,
+    again: bool = False,
 ) -> SyncPlan:
     """What a sync builds: the requested packages, else every package of the repository, where a
     registry has a newer version or a VCS package's remote has moved on, with what the repository
     lacks of what they need; and the rebuilds (rebuild.due), with what takes in a package this run
-    builds again (powershell after a new dotnet-markdig)."""
+    builds again (powershell after a new dotnet-markdig). With again, the requested packages are in it
+    anyway, to review them again."""
     result = SyncPlan()
     names = list(requested) or repository_names(entries)
     progress(f"Looking up {plural(len(names), 'package')} in the registries")
@@ -134,6 +139,13 @@ def plan(
             taken = [d for d in rebuild.needed(entry, entries, providers) if entries[d].base in upgraded]
             if taken:
                 result.reasons[entry.base] = f"rebuild: takes in {taken[0]}, which this run upgrades"
+    for base in {c.base for c in found.values()}:
+        # At the same version, nothing else would tell that a failed or interrupted run left it
+        if state.reviewed.get(base, {}).get("unbuilt"):
+            result.reasons.setdefault(base, "your edit isn't built yet")
+    if again:
+        for candidate in found.values():
+            result.reasons.setdefault(candidate.base, REVIEW_AGAIN)
     targets = [c.name for c in found.values() if c.base in result.reasons]
     if not targets:
         return result
@@ -277,6 +289,49 @@ def maintainers(candidate: Candidate) -> list[str]:
     )
 
 
+def reviewable(requested: Sequence[str], entries: dict[str, Entry], chain: Registries) -> str:
+    """Why sync --review can't review the packages named, empty if it can."""
+    if not requested:
+        return "sync --review needs the packages to review again"
+    if absent := [name for name in requested if name not in entries]:
+        return f"Not in the repository, sync adds and reviews them: {' '.join(absent)}"
+    found = chain.lookup(list(requested))
+    if ours := [name for name, candidate in found.items() if candidate.folder is not None]:
+        return f"Ours, not the AUR's, to change in your checkout: {' '.join(ours)}"
+    return ""
+
+
+def edit_changed(reviewed: dict[str, Any] | None, approval: review.Approval) -> bool:
+    """Whether an approval has another edit than the repository's builds: than the approval before, or
+    that one's wasn't built either."""
+    before = reviewed or {}
+    return approval.patch != before.get("patch", "") or bool(before.get("unbuilt"))
+
+
+def unchanged(
+    result: SyncPlan, approved: Mapping[str, review.Approval], reviewed: Mapping[str, dict[str, Any]]
+) -> set[str]:
+    """The packages only reviewed again whose edit is what it was: there is nothing to build."""
+    return {
+        base
+        for base in result.order
+        if result.reasons[base] == REVIEW_AGAIN
+        and (base not in approved or not edit_changed(reviewed.get(base), approved[base]))
+    }
+
+
+def drop_staged(repository: str, names: set[str]) -> None:
+    """Delete the staged builds of packages approved differently now: at the same version, the build
+    would take them for what it's to build."""
+    folder = system_side.staging(repository)
+    if not folder.is_dir():
+        return
+    names = names | {f"{name}-debug" for name in names}
+    files = [path for name in sorted(names) for path in build.package_files(folder, name)]
+    if files:
+        subprocess.run(system_side.as_build_user(["rm", "-f", "--", *map(str, files)]), check=True)
+
+
 def approved_before(reviewed: dict[str, Any] | None) -> review.Approval:
     """The approval a repository's state records for a package."""
     return review.Approval(reviewed["commit"], reviewed.get("patch", "")) if reviewed else review.Approval("")
@@ -296,10 +351,19 @@ def run_sync(
     upgrade: bool = False,
     rebuilds: bool = True,
     prepare: bool = False,
+    again: bool = False,
 ) -> int:
     """Upgrade the system's aurutils repository: plan, fetch and review, build and add, record. With
     prepare, the build user's unattended part: build what needs no review into the staging folder,
-    sign and add nothing, and write the summary (docs/design/library.md, Preparing and publishing)."""
+    sign and add nothing, and write the summary (docs/design/library.md, Preparing and publishing).
+    With again, review the AUR packages requested once more, and build those whose edit changed."""
+    if again and (no_review or prepare or vcs_record or upgrade or not review.interactive()):
+        print(
+            "sync --review asks about the packages named, on a terminal, without --no-review, --prepare, "
+            "--vcs-record or --upgrade",
+            file=sys.stderr,
+        )
+        return 2
     system = build.SystemRepo.find()
     entries = read_database(system.db)
     state = RepoState.load(system.name)
@@ -347,6 +411,9 @@ def run_sync(
         return clones[base]
 
     try:
+        if again and (problem := reviewable(requested, entries, chain)):
+            print(problem, file=sys.stderr)
+            return 2
         if rebuilds:
             step("Checking what's due for a rebuild")
         due = (
@@ -370,6 +437,7 @@ def run_sync(
             clone_of,
             rebuilds=due,
             progress=step,
+            again=again,
         )
     except aurweb.AurError as error:
         print(error, file=sys.stderr)
@@ -414,16 +482,27 @@ def run_sync(
                 "commit": approval.commit,
                 "maintainers": maintainers(result.representative(base)),
                 **({"patch": approval.patch} if approval.patch else {}),
+                # Until the repository has it
+                **({"unbuilt": True} if edit_changed(state.reviewed.get(base), approval) else {}),
             }
             for base, approval in approvals.items()
             if approved_before(state.reviewed.get(base)) != approval
         }
         if newly:
             commit.commit(commit.Change(system.name, reviewed=newly), system)
+            if build_user:
+                changed = {name for name, c in result.packages.items() if c.base in newly}
+                drop_staged(system.name, changed)
 
     for base in aur_bases:
         candidate = result.representative(base)
-        item = review.pending(base, clone_of(base), state.reviewed.get(base), maintainers(candidate))
+        item = review.pending(
+            base,
+            clone_of(base),
+            state.reviewed.get(base),
+            maintainers(candidate),
+            again and not {c.name for c in result.packages.values() if c.base == base}.isdisjoint(requested),
+        )
         if item is None:
             approved[base] = approved_before(state.reviewed[base])
         elif no_review:
@@ -451,7 +530,11 @@ def run_sync(
         approved.update(decided)
     if no_review:
         record(approved)
-    waiting = [base for base in aur_bases if base not in approved]
+    # state is still what it was before this review
+    if same := unchanged(result, approved, state.reviewed):
+        print(f"Nothing to build, reviewed without another edit: {' '.join(sorted(same))}", file=sys.stderr)
+        result.order = [base for base in result.order if base not in same]
+    waiting = [base for base in aur_bases if base not in approved and base not in same]
     left_out = without(result, set(waiting))
     queue = [base for base in result.order if base not in left_out]
     for base in result.order:
@@ -495,7 +578,14 @@ def run_sync(
         for base in built
         if base in result.moved
     }
-    marked = [name for name in requested if name in after]
-    if recorded or marked:
-        commit.commit(commit.Change(system.name, vcs=recorded, explicit=marked), system)
+    # Named to review them, not to keep them
+    marked = [] if again else [name for name in requested if name in after]
+    # The edits the repository has now
+    done = {
+        base: {key: value for key, value in entry.items() if key != "unbuilt"}
+        for base, entry in RepoState.load(system.name).reviewed.items()
+        if base in built and entry.get("unbuilt")
+    }
+    if recorded or marked or done:
+        commit.commit(commit.Change(system.name, reviewed=done, vcs=recorded, explicit=marked), system)
     return status

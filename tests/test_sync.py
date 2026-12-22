@@ -9,6 +9,7 @@ from pkgkiln import aurweb, pins, sync, unneeded
 from pkgkiln.registries import Registries
 from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState
+from pkgkiln.review import Approval
 from tests.test_resolve import make_chain, system
 
 
@@ -250,3 +251,44 @@ def test_write_summary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     assert path == tmp_path / "staging" / "aur.json"
     assert summary["ready"] == ["app-1-1-x86_64.pkg.tar.zst"] and summary["waiting"] == ["aurpkg"]
     assert summary["planned"] == {"app": "0.9-1 -> 1-1", "aurpkg": "new"} and not summary["failed"]
+
+
+def test_reviewed_again(chain_and_state: tuple[Registries, RepoState]) -> None:
+    chain, state = chain_and_state
+    repo = entries(app="1-1", lib="2.1-1", aurdep="1-1")
+    assert sync.reviewable([], repo, chain).startswith("sync --review needs")
+    assert "Not in the repository" in sync.reviewable(["nope"], repo, chain)
+    assert "in your checkout: lib" in sync.reviewable(["lib", "aurdep"], repo, chain)
+    assert sync.reviewable(["aurdep"], repo, chain) == ""
+
+    def planned(again: bool) -> sync.SyncPlan:
+        return sync.plan(repo, state, chain, system, ["aurdep"], remote=lambda source: None, again=again)
+
+    # Current in the repository: only planned to review it again
+    assert planned(False).order == []
+    result = planned(True)
+    assert result.reasons == {"aurdep": sync.REVIEW_AGAIN}
+    # Skipped, or approved as before: nothing to build; with an edit, or without the one it had, there is
+    before = {"aurdep": {"commit": "a", "patch": "edit"}}
+    assert sync.unchanged(result, {}, before) == {"aurdep"}
+    assert sync.unchanged(result, {"aurdep": Approval("a", "edit")}, before) == {"aurdep"}
+    assert sync.unchanged(result, {"aurdep": Approval("a", "other")}, before) == set()
+    assert sync.unchanged(result, {"aurdep": Approval("a")}, before) == set()
+    # A run that failed before it was built: the next one builds it
+    state.reviewed["aurdep"] = {"commit": "a", "patch": "edit", "unbuilt": True}
+    assert planned(False).reasons == {"aurdep": "your edit isn't built yet"}
+
+
+def test_drop_staged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import system as system_side
+    from tests.test_repodb import package_file
+
+    monkeypatch.setattr(system_side, "STAGING", tmp_path)
+    monkeypatch.setattr(system_side, "as_build_user", lambda command: command)
+    sync.drop_staged("aur", {"app"})
+    staged = tmp_path / "aur"
+    staged.mkdir()
+    for name in ("app", "app-debug", "app-extra"):
+        package_file(staged, name, "1-1")
+    sync.drop_staged("aur", {"app"})
+    assert [path.name for path in staged.glob("*.pkg.tar.zst")] == ["app-extra-1-1-x86_64.pkg.tar.zst"]

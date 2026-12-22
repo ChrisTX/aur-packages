@@ -87,6 +87,19 @@ def test_other_edits_leave_the_checksums(clone: Path, tmp_path: Path) -> None:
     assert "SKIP" not in pkgbuild.read_text()
 
 
+def test_a_patch_added_to_fix_the_build(clone: Path, tmp_path: Path) -> None:
+    # After an incompatible release of a library: a new file, a source without a checksum yet
+    copy = copy_of(clone, tmp_path / "copy")
+    pkgbuild = copy.files / "PKGBUILD"
+    pkgbuild.write_text(pkgbuild.read_text().replace("fix.patch)", "fix.patch openssl-4.patch)"))
+    (copy.files / "openssl-4.patch").write_text("a fix\n")
+    copy.regenerate(build_user=False)
+    srcinfo = (copy.files / ".SRCINFO").read_text()
+    assert srcinfo.count("sha512sums = ") == srcinfo.count("b2sums = ") == 3 and "SKIP" not in srcinfo
+    workcopy.checkout(clone, git(clone, "rev-parse", "HEAD"), copy.patch(), build_user=False)
+    assert (clone / "openssl-4.patch").read_text() == "a fix\n"
+
+
 def test_attributes_and_links_hide_nothing(clone: Path, tmp_path: Path) -> None:
     before = git(clone, "rev-parse", "HEAD")
     (clone / ".gitattributes").write_text("evil.install export-ignore\nPKGBUILD -diff\n")
