@@ -171,6 +171,9 @@ def test_a_version_nothing_has(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert stuck == {"selector": "dotnet=11.0.1"}
     due = rebuild.due(entries, tmp_path, arch.get, cache=cache(tmp_path, {}), without=stuck)
     assert due == {"module": "needs nginx=1.30.9, which nothing has any more"}
+    # Nor for another reason: with a dependency nothing satisfies, it would stop the whole sync
+    due = rebuild.due(entries, tmp_path, arch.get, cache=cache(tmp_path, {}), without=stuck, files=[])
+    assert "module" in due and "selector" not in due
 
 
 def test_the_python_of_the_repositories(monkeypatch: pytest.MonkeyPatch) -> None:

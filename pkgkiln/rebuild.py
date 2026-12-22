@@ -197,8 +197,8 @@ def broken(
     without: Collection[str] = (),
 ) -> dict[str, str]:
     """The pkgbases of the repository that what satisfier knows has broken: a soname or a version
-    nothing has any more, an old Python's folder; each with its first reason. Not the versions of the
-    packages in without (stuck)."""
+    nothing has any more, an old Python's folder; each with its first reason. Not those of the packages
+    in without (stuck), whatever the reason: they can't be built, and would stop a whole sync."""
     provided = {item for entry in entries.values() for item in [entry.name, *entry.provides]}
     folders = python_folders(files_database) if files_database else {}
     python = python or (current_python(satisfier) if folders else "")
@@ -214,7 +214,7 @@ def broken(
                 break
         if entry.base in reasons:
             continue
-        if name in held and name not in without:
+        if name in held:
             reasons[entry.base] = f"needs {held[name]}, which nothing has any more"
             continue
         stale = sorted(folders.get(f"{name}-{entry.version}", set()) - {python})
@@ -222,7 +222,15 @@ def broken(
             reasons[entry.base] = (
                 f"has files in usr/lib/{stale[0]}, Python is {python.removeprefix('python')}"
             )
-    return reasons
+    return buildable(reasons, entries, without)
+
+
+def buildable(
+    reasons: Mapping[str, str], entries: Mapping[str, Entry], without: Collection[str]
+) -> dict[str, str]:
+    """The rebuilds without the pkgbases of the packages stuck at a version."""
+    left_out = {entries[name].base for name in without}
+    return {base: reason for base, reason in reasons.items() if base not in left_out}
 
 
 def run_check() -> int:
@@ -292,4 +300,4 @@ def due(
     for base, reason in broken(entries, satisfier, files_database, python, without).items():
         reasons.setdefault(base, reason)
     cache.save({cache.key(entry) for entry in entries.values()})
-    return reasons
+    return buildable(reasons, entries, without)
