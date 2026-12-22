@@ -69,6 +69,10 @@ class Pending:
     again: bool = False
     # Who submitted it to the AUR, and when
     submitted: str = ""
+    # The version on the AUR, and since when it's flagged out of date there: worth knowing, or an edit,
+    # but no reason not to trust it, as the warnings are
+    version: str = ""
+    flagged: str = ""
 
     @property
     def warnings(self) -> list[str]:
@@ -218,10 +222,14 @@ def review(
                 state = "in full, reviewed before"
             else:
                 state = f"since {since[:12]}" if since else "in full, never reviewed"
-            title = f"[{index}/{len(items)}] {item.base}: {item.head[:12]}, {state}"
+            name = f"{item.base} {item.version}".rstrip()
+            title = f"[{index}/{len(items)}] {name}: {item.head[:12]}, {state}"
             print(f"\n{paint(title, BOLD, sys.stderr)}", file=sys.stderr)
             people = f"by {', '.join(item.maintainers)}" if item.maintainers else "orphaned"
             print(f"  {people}{f', {item.submitted}' if item.submitted else ''}", file=sys.stderr)
+            if item.flagged:
+                print(f"  {paint(item.flagged, WARNING, sys.stderr)}", file=sys.stderr)
+                title = f"{item.flagged} · {title}"
             # In the view as well, which covers what is printed before it
             title += f", {people}"
             if item.warnings:
@@ -274,7 +282,7 @@ def decide(
                     **({"r": "drop the edit"} if edited else {}),
                     "q": "quit",
                 },
-                "edited" if edited else "",
+                ", ".join(filter(None, (item.flagged, "edited" if edited else ""))),
             )
         ).strip()
         if answer == "a":

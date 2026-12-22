@@ -6,12 +6,11 @@ How long ago a package was last updated says nothing by itself: many have just h
 """
 
 import sys
-import time
 from collections.abc import Callable, Mapping
 from types import MappingProxyType
 from typing import Any
 
-from pkgkiln import maintainers
+from pkgkiln import aurweb, maintainers
 from pkgkiln.build import VCS_SUFFIXES, SystemRepo, newer
 from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState
@@ -56,10 +55,8 @@ def findings(
             change := maintainers_changed(reviewed[base]["maintainers"], maintainers.names(package))
         ):
             notes.append(f"{change} since its review")
-        if package["OutOfDate"]:
-            notes.append(
-                f"flagged out of date since {time.strftime('%Y-%m-%d', time.gmtime(package['OutOfDate']))}"
-            )
+        if flagged := aurweb.flagged(package):
+            notes.append(flagged)
         if not base.endswith(VCS_SUFFIXES) and newer(entry.version, package["Version"]):
             notes.append(f"newer here than the AUR's {package['Version']}, built from a changed PKGBUILD")
         if notes:

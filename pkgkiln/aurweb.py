@@ -7,6 +7,7 @@ by POST, a hundred names a request, so long lists stay within the limits of a UR
 
 import json
 import os
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -58,6 +59,12 @@ def call(path: str, data: dict[str, Any] | list[tuple[str, str]] | None = None) 
             f"the AUR answered with an error: {answer.get('error') if isinstance(answer, dict) else answer}"
         )
     return list(answer.get("results", []))
+
+
+def flagged(record: dict[str, Any]) -> str:
+    """Since when a package is flagged out of date, empty if it isn't."""
+    since = record.get("OutOfDate")
+    return f"flagged out of date since {time.strftime('%Y-%m-%d', time.gmtime(since))}" if since else ""
 
 
 def info(names: Iterable[str]) -> dict[str, dict[str, Any]]:

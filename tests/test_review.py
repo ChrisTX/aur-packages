@@ -260,13 +260,23 @@ def test_who_maintains_it(aur: tuple[Path, Path, list[str]], capsys: pytest.Capt
     orphan = review.pending("tool", clone, None, [])
     assert new and taken and orphan
     new.submitted = "submitted 2022-02-19 by someone"
+    orphan.version, orphan.flagged = "1-1", "flagged out of date since 2026-12-21"
+    prompts: list[str] = []
+
+    def skip(prompt: str) -> str:
+        prompts.append(prompt)
+        return "s"
+
     review.review(
         [new, taken, orphan],
-        answers("s", "s", "s"),
+        skip,
         browse=lambda copy, title, everything: titles.append(title),
     )
     assert "by someone, helper, submitted 2022-02-19 by someone" in capsys.readouterr().err
     # In the view's title, the warning first, as a narrow terminal cuts off its end
     assert titles[0].endswith("never reviewed, by someone, helper")
     assert titles[1].startswith("WARNING, its maintainers changed: old -> stranger")
+    assert titles[2].startswith("flagged out of date since 2026-12-21 · [3/3] tool 1-1: ")
     assert titles[2].endswith("orphaned")
+    # Where the decision is made
+    assert "(flagged out of date since 2026-12-21): a approve" in prompts[2]

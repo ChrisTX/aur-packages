@@ -520,6 +520,7 @@ def run_sync(
         )
         if item:
             item.submitted = submitted(candidate)
+            item.version, item.flagged = candidate.version, aurweb.flagged(candidate.record)
         if item is None:
             approved[base] = approved_before(state.reviewed[base])
             before = state.reviewed[base].get("maintainers")
