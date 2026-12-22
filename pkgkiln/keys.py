@@ -161,7 +161,9 @@ def prepare(folders: Iterable[Path], home: Path | None, fetch: bool) -> None:
             lines.append(f"  {fingerprint}: {', '.join(folder.name for folder in users)}")
         if home is not None:
             lines.append("Fetch them from a keyserver with -K (--auto-key-retrieve), or import them with")
-            lines.append(f"  GNUPGHOME={home} gpg --recv-keys FINGERPRINT")
+            # The build user's keyring is only its own to change
+            user = f"sudo -u {system.BUILD_USER} " if system.running_as_build_user() else ""
+            lines.append(f"  {user}env GNUPGHOME={home} gpg --recv-keys FINGERPRINT")
         else:
             lines.append("Import them into your keyring, e.g. gpg --recv-keys FINGERPRINT")
         raise MissingKeys("\n".join(lines))

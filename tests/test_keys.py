@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import keys
+from pkgkiln import keys, system
 from pkgkiln.repo import Checkout
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -81,6 +81,15 @@ def test_prepare_imports_the_shipped_keys(checkout: Checkout, tmp_path: Path) ->
 
 def test_prepare_stops_with_the_missing_keys(checkout: Checkout, tmp_path: Path) -> None:
     with pytest.raises(keys.MissingKeys, match=f"{KEY}: missing"):
+        keys.prepare([checkout.root / "missing"], tmp_path / "keyring", fetch=False)
+
+
+def test_the_build_users_keyring_is_its_own(
+    checkout: Checkout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The person reading the message can't import into it as themselves
+    monkeypatch.setattr(system, "running_as_build_user", lambda: True)
+    with pytest.raises(keys.MissingKeys, match="sudo -u pkgkiln env GNUPGHOME="):
         keys.prepare([checkout.root / "missing"], tmp_path / "keyring", fetch=False)
 
 
