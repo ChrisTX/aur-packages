@@ -24,6 +24,7 @@ from typing import Any
 
 from pkgkiln import system, view
 from pkgkiln.reveal import reveal
+from pkgkiln.style import BOLD, WARNING, paint, question
 from pkgkiln.workcopy import WorkCopy
 
 Ask = Callable[[str], str]
@@ -144,11 +145,15 @@ def shell(copy: WorkCopy) -> None:
     subprocess.run([os.environ.get("SHELL") or "/bin/sh"], cwd=copy.files, check=False)
 
 
+def warn(message: str) -> None:
+    print(f"  {paint('warning:', WARNING, sys.stderr)} {message}", file=sys.stderr)
+
+
 def confirm(item: Pending, ask: Ask) -> bool:
     """Approval: a key, or with warnings the package's name typed."""
     if not item.warnings:
         return True
-    return ask(f"Type {item.base} to approve it despite the above: ").strip() == item.base
+    return ask(f"Type {paint(item.base, BOLD)} to approve it despite the above: ").strip() == item.base
 
 
 def by_commit(item: Pending, ask: Ask, show: Show) -> str | None:
@@ -157,7 +162,10 @@ def by_commit(item: Pending, ask: Ask, show: Show) -> str | None:
     for index, commit in enumerate(listed, 1):
         show(reveal(git(item.clone, "show", "--stat", "--patch", "--no-color", "--format=fuller", commit)))
         answer = ask(
-            f"{item.base}: commit {index}/{len(listed)} {commit[:12]}: n next, a approve up to here, s stop? "
+            question(
+                f"{item.base}: commit {index}/{len(listed)} {commit[:12]}",
+                {"n": "next", "a": "approve up to here", "s": "stop"},
+            )
         )
         if answer.startswith("a"):
             return commit if confirm(item, ask) else None
@@ -176,7 +184,9 @@ def approve_edited(item: Pending, copy: WorkCopy, ask: Ask, show: Show, regenera
         print(f"Couldn't update them, so {item.base} isn't approved: {error}", file=sys.stderr)
         return None
     show(copy.diff(copy.head))
-    answer = ask(f"{item.base}: approve it with this edit, y yes, n back to the question? ")
+    answer = ask(
+        question(f"{item.base}: approve it with this edit", {"y": "yes", "n": "back to the question"})
+    )
     return copy.patch() if answer.strip() == "y" else None
 
 
@@ -202,7 +212,7 @@ def review(
             else:
                 state = f"since {since[:12]}" if since else "in full, never reviewed"
             title = f"[{index}/{len(items)}] {item.base}: {item.head[:12]}, {state}"
-            print(f"\n{title}", file=sys.stderr)
+            print(f"\n{paint(title, BOLD, sys.stderr)}", file=sys.stderr)
             with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
                 copy = WorkCopy(Path(folder), item.clone, item.head, since)
                 approval, quit = decide(item, copy, title, ask, show, browse, open_shell, regenerate)
@@ -229,21 +239,30 @@ def decide(
 ) -> tuple[Approval | None, bool]:
     """The question for one package: what was approved, None if skipped, and whether to quit."""
     for warning in item.warnings:
-        print(f"  warning: {warning}", file=sys.stderr)
+        warn(warning)
     if item.patch:
         if copy.apply(item.patch):
             print("  Your edit of the reviewed commit is applied again; r drops it", file=sys.stderr)
         else:
-            print(
-                "  warning: your edit of the reviewed commit doesn't apply to this one, so it's left out",
-                file=sys.stderr,
-            )
+            warn("your edit of the reviewed commit doesn't apply to this one, so it's left out")
     browse(copy, title, False)
     while True:
         edited = copy.edited
         answer = ask(
-            f"{item.base}{' (edited)' if edited else ''}: a approve, s skip, c commits, d diff, f files, "
-            f"e shell,{' r drop the edit,' if edited else ''} q quit? "
+            question(
+                item.base,
+                {
+                    "a": "approve",
+                    "s": "skip",
+                    "c": "commits",
+                    "d": "diff",
+                    "f": "files",
+                    "e": "shell",
+                    **({"r": "drop the edit"} if edited else {}),
+                    "q": "quit",
+                },
+                "edited" if edited else "",
+            )
         ).strip()
         if answer == "a":
             if not confirm(item, ask):

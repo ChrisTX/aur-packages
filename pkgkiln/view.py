@@ -16,7 +16,8 @@ from pathlib import Path
 from pkgkiln import reveal
 from pkgkiln.workcopy import WorkCopy
 
-KEYS = "↑/↓ file · space/b scroll · d changes · f full · enter edit · q back to the question"
+# Below the list, which is a quarter of the width next to the preview: a key a line there
+KEYS = ("↑/↓ file", "space/b scroll", "d changes", "f full", "enter edit", "q to the question")
 EDITORS = ("nvim", "vim", "vi", "nano")
 
 
@@ -88,13 +89,23 @@ fi
     }
 
 
+def keys(beside: bool) -> str:
+    """The keys, for the list beside the preview or, on a narrow terminal, above it."""
+    return "\n".join(KEYS if beside else (" · ".join(KEYS[:3]), " · ".join(KEYS[3:])))
+
+
 def browse(copy: WorkCopy, title: str, everything: bool) -> None:
     """Go through the files of a package, all of them or the changed ones, and edit them."""
     if not (sys.stdout.isatty() and shutil.which("fzf")):
         pager(copy.text(everything))
         return
     paths = {}
-    for name, script in scripts(copy).items():
+    # At the width where the preview gets narrower than --preview-window's limit
+    footer = (
+        f'if [ "$FZF_COLUMNS" -ge 94 ]; then printf %s {shlex.quote(keys(True))}; '
+        f"else printf %s {shlex.quote(keys(False))}; fi\n"
+    )
+    for name, script in {**scripts(copy), "keys": footer}.items():
         paths[name] = copy.folder / f"{name}.sh"
         paths[name].write_text(script)
     commands = {name: f"sh {shlex.quote(str(path))} {{}}" for name, path in paths.items()}
@@ -137,7 +148,8 @@ def fzf(commands: dict[str, str], title: str, first: str) -> Sequence[str]:
         "--with-shell=sh -c",
         f"--border-label= {title} ",
         "--border=rounded",
-        f"--footer={KEYS}",
+        f"--footer={keys(True)}",
+        f"--bind=start,resize:transform-footer({commands['keys']})",
         f"--preview={commands[first]}",
         # Wrapped: what follows many spaces on a line must not be out of sight
         "--preview-window=right,75%,wrap,border-left,<70(down,70%,wrap,border-top)",
