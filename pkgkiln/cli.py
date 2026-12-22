@@ -780,7 +780,8 @@ for _command in (
         "aur-status",
         "",
         "The AUR's packages of the system's aurutils repository that need a look, apart from ours: "
-        "orphaned, flagged out of date (since when), not on the AUR any more, or newer in the "
+        "orphaned, flagged out of date (since when), not on the AUR any more, with other maintainers "
+        "than at their last review (sync --review approves them under those), or newer in the "
         "repository than on the AUR, built from a changed PKGBUILD, which a rebuild from the AUR "
         "would downgrade (not VCS packages, whose pkgver() makes theirs newer as a rule). One "
         "request to the AUR for all of them.\n\n"

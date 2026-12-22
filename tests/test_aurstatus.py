@@ -66,11 +66,26 @@ def test_findings() -> None:
     }
 
 
+def test_other_maintainers_since_the_review() -> None:
+    entries = {e.name: e for e in map(unneeded.parse_desc, map(desc, ("taken", "same", "orphan", "new")))}
+    info = {name: aur() for name in ("taken", "same", "new")} | {"orphan": aur(maintainer=None)}
+    # No new commit is needed: the new maintainer can push one any time
+    reviewed = {
+        "taken": {"commit": "a", "maintainers": ["former"]},
+        "same": {"commit": "a", "maintainers": ["someone"]},
+        "orphan": {"commit": "a", "maintainers": ["former"]},
+    }
+    assert aurstatus.findings(entries, set(), info, reviewed) == {
+        "taken": ["maintainers changed: former -> someone since its review"],
+        "orphan": ["orphaned"],
+    }
+
+
 def test_notes(monkeypatch: pytest.MonkeyPatch) -> None:
     # One note per finding, its reference with the finding, so that a dismissed one comes back when
     # it changes (flagged again, a newer version)
     entries = {e.name: e for e in map(unneeded.parse_desc, [desc("orphan"), desc("fine")])}
-    system = type("System", (), {"db": Path("/nonexistent")})()
+    system = type("System", (), {"db": Path("/nonexistent"), "name": "pkgkiln-test"})()
     monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
     monkeypatch.setattr(aurstatus, "read_database", lambda db: entries)
     monkeypatch.setattr(aurstatus, "our_names", lambda checkout: set())

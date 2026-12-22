@@ -146,6 +146,12 @@ def aur_info(names: list[str]) -> dict[str, dict[str, Any]]:
     return {package["PackageBase"]: package for package in aurweb.info(names).values()}
 
 
+def names(package: dict[str, Any]) -> list[str]:
+    """The AUR's maintainer and co-maintainers of a package, by its record."""
+    maintainer = [package["Maintainer"]] if package.get("Maintainer") else []
+    return sorted({*maintainer, *(package.get("CoMaintainers") or [])})
+
+
 def notes(directories: list[str]) -> list[dict[str, str]]:
     settings = config()
     us, usernames = settings["us"], settings.get("names", {})

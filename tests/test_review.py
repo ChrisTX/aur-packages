@@ -250,3 +250,23 @@ def test_reviewed_again_at_the_same_commit(aur: tuple[Path, Path, list[str]]) ->
     approved, _ = review.review([item], answers("a"), browse=browser(shown))
     # In full, as there is no change to show
     assert "==> PKGBUILD <==" in shown[0] and approved == {"tool": Approval(commits[2])}
+
+
+def test_who_maintains_it(aur: tuple[Path, Path, list[str]], capsys: pytest.CaptureFixture[str]) -> None:
+    _, clone, commits = aur
+    titles: list[str] = []
+    new = review.pending("tool", clone, None, ["someone", "helper"])
+    taken = review.pending("tool", clone, {"commit": commits[0], "maintainers": ["old"]}, ["stranger"])
+    orphan = review.pending("tool", clone, None, [])
+    assert new and taken and orphan
+    new.submitted = "submitted 2022-02-19 by someone"
+    review.review(
+        [new, taken, orphan],
+        answers("s", "s", "s"),
+        browse=lambda copy, title, everything: titles.append(title),
+    )
+    assert "by someone, helper, submitted 2022-02-19 by someone" in capsys.readouterr().err
+    # In the view's title, the warning first, as a narrow terminal cuts off its end
+    assert titles[0].endswith("never reviewed, by someone, helper")
+    assert titles[1].startswith("WARNING, its maintainers changed: old -> stranger")
+    assert titles[2].endswith("orphaned")

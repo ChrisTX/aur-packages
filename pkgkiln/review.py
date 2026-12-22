@@ -44,6 +44,14 @@ class Approval:
 Record = Callable[[dict[str, Approval]], None]
 
 
+def maintainers_changed(before: Sequence[str], now: Sequence[str]) -> str:
+    """How a package's maintainers on the AUR changed since its review, empty if they didn't: anyone
+    can adopt an orphaned package, and push to it from then on."""
+    if sorted(before) == sorted(now):
+        return ""
+    return f"maintainers changed: {', '.join(before) or 'none'} -> {', '.join(now) or 'none'}"
+
+
 @dataclass
 class Pending:
     """A package to review: its clone, the commit reviewed (None if never) and the one to review."""
@@ -59,6 +67,8 @@ class Pending:
     patch: str = ""
     # Reviewed at this commit already, and asked for once more
     again: bool = False
+    # Who submitted it to the AUR, and when
+    submitted: str = ""
 
     @property
     def warnings(self) -> list[str]:
@@ -68,13 +78,10 @@ class Pending:
             found.append(
                 f"its history doesn't descend from the reviewed commit {self.reviewed[:12]}: review all of it"
             )
-        if self.reviewed_maintainers is not None and sorted(self.maintainers) != sorted(
-            self.reviewed_maintainers
+        if self.reviewed_maintainers is not None and (
+            change := maintainers_changed(self.reviewed_maintainers, self.maintainers)
         ):
-            found.append(
-                f"its maintainers changed: {', '.join(self.reviewed_maintainers) or 'none'} -> "
-                f"{', '.join(self.maintainers) or 'none'}"
-            )
+            found.append(f"its {change}")
         return found
 
 
@@ -213,6 +220,12 @@ def review(
                 state = f"since {since[:12]}" if since else "in full, never reviewed"
             title = f"[{index}/{len(items)}] {item.base}: {item.head[:12]}, {state}"
             print(f"\n{paint(title, BOLD, sys.stderr)}", file=sys.stderr)
+            people = f"by {', '.join(item.maintainers)}" if item.maintainers else "orphaned"
+            print(f"  {people}{f', {item.submitted}' if item.submitted else ''}", file=sys.stderr)
+            # In the view as well, which covers what is printed before it
+            title += f", {people}"
+            if item.warnings:
+                title = f"WARNING, {'; '.join(item.warnings)} · {title}"
             with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
                 copy = WorkCopy(Path(folder), item.clone, item.head, since)
                 approval, quit = decide(item, copy, title, ask, show, browse, open_shell, regenerate)

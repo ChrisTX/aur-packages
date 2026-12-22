@@ -17,6 +17,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -25,6 +26,7 @@ from typing import Any
 from pkgkiln import aurweb, build, commit, pins, rebuild, resolve, review, updates, vcs, workcopy
 from pkgkiln import system as system_side
 from pkgkiln.lookup import fetch
+from pkgkiln.maintainers import names as maintainer_names
 from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
 from pkgkiln.repo import Checkout
 from pkgkiln.repostate import RepoState, state_dir
@@ -283,10 +285,7 @@ def write_patches(worktree: Checkout, folders: Sequence[str], repository: str) -
 
 def maintainers(candidate: Candidate) -> list[str]:
     """The AUR's maintainer and co-maintainers of a package."""
-    record = candidate.record
-    return sorted(
-        {*([record["Maintainer"]] if record.get("Maintainer") else []), *record.get("CoMaintainers", [])}
-    )
+    return maintainer_names(candidate.record)
 
 
 def reviewable(requested: Sequence[str], entries: dict[str, Entry], chain: Registries) -> str:
@@ -335,6 +334,15 @@ def drop_staged(repository: str, names: set[str]) -> None:
 def approved_before(reviewed: dict[str, Any] | None) -> review.Approval:
     """The approval a repository's state records for a package."""
     return review.Approval(reviewed["commit"], reviewed.get("patch", "")) if reviewed else review.Approval("")
+
+
+def submitted(candidate: Candidate) -> str:
+    """Who submitted a package to the AUR and when, for its review."""
+    record = candidate.record
+    if not record.get("FirstSubmitted"):
+        return ""
+    day = time.strftime("%Y-%m-%d", time.gmtime(record["FirstSubmitted"]))
+    return f"submitted {day} by {record.get('Submitter') or 'someone whose account is gone'}"
 
 
 def step(message: str) -> None:
@@ -473,6 +481,7 @@ def run_sync(
     # Review the AUR's packages, all of them before anything is built
     aur_bases = [base for base in result.order if result.representative(base).folder is None]
     approved: dict[str, review.Approval] = {}
+    unasked: dict[str, review.Approval] = {}
     items: list[review.Pending] = []
 
     def record(approvals: dict[str, review.Approval]) -> None:
@@ -486,12 +495,18 @@ def run_sync(
                 **({"unbuilt": True} if edit_changed(state.reviewed.get(base), approval) else {}),
             }
             for base, approval in approvals.items()
+            # Approved again under other maintainers: those are the ones to compare with from now on
             if approved_before(state.reviewed.get(base)) != approval
+            or state.reviewed[base].get("maintainers") != maintainers(result.representative(base))
         }
         if newly:
             commit.commit(commit.Change(system.name, reviewed=newly), system)
             if build_user:
-                changed = {name for name, c in result.packages.items() if c.base in newly}
+                changed = {
+                    name
+                    for name, c in result.packages.items()
+                    if c.base in newly and approved_before(state.reviewed.get(c.base)) != approvals[c.base]
+                }
                 drop_staged(system.name, changed)
 
     for base in aur_bases:
@@ -503,12 +518,21 @@ def run_sync(
             maintainers(candidate),
             again and not {c.name for c in result.packages.values() if c.base == base}.isdisjoint(requested),
         )
+        if item:
+            item.submitted = submitted(candidate)
         if item is None:
             approved[base] = approved_before(state.reviewed[base])
+            before = state.reviewed[base].get("maintainers")
+            if before is not None and (change := review.maintainers_changed(before, maintainers(candidate))):
+                print(
+                    f"warning: {base}: {change}; built from the commit approved before that", file=sys.stderr
+                )
+        elif no_review and item.warnings:
+            print(f"warning: {base}: left out, {'; '.join(item.warnings)}", file=sys.stderr)
         elif no_review:
             if item.patch:
                 print(f"warning: {base}: built without your edit of the last version", file=sys.stderr)
-            approved[base] = review.Approval(item.head)
+            approved[base] = unasked[base] = review.Approval(item.head)
         else:
             items.append(item)
     if items and not review.interactive():
@@ -528,8 +552,8 @@ def run_sync(
             )
             return 1
         approved.update(decided)
-    if no_review:
-        record(approved)
+    if unasked:
+        record(unasked)
     # state is still what it was before this review
     if same := unchanged(result, approved, state.reviewed):
         print(f"Nothing to build, reviewed without another edit: {' '.join(sorted(same))}", file=sys.stderr)
