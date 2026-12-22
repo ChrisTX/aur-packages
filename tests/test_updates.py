@@ -161,3 +161,98 @@ def test_nvchecker_events(monkeypatch: pytest.MonkeyPatch) -> None:
     assert found == {"a": "1.2"}
     assert errors == {"b": "no-result: GetVersionError('no source specified')"}
     assert failure == ""
+
+
+def make_package(root: Path, pkgbuild: str, nvchecker: str = "") -> Checkout:
+    """A checkout with one package, app, of a PKGBUILD's lines after its pkgver and pkgrel."""
+    folder = root / "packages" / "aur" / "app"
+    folder.mkdir(parents=True)
+    (folder / "PKGBUILD").write_text(f"pkgname=app\npkgver=1.0\npkgrel=1\n{pkgbuild}")
+    (folder / ".SRCINFO").write_text("pkgbase = app\n\tpkgver = 1.0\n\tpkgrel = 1\n\npkgname = app\n")
+    (folder / ".nvchecker.toml").write_text(f'[app]\nsource = "git"\n{nvchecker}')
+    (root / "pins.toml").write_text("")
+    (root / "pkgkiln.toml").write_text("")
+    return Checkout(root, root)
+
+
+WATCH = '\n["app:_libver"]\nsource = "git"\n'
+
+
+@pytest.mark.parametrize(
+    ("pkgbuild", "nvchecker", "problem"),
+    [
+        ("_libver=2.0\n", "", "nothing watches _libver"),
+        ("_libver=2.0\n", WATCH, ""),
+        ("# Its library\n# version: the one its Makefile names\n_libver=2.0\n_x2tver='v2+1'\n", "", ""),
+        # A comment holds for the versions right below it only, and needs a reason
+        ("# version: the one its Makefile names\n_libver=2.0\n\n_toolver=3\n", "", "watches _toolver"),
+        ("# version:\n_libver=2.0\n", "", "nothing watches _libver"),
+        # One or the other, and no section that is left over
+        ("# version: the last 2.x\n_libver=2.0\n", WATCH, "both a # version: and a section"),
+        ("", WATCH, "no _libver=… with a version"),
+        # What follows from pkgver, and what isn't a version
+        ('_tagver="v$pkgver"\n_sdkver=${pkgver%.*}\n_server=example\n_commit=1234\n', "", ""),
+    ],
+)
+def test_unwatched(tmp_path: Path, pkgbuild: str, nvchecker: str, problem: str) -> None:
+    checkout = make_package(tmp_path, pkgbuild, nvchecker)
+    found = updates.unwatched(checkout, "packages/aur/app")
+    assert len(found) == (1 if problem else 0) and problem in "".join(found)
+
+
+def test_other_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    checkout = make_package(tmp_path, "_libver=2.0\n", WATCH)
+    found, errors = {"app": "1.0", "app:_libver": "2.1"}, dict[str, str]()
+    monkeypatch.setattr(updates, "nvchecker", lambda files: (found, errors, ""))
+    results = updates.versions(checkout, ["packages/aur/app"])
+    assert isinstance(results, list)
+    assert not results[0]["out_of_date"]
+    assert results[0]["others"] == [
+        {"variable": "_libver", "local_version": "2.0", "upstream_version": "2.1"}
+    ]
+    assert updates.report(results) == [
+        "Out-of-date",
+        "  app: upgrade _libver from 2.0 to 2.1",
+        "Summary: Out-of-date 1",
+    ]
+    state = updates.check(checkout, ["packages/aur/app"])
+    assert state["updates"] == [{"package": "app", "variable": "_libver", "current": "2.0", "new": "2.1"}]
+    # An older one isn't an update; one that can't be checked fails the package, whose entries stay
+    found["app:_libver"] = "1.9"
+    assert updates.check(checkout, ["packages/aur/app"])["updates"] == []
+    errors["app:_libver"] = "no network"
+    state = updates.check(checkout, ["packages/aur/app"])
+    assert state["failures"] == [{"package": "app", "message": "_libver: no network"}]
+
+
+def test_upgrade_of_another_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import pins, upstream
+
+    checkout = make_package(tmp_path, '_libver="2.0"\n', WATCH)
+    found = {"app": "1.0", "app:_libver": "2.1"}
+    monkeypatch.setattr(updates, "nvchecker", lambda files: (found, {}, ""))
+    monkeypatch.setattr(pins, "require", lambda *args: None)
+    monkeypatch.setattr(pins, "refresh", lambda package: None)
+    monkeypatch.setattr(pins, "update_checksums", lambda package: None)
+    monkeypatch.setattr(upstream, "run_upstream", lambda *args: 0)
+    pkgbuild = tmp_path / "packages" / "aur" / "app" / "PKGBUILD"
+    # On its own: a rebuild
+    assert pins.run_upgrade(checkout, ["packages/aur/app"]) == 0
+    assert pkgbuild.read_text() == 'pkgname=app\npkgver=1.0\npkgrel=2\n_libver="2.1"\n'
+    # With the package's own
+    found.update({"app": "1.1", "app:_libver": "2.2"})
+    assert pins.run_upgrade(checkout, ["packages/aur/app"]) == 0
+    assert pkgbuild.read_text() == 'pkgname=app\npkgver=1.1\npkgrel=1\n_libver="2.2"\n'
+    assert [pins.raised_pkgrel(rel) for rel in ("1", "9", "1.1", "0.9")] == ["2", "10", "1.2", "0.10"]
+
+
+def test_forget_pushed_keeps_other_versions(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from pkgkiln import state
+
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    other = {"package": "app", "variable": "_libver", "current": "2.0", "new": "2.1"}
+    path = state.state_file()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps({"updates": [other, {"package": "app", "current": "1.0", "new": "1.1"}]}))
+    state.forget_pushed("app", "1.1-1")
+    assert json.loads(path.read_text())["updates"] == [other]

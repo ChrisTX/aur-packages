@@ -328,14 +328,23 @@ for _command in (
         "--state writes the result to ~/.local/state/pkgkiln/updates.json for the tray icon "
         "instead (see tray), keeping the entries of packages that weren't checked or whose check "
         "failed; --state --retry also checks the packages that hit GitHub's rate limit again once "
-        "it resets (systemd-run).",
+        "it resets (systemd-run).\n\n"
+        "A version a PKGBUILD has besides its pkgver, like _modsecver, is checked with a section "
+        '["pkgbase:_modsecver"] of .nvchecker.toml, and upgrade moves it as well. --check checks, '
+        "offline (run by the versions hook), that each such version has one, or says in the comment "
+        "above it what it follows instead: # version: the one its Makefile names.",
         brief="Show the packages with a newer upstream version",
         options=(
             Option(("--state",), "write the result for the tray icon"),
             Option(("--retry",), "check rate-limited packages again once the limit resets"),
+            Option(("--check",), "check that something watches the PKGBUILDs' other versions, offline"),
         ),
         arguments="packages",
-        run=lambda checkout, args: updates.run_updates(checkout, args.arguments, args.state, args.retry),
+        run=lambda checkout, args: (
+            updates.run_unwatched(checkout, args.arguments)
+            if args.check
+            else updates.run_updates(checkout, args.arguments, args.state, args.retry)
+        ),
     ),
     Command(
         "upgrade",

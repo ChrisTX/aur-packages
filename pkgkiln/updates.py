@@ -5,6 +5,10 @@ and asks for each URL once, instead of pkgctl version check, which runs nvchecke
 after the other: seconds instead of minutes. The results are pkgctl's: its rules for the files, its
 git environment, and its comparison with the pkgver (versions); pkgctl version upgrade stays as it is.
 
+A PKGBUILD can have versions besides its pkgver, of something else it takes in (_modsecver). A section
+[pkgbase:_variable] of .nvchecker.toml watches one, which pkgctl allows and ignores; one that follows
+something else has a "# version: reason" in the comment above it instead (unwatched, the hook).
+
 pkgctl doing the same is proposed upstream: archlinux/devtools!354 (issue #279), opened 2026-11-17,
 85 packages in about 6 s instead of 56 s, with the same output. Until a devtools release has it,
 this module replicates pkgctl's rules; once one does, updates can call pkgctl version check again
@@ -25,7 +29,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import maintainers, state
+from pkgkiln import maintainers, pins, plugins, state
 from pkgkiln.overrides import vercmp
 from pkgkiln.repo import OVERRIDES, Checkout, kind
 from pkgkiln.srcinfo import Srcinfo
@@ -108,18 +112,105 @@ def nvchecker(files: Sequence[str]) -> tuple[dict[str, str], dict[str, str], str
     return found, {name: "\n".join(lines) for name, lines in errors.items()}, failure
 
 
+# A version a PKGBUILD has besides its pkgver, on a line of its own: a literal one, not $pkgver's
+OTHER_VERSION = re.compile(r"""^(_\w*(?:ver|version))=(["']?)([^"'$\s]*\d[^"'$\s]*)\2$""")
+# What says that such a version isn't one to watch, in the comment above it, and why
+TIED = re.compile(r"^# version: \S")
+
+
+def unwatched(checkout: Checkout, package: str) -> list[str]:
+    """What is wrong with the versions a PKGBUILD has besides its pkgver: one that nothing watches (a
+    section of .nvchecker.toml), says to follow something else (# version:), or sets (pins.toml, a
+    plugin), and a section without its variable. A comment holds for the versions right below it."""
+    folder = checkout.root / package
+    lines = (folder / "PKGBUILD").read_text().splitlines()
+    file = folder / ".nvchecker.toml"
+    try:
+        sections = tomllib.loads(file.read_text()) if file.exists() else {}
+    except tomllib.TOMLDecodeError as error:
+        return [f"{package}/.nvchecker.toml: {error}"]
+    watched = {name.partition(":")[2] for name in sections if ":" in name}
+    pinned = str(pins.settings(checkout).get(folder.name, {}))
+    chosen = {name for plugin in plugins.enabled(checkout) for name in plugin.chosen_versions}
+    found, variables = [], set()
+    for number, line in enumerate(lines):
+        if not (match := OTHER_VERSION.match(line)):
+            continue
+        name = match[1]
+        variables.add(name)
+        above = number - 1
+        while above >= 0 and OTHER_VERSION.match(lines[above]):
+            above -= 1
+        tied = False
+        while above >= 0 and lines[above].startswith("#"):
+            tied = tied or bool(TIED.match(lines[above]))
+            above -= 1
+        if tied and name in watched:
+            found.append(f"{package}/PKGBUILD:{number + 1}: {name} has both a # version: and a section")
+        elif not (tied or name in watched or name in chosen or f"'{name}'" in pinned):
+            found.append(
+                f"{package}/PKGBUILD:{number + 1}: nothing watches {name}: add a section "
+                f'["{Srcinfo.load(folder).pkgbase}:{name}"] to .nvchecker.toml, or what it follows '
+                "as # version: … in the comment above it"
+            )
+    found += [
+        f"{package}/.nvchecker.toml: no {name}=… with a version in the PKGBUILD"
+        for name in sorted(watched - variables)
+    ]
+    return found
+
+
+def run_unwatched(checkout: Checkout, packages: Sequence[str]) -> int:
+    """That something says what each version besides the pkgvers follows, offline (the hook)."""
+    status = 0
+    names = [re.sub(r"/(PKGBUILD|\.nvchecker\.toml)$", "", path) for path in packages]
+    for package in checkout.select(list(dict.fromkeys(names))):
+        if kind(package) == OVERRIDES:
+            continue
+        for finding in unwatched(checkout, package):
+            print(finding, file=sys.stderr)
+            status = 1
+    return status
+
+
+def other_versions(
+    package: Path, pkgbase: str, config: dict[str, Any], found: dict[str, str], errors: dict[str, str]
+) -> list[dict[str, Any]] | str:
+    """The outdated ones of the versions a package's sections watch besides its pkgver, as variable,
+    local_version and upstream_version; or why one couldn't be checked."""
+    outdated = []
+    for name in config:
+        if name == pkgbase:
+            continue
+        variable = name.partition(":")[2]
+        current, upstream = pins.pin_value(package / "PKGBUILD", variable), found.get(name)
+        if name in errors:
+            return f"{variable}: {errors[name]}"
+        if not current or upstream is None:
+            missing = "not in the PKGBUILD" if not current else "not in nvchecker's output"
+            return f"{variable}: {missing}"
+        try:
+            newer = vercmp(upstream, current) > 0
+        except subprocess.CalledProcessError, ValueError:
+            return f"{variable}: failed to compare version {upstream} against {current}"
+        if newer:
+            outdated.append({"variable": variable, "local_version": current, "upstream_version": upstream})
+    return outdated
+
+
 def versions(checkout: Checkout, packages: Sequence[str]) -> list[dict[str, Any]] | str:
     """pkgctl version check --json --verbose of the packages: for each, its pkgbase, status (success,
-    failure), message, out_of_date, local_version (pkgver) and upstream_version; or why nvchecker
-    failed as a whole."""
+    failure), message, out_of_date, local_version (pkgver) and upstream_version, and others, the
+    outdated ones of its other versions (other_versions); or why nvchecker failed as a whole."""
     results: dict[str, dict[str, Any]] = {}
     configs: dict[str, dict[str, Any]] = {}
     files: list[str] = []
     pkgvers: dict[str, str] = {}
+    folders: dict[str, Path] = {}
     for package in packages:
         srcinfo = Srcinfo.load(checkout.root / package)
         pkgbase, pkgver = srcinfo.pkgbase, srcinfo.first("pkgver")
-        pkgvers[pkgbase] = pkgver
+        pkgvers[pkgbase], folders[pkgbase] = pkgver, checkout.root / package
         text = (checkout.root / package / ".nvchecker.toml").read_text()
         try:
             config = tomllib.loads(text)
@@ -152,8 +243,13 @@ def versions(checkout: Checkout, packages: Sequence[str]) -> list[dict[str, Any]
             message = f"failed to compare version {upstream} against {pkgver}"
             results[pkgbase] = failure(pkgbase, message, pkgver, upstream)
             continue
+        others = other_versions(folders[pkgbase], pkgbase, config, found, errors)
+        if isinstance(others, str):
+            results[pkgbase] = failure(pkgbase, others, pkgver, upstream)
+            continue
         results[pkgbase] = {
             "pkgbase": pkgbase,
+            "others": others,
             "status": "success" if newer >= 0 else "warning",
             "message": None if newer >= 0 else "local version is newer than upstream",
             "out_of_date": newer > 0,
@@ -169,6 +265,7 @@ def failure(pkgbase: str, message: str, pkgver: str, upstream: str | None = None
         "status": "failure",
         "message": message,
         "out_of_date": False,
+        "others": [],
         "local_version": pkgver or None,
         "upstream_version": upstream,
     }
@@ -237,6 +334,16 @@ def check(checkout: Checkout, packages: Sequence[str]) -> dict[str, Any]:
             {"package": r["pkgbase"], "current": r["local_version"], "new": r["upstream_version"]}
             for r in results
             if r.get("status") == "success" and r.get("out_of_date")
+        ]
+        + [
+            {
+                "package": r["pkgbase"],
+                "variable": other["variable"],
+                "current": other["local_version"],
+                "new": other["upstream_version"],
+            }
+            for r in results
+            for other in r["others"]
         ],
         "failed": [r["pkgbase"] for r in failed],
         "failures": [
@@ -297,7 +404,7 @@ def schedule_retry(root: Path, packages: list[str], reset: int) -> None:
 
 
 def summary(current: dict[str, Any]) -> list[str]:
-    lines = [f"{u['package']} {u['current']} -> {u['new']}" for u in current["updates"]]
+    lines = [f"{state.update_name(u)} {u['current']} -> {u['new']}" for u in current["updates"]]
     lines += [f"{f['package']}: check failed: {f['message']}" for f in current["failures"]]
     limited = current["rate_limited"]
     if limited["packages"]:
@@ -406,13 +513,13 @@ def run_updates(checkout: Checkout, packages: Sequence[str], write_state: bool, 
     # As pkgctl version check: failures, else outdated packages
     if any(r["status"] == "failure" for r in results):
         return EXIT_FAILURE
-    return EXIT_OUT_OF_DATE if any(r["out_of_date"] for r in results) else 0
+    return EXIT_OUT_OF_DATE if any(r["out_of_date"] or r["others"] for r in results) else 0
 
 
 def report(results: list[dict[str, Any]]) -> list[str]:
     """pkgctl version check's sections, without its colours: failures, outdated packages, summary."""
     failed = [r for r in results if r["status"] == "failure"]
-    outdated = [r for r in results if r["out_of_date"]]
+    outdated = [r for r in results if r["out_of_date"] or r["others"]]
     lines = []
     if failed:
         lines += ["Failure"] + [f"  {r['pkgbase']}: {short(r['message'])}" for r in failed]
@@ -420,6 +527,12 @@ def report(results: list[dict[str, Any]]) -> list[str]:
         lines += ["Out-of-date"] + [
             f"  {r['pkgbase']}: upgrade from version {r['local_version']} to {r['upstream_version']}"
             for r in outdated
+            if r["out_of_date"]
+        ]
+        lines += [
+            f"  {r['pkgbase']}: upgrade {o['variable']} from {o['local_version']} to {o['upstream_version']}"
+            for r in outdated
+            for o in r["others"]
         ]
     current = len(results) - len(failed) - len(outdated)
     counts = [("Up-to-date", current), ("Failure", len(failed)), ("Out-of-date", len(outdated))]

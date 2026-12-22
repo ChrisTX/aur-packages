@@ -34,6 +34,7 @@ from typing import Any
 from gi.repository import Gio, GLib
 
 from pkgkiln import syncdb
+from pkgkiln.state import update_name
 from pkgkiln.status import plural
 from pkgkiln.system import STAGING, summary_file, system_repository
 
@@ -640,15 +641,15 @@ class Tray(Gio.Application):  # type: ignore[misc]
         """Announce the package versions that weren't outdated at the last look, once each."""
         if "updates" not in self.state:
             return
-        current = {f"{u['package']} {u['new']}" for u in self.state["updates"]}
+        current = {f"{update_name(u)} {u['new']}" for u in self.state["updates"]}
         notified = read_json(NOTIFIED_FILE)
         known = set(notified) if isinstance(notified, list) else set()
-        new = [u for u in self.state["updates"] if f"{u['package']} {u['new']}" not in known]
+        new = [u for u in self.state["updates"] if f"{update_name(u)} {u['new']}" not in known]
         if new:
             notification = Gio.Notification.new(
                 "AUR package update" if len(new) == 1 else f"{len(new)} AUR package updates"
             )
-            notification.set_body("\n".join(f"{u['package']} {u['current']} → {u['new']}" for u in new))
+            notification.set_body("\n".join(f"{update_name(u)} {u['current']} → {u['new']}" for u in new))
             notification.set_icon(Gio.ThemedIcon.new(ICON_UPDATES))
             self.send_notification("updates", notification)
         # Only what's outdated now: a version that comes back later is announced again
@@ -679,7 +680,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
     def update(self) -> None:
         updates = self.state.get("updates", [])
         error = self.state.get("error")
-        count = len(updates)
+        count = len({u["package"] for u in updates})
         repository = repository_lines(self.repo, self.prepared)
         if count:
             summary = f"{count} package{'s' if count != 1 else ''} outdated"
@@ -689,7 +690,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             summary = "Not checked yet"
         else:
             summary = "Everything up to date"
-        lines = [f"{u['package']} {u['current']} → {u['new']}" for u in updates]
+        lines = [f"{update_name(u)} {u['current']} → {u['new']}" for u in updates]
         lines += repository if count else repository[1:]
         if error:
             lines.append(f"Check failed: {error}")
@@ -796,7 +797,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
     ) -> None:
         """Rebuild the menu and tell the tray to read it again."""
         items = [MenuItem(summary)]
-        items += [MenuItem(f"{u['package']}  {u['current']} → {u['new']}") for u in updates]
+        items += [MenuItem(f"{update_name(u)}  {u['current']} → {u['new']}") for u in updates]
         items += self.repository_items()
         items += [MenuItem(separator=True)]
         if self.checking:
@@ -969,7 +970,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.update()
 
     def on_copy(self) -> None:
-        packages = [update["package"] for update in self.state.get("updates", [])]
+        packages = list(dict.fromkeys(u["package"] for u in self.state.get("updates", [])))
         self.copy_command(f"./pkgkiln-dev upgrade {shlex.join(packages)}", "the upgrade command")
 
     def copy_command(self, command: str, what: str, source: dict[str, Any] | None = None) -> None:

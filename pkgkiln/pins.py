@@ -319,6 +319,12 @@ def next_pkgrel(pkgrel: str) -> str:
     return "1" if re.fullmatch(r"[0-9]+", pkgrel) else "0.1"
 
 
+def raised_pkgrel(pkgrel: str) -> str:
+    """The pkgrel of a rebuild at the same pkgver: its last part one higher (2 after 1, 1.2 after 1.1)."""
+    start, _, last = pkgrel.rpartition(".")
+    return f"{start}.{int(last) + 1}" if start else str(int(last) + 1)
+
+
 def set_version(pkgbuild: Path, pkgver: str, new: str, pkgrel: str) -> str:
     """Set pkgver and pkgrel in a PKGBUILD, as pkgctl version upgrade does: only on lines that hold them
     as they are (pkgver=1.2, not pkgver=$_ver), and not with a pkgver() function, which sets its own.
@@ -342,7 +348,8 @@ def run_upgrade(checkout: Checkout, packages: Sequence[str]) -> int:
     Which ones are outdated comes from the update check (one nvchecker run, see updates.versions); each
     then gets the new pkgver and pkgrel 1 (or 0.1, next_pkgrel), as pkgctl version upgrade would, and
     its .SRCINFO, its pins moved to the new version's, and its checksums. Fails if a pin couldn't be
-    moved, as the package would build the old sources under the new version.
+    moved, as the package would build the old sources under the new version. The versions it has besides
+    its pkgver that its .nvchecker.toml watches move with it, or on their own with the next pkgrel.
     """
     require(
         "upgrade",
@@ -369,18 +376,25 @@ def run_upgrade(checkout: Checkout, packages: Sequence[str]) -> int:
             failed = True
     # versions reports the packages in their order, one each
     for name, result in zip(checked, results, strict=True):
-        if not result["out_of_date"]:
+        others = result["others"]
+        if not result["out_of_date"] and not others:
             continue
         package = checkout.root / name
         srcinfo = Srcinfo.load(package)
         current, pkgrel = srcinfo.first("pkgver"), srcinfo.first("pkgrel")
-        new, new_pkgrel = result["upstream_version"], next_pkgrel(srcinfo.first("pkgrel"))
+        if result["out_of_date"]:
+            new, new_pkgrel = result["upstream_version"], next_pkgrel(pkgrel)
+        else:
+            new, new_pkgrel = current, raised_pkgrel(pkgrel)
         if problem := set_version(package / "PKGBUILD", current, new, new_pkgrel):
             print(f"{name}: can't upgrade to {new}: {problem}", file=sys.stderr)
             failed = True
             continue
         print(f"{name} {current}-{pkgrel} -> {new}-{new_pkgrel}")
-        if new_pkgrel != "1":
+        for other in others:
+            set_pin(package / "PKGBUILD", other["variable"], other["upstream_version"])
+            print(f"  {other['variable']} {other['local_version']} -> {other['upstream_version']}")
+        if new_pkgrel == "0.1":
             print(f"  pkgrel {new_pkgrel}, below the next release of what it replaces: check its comment")
         # The lookups read the version from .SRCINFO: with the old one there, they'd find the pins of the
         # old version, the ones the PKGBUILD has, and leave them as they are

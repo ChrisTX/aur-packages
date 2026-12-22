@@ -436,6 +436,11 @@ def run_sync(
     if upgrade and settings.dry_run:
         checks = updates.versions(checkout, our_folders(checkout, entries))
         for check in checks if isinstance(checks, list) else []:
+            for other in check.get("others", []):
+                print(
+                    f"upstream: {check['pkgbase']} {other['variable']} "
+                    f"{other['local_version']} -> {other['upstream_version']}"
+                )
             if check["out_of_date"]:
                 print(f"upstream: {check['pkgbase']} {check['local_version']} -> {check['upstream_version']}")
     elif upgrade:

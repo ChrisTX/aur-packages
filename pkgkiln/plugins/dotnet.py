@@ -154,6 +154,9 @@ class Plugin(plugins.Plugin):
 
     name = "dotnet"
 
+    # The .NET a package builds with, a feature band like 10.0
+    chosen_versions = frozenset({"_dotnetsdkver", "_dotnetver"})
+
     def prepare_build(self, checkout: Checkout, build: Build) -> None:
         """The -bin selectors, aliased for the source-built ones, and preinstalled into each chroot
         (makechrootpkg -I) once built.

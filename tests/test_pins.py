@@ -124,7 +124,13 @@ def test_upgrade_moves_the_pins_to_the_new_version(
         updates,
         "versions",
         lambda checkout, packages: [
-            {"pkgbase": "nuget", "status": "success", "out_of_date": True, "upstream_version": "1.1.0"}
+            {
+                "pkgbase": "nuget",
+                "status": "success",
+                "out_of_date": True,
+                "others": [],
+                "upstream_version": "1.1.0",
+            }
         ],
     )
     (checkout.root / "nuget" / "PKGBUILD").write_text(

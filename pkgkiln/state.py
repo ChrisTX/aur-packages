@@ -30,10 +30,18 @@ def write(path: Path, state: object) -> None:
     os.replace(file.name, path)
 
 
+def update_name(update: dict[str, str]) -> str:
+    """What an entry of the outdated packages is about: the package, with the variable of a version it
+    has besides its own (updates.py)."""
+    variable = update.get("variable")
+    return f"{update['package']} {variable}" if variable else update["package"]
+
+
 def forget_pushed(package: str, version: str) -> None:
     """Drop a pushed package from the outdated ones once the version pushed is at least the new one.
 
-    So the tray doesn't list it until the next check. A missing state file (no tray install) stays so.
+    So the tray doesn't list it until the next check; its other versions, which only the check knows,
+    stay until then. A missing state file (no tray install) stays so.
     """
     path = state_file()
     if not path.exists():
@@ -44,12 +52,16 @@ def forget_pushed(package: str, version: str) -> None:
         except json.JSONDecodeError:
             return
         updates = state.get("updates") or []
-        new = next((u.get("new") for u in updates if u.get("package") == package), None)
+
+        def of_package(update: dict[str, str]) -> bool:
+            return update.get("package") == package and not update.get("variable")
+
+        new = next((u.get("new") for u in updates if of_package(u)), None)
         if not new:
             return
         newer = subprocess.run(["vercmp", new, version], capture_output=True, text=True, check=True).stdout
         if int(newer) > 0:
             return
-        state["updates"] = [u for u in updates if u.get("package") != package]
+        state["updates"] = [u for u in updates if not of_package(u)]
         write(path, state)
     print(f"Removed {package} {new} from the update list of the tray")

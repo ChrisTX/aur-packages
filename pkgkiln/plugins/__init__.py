@@ -35,6 +35,9 @@ class Plugin:
     def check_build(self, checkout: Checkout, build: Build, packages: Sequence[str], carch: str) -> None:
         """Refuse a build of packages (folders) for a CARCH that can't work, with build.BuildError."""
 
+    # The variables of a PKGBUILD whose version is a choice, not something to update (updates.py)
+    chosen_versions: frozenset[str] = frozenset()
+
     # Pins (pins.py): each returns the pins it determines, empty where it has nothing to say
 
     def configured_pins(self, package: Path, srcinfo: Srcinfo, setting: dict[str, Any]) -> Pins:
