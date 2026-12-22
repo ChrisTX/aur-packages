@@ -207,3 +207,16 @@ def test_files_everyone_can_read(
     (tmp_path / "system" / "aur").mkdir(parents=True)
     commit.apply(commit.Change("aur", explicit=["new"]), system)
     assert other.stat().st_mode & 0o777 == 0o644
+
+
+def test_an_edit_dropped_lowers_the_version(system: build.SystemRepo, tmp_path: Path) -> None:
+    built = tmp_path / "built"
+    built.mkdir()
+    commit.apply(commit.Change("aur", add=[package_file(built, "tool", "2-1")]), system)
+    older = commit.Change("aur", add=[package_file(built, "tool", "1-1")])
+    # An older build isn't published by accident
+    assert commit.apply(older, system).added == []
+    assert repodb.Database.load(system.db).packages["tool"].version == "2-1"
+    commit.apply(commit.Change("aur", reviewed={"tool": {"commit": "a", "unbuilt": True}}), system)
+    assert commit.apply(older, system).added == ["tool"]
+    assert repodb.Database.load(system.db).packages["tool"].version == "1-1"

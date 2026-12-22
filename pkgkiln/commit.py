@@ -300,7 +300,7 @@ def make_readable(folder: Path) -> None:
 
 def apply(change: Change, system: SystemRepo) -> Result:
     """Apply a change, the privileged part: the files and the database under repo-add's lock, then
-    the state. Not over a newer version (repo-add --prevent-downgrade)."""
+    the state. Not over a newer version (repo-add --prevent-downgrade), but for a changed edit."""
     result = Result()
     if change.migrate:
         migrate(system, Path(change.migrate))
@@ -331,7 +331,9 @@ def apply(change: Change, system: SystemRepo) -> Result:
             for target in copied:
                 package = repodb.from_file(target)
                 old = database.packages.get(package.name)
-                if database.add(package, prevent_downgrade=True):
+                # Older on purpose, where a person dropped or changed an edit that raised the version
+                edited = state.reviewed.get(package.field("BASE") or package.name, {}).get("unbuilt")
+                if database.add(package, prevent_downgrade=not edited):
                     result.added.append(package.name)
                     filename = old.field("FILENAME") if old else ""
                     if filename and filename != target.name:
