@@ -458,6 +458,9 @@ per package, and only about what is new:
 - **With what else is known**: the scanners' findings, a change of maintainers on the AUR, a history
   that doesn't descend from the reviewed commit, a quarantined name: all of them above the diff,
   and the last three make approval require typing the package's name, not a key.
+  Who maintains the package and who submitted it are shown with every review, a first one included.
+  Anyone can adopt an orphaned package and push to it, so a change of maintainers is reported before
+  they push anything, too: by `aur-status` and the tray, against the maintainers of the last review.
 - **Unattended**: without a terminal, `sync` only prepares: it builds what is reviewed at its current
   commit into a staging repository, and reports the rest for the next interactive run (and the
   tray), instead of building it unreviewed; nothing is signed or added (see Preparing and
