@@ -40,6 +40,12 @@ def run(command: list[str], cwd: Path | None = None, env: Mapping[str, str] | No
         raise subprocess.CalledProcessError(code, command)
 
 
+# Updates a chroot's root, without the lock of a pacman that was killed there (Ctrl-C, which
+# systemd-nspawn gets twice, from the terminal and from sudo, and kills on the second; a power cut):
+# none can be running, as systemd-nspawn runs one container at a time in a folder
+UPDATE = "rm -f /var/lib/pacman/db.lck && exec pacman -Syu --noconfirm"
+
+
 def auth() -> list[str]:
     """The command that runs another as root: $AUR_PACMAN_AUTH, else sudo, as for aurutils."""
     return shlex.split(os.environ.get("AUR_PACMAN_AUTH", "")) or ["sudo"]
@@ -104,7 +110,7 @@ class Chroot:
             )  # fmt: skip
         commands.append(
             [*auth(), "arch-nspawn", "-C", str(self.pacman_conf), "-M", str(self.makepkg_conf), str(self.root),
-             *(f"--bind-ro={path}" for path in self.file_binds()), "pacman", "-Syu", "--noconfirm"]
+             *(f"--bind-ro={path}" for path in self.file_binds()), "sh", "-c", UPDATE]
         )  # fmt: skip
         return commands
 

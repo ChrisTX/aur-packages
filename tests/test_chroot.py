@@ -36,7 +36,9 @@ def test_commands(container: chroot.Chroot, tmp_path: Path) -> None:
         str(tmp_path / "x86_64" / "root"),
         "base-devel",
     ]
-    assert update[:2] == ["sudo", "arch-nspawn"] and update[-3:] == ["pacman", "-Syu", "--noconfirm"]
+    # Without the lock an interrupted update left
+    assert update[:2] == ["sudo", "arch-nspawn"]
+    assert update[-3:] == ["sh", "-c", "rm -f /var/lib/pacman/db.lck && exec pacman -Syu --noconfirm"]
     assert f"--bind-ro={tmp_path}/repo" in update
     # A root that's there is only updated
     (tmp_path / "x86_64" / "root").mkdir(parents=True)
