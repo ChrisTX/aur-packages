@@ -5,7 +5,9 @@
 pkgname=devtools
 epoch=1
 pkgver=1.5.3
-pkgrel=1
+# Below Arch Linux's next release, which replaces it: pkgctl version check with a single
+# nvchecker run, and no notice of systemd-nspawn's at each start of a container
+pkgrel=1.1
 pkgdesc='Tools for Arch Linux package maintainers'
 arch=('any')
 license=('GPL-3.0-or-later')
@@ -42,21 +44,40 @@ makedepends=(
 )
 checkdepends=(
   bats
+  # The tests of the patch for pkgctl version check
+  nvchecker
 )
 optdepends=(
   'btrfs-progs: btrfs support'
   'bat: pretty printing for pkgctl search'
   'nvchecker: pkgctl version subcommand'
 )
-source=(https://gitlab.archlinux.org/archlinux/devtools/-/releases/v${pkgver}/downloads/devtools-${pkgver}.tar.gz{,.sig})
+source=(https://gitlab.archlinux.org/archlinux/devtools/-/releases/v${pkgver}/downloads/devtools-${pkgver}.tar.gz{,.sig}
+        pkgctl-version-check-single-nvchecker.patch
+        nspawn-address-families.patch)
 validpgpkeys=(
   'E240B57E2C4630BA768E2F26FC1B547C8D8172C8' # Levente Polyak <anthraxx@archlinux.org>
   'F00B96D15228013FFC9C9D0393B11DAA4C197E3D' # Christian Heusel (gromit packager key) <gromit@archlinux.org>
 )
 sha256sums=('38f59258bbed343cc6fca537d28b33506ea206877830016c61322cc73b7a2d91'
-            'SKIP')
+            'SKIP'
+            '4a93603aab8700f39385b824a97bccfa1d773d20280da86e22e16ff0a9caa759'
+            '9f07ff046875b68399474e7561610fd1cca6739a462a77e285044f5e16331a3d')
 b2sums=('f5d974197a35b17b4dada74e0e4e8132847a30a028e154cb1a6f237dea0b018c77f5b83756fd96790156054542ac577f87d2e973fa152b6b760f2fd89a918850'
-        'SKIP')
+        'SKIP'
+        '1e80e1ec7cf3e391de7e6373b7ad2a6e6434c577d174756d61eedc9959e2e651bbdb57768cbd6b43139685d1b0a9acdb924bc5f0eef37218191addfb2dc08955'
+        '114f9d0994fb4f61224b04fa6dfd286e184667aef1cb3db11fd6f8ab7cd824ad4532d1742a4bb48583c59858f778570b0c07dd67f952548d0bd1bca21ab222f9')
+
+prepare() {
+  cd ${pkgname}-${pkgver}
+  # pkgctl version check: run nvchecker once for all packages, not once for each
+  # upstream: pending https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/354
+  patch -Np1 -i ../pkgctl-version-check-single-nvchecker.patch
+  # arch-nspawn: opt out of systemd-nspawn's future restriction of the socket address families,
+  # which it prints a notice about at each start
+  # upstream: pending https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/357
+  patch -Np1 -i ../nspawn-address-families.patch
+}
 
 build() {
   cd ${pkgname}-${pkgver}
@@ -65,6 +86,10 @@ build() {
 
 check() {
   cd ${pkgname}-${pkgver}
+  # The git-custom test asks a server that doesn't answer over git:// any more, and waits forever
+  local -x GIT_CONFIG_COUNT=1 \
+    GIT_CONFIG_KEY_0=url.https://git.yoctoproject.org/.insteadOf \
+    GIT_CONFIG_VALUE_0=git://git.yoctoproject.org/
   make PREFIX=/usr test
 }
 

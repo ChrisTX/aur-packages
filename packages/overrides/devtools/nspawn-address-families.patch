@@ -1,0 +1,12 @@
+diff --git a/src/arch-nspawn.in b/src/arch-nspawn.in
+index fdafe9c..0f36d15 100644
+--- a/src/arch-nspawn.in
++++ b/src/arch-nspawn.in
+@@ -66,6 +66,7 @@ nspawn_args=(
+ 	--as-pid2
+ 	--console=autopipe
+ 	--timezone=off
++	--restrict-address-families=
+ )
+ 
+ if (( ${#cache_dirs[@]} == 0 )); then

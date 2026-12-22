@@ -188,6 +188,7 @@ Packages built here for our own use, with `pkgkiln build`, and never published t
 
 | Package | Changes | Until |
 | --- | --- | --- |
+| [devtools](packages/overrides/devtools) | `pkgctl version check` with a single nvchecker run for all packages, and no notice of systemd-nspawn about address families at each start of a container | [devtools!354](https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/354) and [devtools!357](https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/357) are released, and Arch Linux has that release |
 | [dracut](packages/overrides/dracut) | systemd-pcrextend.socket in the initrd, which systemd 262's systemd-cryptsetup needs; without it, the system doesn't boot | [dracut#2776](https://github.com/dracut-ng/dracut/pull/2776) (merged) is in a release Arch Linux has |
 | [fwupd](packages/overrides/fwupd) | Swap files on an encrypted btrfs detected as encrypted, which fwupdmgr security reports as unencrypted | [fwupd#11415](https://github.com/fwupd/fwupd/pull/11415) is released, and Arch Linux has that release |
 | [ghidra](packages/overrides/ghidra) | 12.2, and fixes of the no-return analysis that truncates functions in 32-bit GCC binaries | [ghidra#9770](https://github.com/NationalSecurityAgency/ghidra/pull/9770) and [ghidra#10173](https://github.com/NationalSecurityAgency/ghidra/issues/10173) are released, and Arch Linux has 12.2 |

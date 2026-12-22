@@ -1,0 +1,512 @@
+diff --git a/src/lib/version/check.sh b/src/lib/version/check.sh
+index 8bced6b..bb57034 100644
+--- a/src/lib/version/check.sh
++++ b/src/lib/version/check.sh
+@@ -62,6 +62,18 @@ pkgctl_version_check() {
+ 	local output_format=pretty
+ 
+ 	local path status_file path pkgbase upstream_version result
++	local index batch batch_count=0 batch_size=0 nvchecker_dir nvchecker_output
++
++	# state of each pkgbase, indexed like pkgbases: 'no-pkgbuild', 'failure'
++	# (with its message in states_result), 'combined' (with its batch in
++	# states_batch) or 'single'
++	local states=()
++	local states_result=()
++	local states_batch=()
++	local states_pkgbase=()
++	local states_pkgver=()
++	# number of batches each pkgbase was added to
++	local -A pkgbase_batches=()
+ 
+ 	local json_data=()
+ 	local up_to_date=()
+@@ -132,7 +144,71 @@ pkgctl_version_check() {
+ 		term_spinner_start "${status_dir}"
+ 	fi
+ 
+-	for path in "${pkgbases[@]}"; do
++	# collect the nvchecker configs of all pkgbases, to run nvchecker only once
++	# for all of them instead of once per pkgbase
++	nvchecker_dir=$(mktemp --tmpdir="${WORKDIR}" --directory pkgctl-version-check-nvchecker.XXXXXXXXXX)
++	for index in "${!pkgbases[@]}"; do
++		path=${pkgbases[index]}
++		# skip paths that are not directories
++		if [[ ! -d "${path}" ]]; then
++			continue
++		fi
++		pushd "${path}" >/dev/null
++
++		if [[ ! -f "PKGBUILD" ]]; then
++			states[index]=no-pkgbuild
++			popd >/dev/null
++			continue
++		fi
++
++		# reset common PKGBUILD variables
++		unset pkgbase pkgname arch source pkgver pkgrel validpgpkeys
++		# shellcheck source=contrib/makepkg/PKGBUILD.proto
++		. ./PKGBUILD
++		pkgbase=${pkgbase:-$pkgname}
++		states_pkgbase[index]=${pkgbase}
++		states_pkgver[index]=${pkgver}
++
++		if ! result=$(nvchecker_check_config .nvchecker.toml); then
++			states[index]=failure
++			states_result[index]=${result}
++		elif nvchecker_config_can_combine .nvchecker.toml; then
++			# the configs only have sections of their own pkgbase, so they
++			# can't clash, unless a pkgbase is given more than once: add each
++			# one to a batch that doesn't have it yet
++			batch=${pkgbase_batches[${pkgbase}]:-0}
++			pkgbase_batches[${pkgbase}]=$(( batch + 1 ))
++			if (( batch + 1 > batch_count )); then
++				batch_count=$(( batch + 1 ))
++			fi
++			# separate the configs, also those without a trailing newline
++			cat .nvchecker.toml >> "${nvchecker_dir}/batch-${batch}.toml"
++			printf '\n' >> "${nvchecker_dir}/batch-${batch}.toml"
++			states[index]=combined
++			states_batch[index]=${batch}
++			(( ++batch_size ))
++		else
++			states[index]=single
++		fi
++
++		popd >/dev/null
++	done
++
++	if [[ ${output_format} == pretty ]] && (( batch_size > 0 )); then
++		pkgctl_version_check_spinner_nvchecker "${status_dir}" "${batch_size}"
++	fi
++
++	# run nvchecker once per batch, usually only one; if it fails as a whole,
++	# e.g. for an unknown source in one of the configs, the pkgbases of the
++	# batch are checked one by one below
++	for (( batch = 0; batch < batch_count; batch++ )); do
++		if ! nvchecker_run "${nvchecker_dir}/batch-${batch}.toml" > "${nvchecker_dir}/batch-${batch}.json"; then
++			rm "${nvchecker_dir}/batch-${batch}.json"
++		fi
++	done
++
++	for index in "${!pkgbases[@]}"; do
++		path=${pkgbases[index]}
+ 		# skip paths that are not directories
+ 		if [[ ! -d "${path}" ]]; then
+ 			continue
+@@ -151,7 +227,7 @@ pkgctl_version_check() {
+ 				"${#pkgbases[@]}"
+ 		fi
+ 
+-		if [[ ! -f "PKGBUILD" ]]; then
++		if [[ ${states[index]} == no-pkgbuild ]]; then
+ 			result="no PKGBUILD found"
+ 			pkgbase=$(basename "${path}")
+ 			json_data+=("$(build_json_package_version_entry "${pkgbase}" failure "${result}" false null null)")
+@@ -160,13 +236,24 @@ pkgctl_version_check() {
+ 			continue
+ 		fi
+ 
+-		# reset common PKGBUILD variables
+-		unset pkgbase pkgname arch source pkgver pkgrel validpgpkeys
+-		# shellcheck source=contrib/makepkg/PKGBUILD.proto
+-		. ./PKGBUILD
+-		pkgbase=${pkgbase:-$pkgname}
++		pkgbase=${states_pkgbase[index]}
++		pkgver=${states_pkgver[index]}
++
++		if [[ ${states[index]} == failure ]]; then
++			result=${states_result[index]}
++			json_data+=("$(build_json_package_version_entry "${pkgbase}" failure "${result}" false "${pkgver}" null)")
++			failure+=("${BOLD}${pkgbase}${ALL_OFF}: ${result}")
++			popd >/dev/null
++			continue
++		fi
++
++		# use the results of the combined nvchecker run, unless it failed
++		nvchecker_output=
++		if [[ ${states[index]} == combined ]] && [[ -f ${nvchecker_dir}/batch-${states_batch[index]}.json ]]; then
++			nvchecker_output=${nvchecker_dir}/batch-${states_batch[index]}.json
++		fi
+ 
+-		if ! result=$(get_upstream_version); then
++		if ! result=$(get_upstream_version "${nvchecker_output}"); then
+ 			json_data+=("$(build_json_package_version_entry "${pkgbase}" failure "${result}" false "${pkgver}" null)")
+ 			failure+=("${BOLD}${pkgbase}${ALL_OFF}: ${result}")
+ 			popd >/dev/null
+@@ -275,28 +362,27 @@ build_json_package_version_entry() {
+ }
+ 
+ get_upstream_version() {
++	# optional output of an nvchecker run over the configs of several pkgbases
++	local nvchecker_output=${1:-}
+ 	local config=.nvchecker.toml
+ 	local output errors upstream_version
+ 	local output
+-	local opts=()
+-	local keyfile="${XDG_CONFIG_HOME:-${HOME}/.config}/nvchecker/keyfile.toml"
+ 
+-	# check nvchecker config file
+-	if ! errors=$(nvchecker_check_config "${config}"); then
+-		printf "%s" "${errors}"
+-		return 1
+-	fi
+-
+-	# populate keyfile to nvchecker opts
+-	if [[ -f ${keyfile} ]]; then
+-		opts+=(--keyfile "${keyfile}")
+-	fi
++	if [[ -n ${nvchecker_output} ]]; then
++		# select the results of the pkgbase's entries, the config was checked
++		# before it was added to the combined run
++		output=$(nvchecker_select_pkgbase "${pkgbase}" < "${nvchecker_output}")
++	else
++		# check nvchecker config file
++		if ! errors=$(nvchecker_check_config "${config}"); then
++			printf "%s" "${errors}"
++			return 1
++		fi
+ 
+-	if ! output=$(GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+-			nvchecker --file "${config}" --logger json "${opts[@]}" 2>&1 | \
+-			jq --raw-output 'select((.level != "debug") and (.event != "ignoring invalid version"))'); then
+-		printf "failed to run nvchecker: %s" "${output}"
+-		return 1
++		if ! output=$(nvchecker_run "${config}"); then
++			printf "%s" "${output}"
++			return 1
++		fi
+ 	fi
+ 
+ 	if ! errors=$(nvchecker_check_error "${output}"); then
+@@ -324,6 +410,53 @@ get_upstream_version() {
+ 	return 0
+ }
+ 
++nvchecker_run() {
++	local config=$1
++	local output
++	local opts=()
++	local keyfile="${XDG_CONFIG_HOME:-${HOME}/.config}/nvchecker/keyfile.toml"
++
++	# populate keyfile to nvchecker opts
++	if [[ -f ${keyfile} ]]; then
++		opts+=(--keyfile "${keyfile}")
++	fi
++
++	if ! output=$(GIT_TERMINAL_PROMPT=0 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
++			nvchecker --file "${config}" --logger json "${opts[@]}" 2>&1 | \
++			jq --raw-output 'select((.level != "debug") and (.event != "ignoring invalid version"))'); then
++		printf "failed to run nvchecker: %s" "${output}"
++		return 1
++	fi
++
++	printf "%s" "${output}"
++}
++
++nvchecker_select_pkgbase() {
++	local pkgbase=$1
++
++	# the results of the pkgbase's entries ('pkgbase' and 'pkgbase:stage') and
++	# those of no entry, which concern the run as a whole
++	jq --arg pkgbase "${pkgbase}" \
++		'select((.name == null) or (.name == $pkgbase) or (.name | startswith($pkgbase + ":")))'
++}
++
++nvchecker_config_can_combine() {
++	local config=$1
++	local line
++
++	# check that the first key or table of the config is a table, so that no
++	# key of it is at the top level, which would end up in the table of the
++	# config before it when combined with others
++	while IFS= read -r line || [[ -n ${line} ]]; do
++		if [[ ${line} =~ ^[[:space:]]*(#.*)?$ ]]; then
++			continue
++		fi
++		[[ ${line} =~ ^[[:space:]]*\[ ]]
++		return
++	done < "${config}"
++	return 1
++}
++
+ nvchecker_check_config() {
+ 	local config=$1
+ 
+@@ -429,3 +562,24 @@ pkgctl_version_check_spinner() {
+ 	# swap the status file
+ 	mv "${tmp_file}" "${status_file}"
+ }
++
++pkgctl_version_check_spinner_nvchecker() {
++	local status_dir=$1
++	local total=$2
++
++	local tmp_file="${status_dir}/tmp"
++	local status_file="${status_dir}/status"
++	local noun=packages
++
++	if (( total == 1 )); then
++		noun=package
++	fi
++
++	# print the status of the nvchecker run
++	printf "📡 Querying upstream: %s %%spinner%%" \
++		"${BOLD}${total} ${noun}${ALL_OFF}" \
++		> "${tmp_file}"
++
++	# swap the status file
++	mv "${tmp_file}" "${status_file}"
++}
+diff --git a/test/case/version-check.bats b/test/case/version-check.bats
+new file mode 100644
+index 0000000..0eab078
+--- /dev/null
++++ b/test/case/version-check.bats
+@@ -0,0 +1,246 @@
++bats_require_minimum_version 1.5.0
++
++export _DEVTOOLS_LIBRARY_DIR="${PWD}/src"
++
++setup() {
++	# the terminal spinner of the pretty output needs a terminal type
++	export TERM=xterm
++	export XDG_CONFIG_HOME="${BATS_TEST_TMPDIR}/config"
++	mkdir -p "${BATS_TEST_TMPDIR}/workdir" "${XDG_CONFIG_HOME}"
++
++	# count the nvchecker runs
++	mkdir -p "${BATS_TEST_TMPDIR}/bin"
++	cat > "${BATS_TEST_TMPDIR}/bin/nvchecker" <<- _EOF_
++		#!/bin/bash
++		printf '%s\n' "\$*" >> "${BATS_TEST_TMPDIR}/nvchecker-runs"
++		exec "$(command -v nvchecker)" "\$@"
++	_EOF_
++	chmod +x "${BATS_TEST_TMPDIR}/bin/nvchecker"
++	export PATH="${BATS_TEST_TMPDIR}/bin:${PATH}"
++}
++
++_pkgctl_version_check() {
++	source "${_DEVTOOLS_LIBRARY_DIR}"/lib/version/check.sh
++	# common.sh unsets WORKDIR
++	WORKDIR="${BATS_TEST_TMPDIR}/workdir"
++	pkgctl_version_check "$@"
++}
++
++# create a package directory with a PKGBUILD and the .nvchecker.toml of stdin
++create_package() {
++	local path="${BATS_TEST_TMPDIR}/$1"
++	local pkgbase=$2
++	local pkgver=$3
++
++	mkdir -p "${path}"
++	printf 'pkgname=%s\npkgver=%s\npkgrel=1\n' "${pkgbase}" "${pkgver}" > "${path}/PKGBUILD"
++	cat > "${path}/.nvchecker.toml"
++}
++
++nvchecker_runs() {
++	if [[ -f ${BATS_TEST_TMPDIR}/nvchecker-runs ]]; then
++		wc -l < "${BATS_TEST_TMPDIR}/nvchecker-runs"
++	else
++		echo 0
++	fi
++}
++
++# the JSON entry of a pkgbase, compact
++json_entry() {
++	jq --compact-output --arg pkgbase "$1" '.[] | select(.pkgbase == $pkgbase)' <<< "${output}"
++}
++
++@test "single nvchecker run" {
++	create_package up-to-date up-to-date 1.0 <<- _EOF_
++		[up-to-date]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	create_package out-of-date out-of-date 1.0 <<- _EOF_
++		[out-of-date]
++		source = "manual"
++		manual = "2.0"
++	_EOF_
++	create_package newer newer 3.0 <<- _EOF_
++		[newer]
++		source = "manual"
++		manual = "2.0"
++	_EOF_
++	create_package meta meta 1 <<- _EOF_
++		[meta]
++		source = "manual"
++	_EOF_
++	create_package combiner combiner 1.0 <<- _EOF_
++		[combiner]
++		source = "combiner"
++		from = ["combiner:major", "combiner:minor"]
++		format = "\$1.\$2"
++
++		["combiner:major"]
++		source = "manual"
++		manual = "1"
++
++		["combiner:minor"]
++		source = "manual"
++		manual = "1"
++	_EOF_
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -0 _pkgctl_version_check --json --verbose up-to-date out-of-date newer meta combiner
++	(( $(nvchecker_runs) == 1 ))
++	[[ $(json_entry up-to-date) == '{"pkgbase":"up-to-date","status":"success","message":null,"local_version":"1.0","upstream_version":"1.0","out_of_date":false}' ]]
++	[[ $(json_entry out-of-date) == '{"pkgbase":"out-of-date","status":"success","message":null,"local_version":"1.0","upstream_version":"2.0","out_of_date":true}' ]]
++	[[ $(json_entry newer) == '{"pkgbase":"newer","status":"warning","message":"local version is newer than upstream","local_version":"3.0","upstream_version":"2.0","out_of_date":false}' ]]
++	[[ $(json_entry meta) == '{"pkgbase":"meta","status":"success","message":null,"local_version":"1","upstream_version":"1","out_of_date":false}' ]]
++	[[ $(json_entry combiner) == '{"pkgbase":"combiner","status":"success","message":null,"local_version":"1.0","upstream_version":"1.1","out_of_date":true}' ]]
++	# the results keep the order of the arguments
++	[[ $(jq --raw-output '.[].pkgbase' <<< "${output}" | paste -sd ' ') == 'up-to-date out-of-date newer meta combiner' ]]
++}
++
++@test "exit status and failures of a single run" {
++	create_package up-to-date up-to-date 1.0 <<- _EOF_
++		[up-to-date]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	create_package out-of-date out-of-date 1.0 <<- _EOF_
++		[out-of-date]
++		source = "manual"
++		manual = "2.0"
++	_EOF_
++	create_package no-source no-source 1.0 <<- _EOF_
++		[no-source]
++		url = "https://example.org"
++	_EOF_
++	create_package cmd cmd 1.0 <<- _EOF_
++		[cmd]
++		source = "cmd"
++		cmd = "true"
++	_EOF_
++	create_package other-section other-section 1.0 <<- _EOF_
++		[other-section]
++		source = "manual"
++		manual = "1.0"
++
++		[up-to-date]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	mkdir "${BATS_TEST_TMPDIR}/no-pkgbuild"
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -0 _pkgctl_version_check --json up-to-date out-of-date no-source cmd other-section no-pkgbuild
++	(( $(nvchecker_runs) == 1 ))
++	[[ $(json_entry no-source) == '{"pkgbase":"no-source","status":"failure","message":"no-result: GetVersionError('"'"'no source specified'"'"')","local_version":"1.0","upstream_version":null,"out_of_date":false}' ]]
++	[[ $(json_entry cmd) == '{"pkgbase":"cmd","status":"failure","message":"using the '"'"'cmd'"'"' source in .nvchecker.toml is disallowed","local_version":"1.0","upstream_version":null,"out_of_date":false}' ]]
++	[[ $(json_entry other-section) == '{"pkgbase":"other-section","status":"failure","message":"non-pkgbase section not supported in .nvchecker.toml: [up-to-date]","local_version":"1.0","upstream_version":null,"out_of_date":false}' ]]
++	[[ $(json_entry no-pkgbuild) == '{"pkgbase":"no-pkgbuild","status":"failure","message":"no PKGBUILD found","local_version":null,"upstream_version":null,"out_of_date":false}' ]]
++	# without --verbose only the out-of-date and failed ones
++	[[ -z $(json_entry up-to-date) ]]
++	[[ -n $(json_entry out-of-date) ]]
++
++	run -3 _pkgctl_version_check up-to-date no-source
++	run -2 _pkgctl_version_check up-to-date no-source out-of-date
++	run -0 _pkgctl_version_check up-to-date
++}
++
++@test "configs without trailing newline" {
++	printf '[first]\nsource = "manual"\nmanual = "1.0"' | create_package first first 1.0
++	printf '[second]\nsource = "manual"\nmanual = "2.0"' | create_package second second 1.0
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -0 _pkgctl_version_check --json --verbose first second
++	(( $(nvchecker_runs) == 1 ))
++	[[ $(json_entry first) == '{"pkgbase":"first","status":"success","message":null,"local_version":"1.0","upstream_version":"1.0","out_of_date":false}' ]]
++	[[ $(json_entry second) == '{"pkgbase":"second","status":"success","message":null,"local_version":"1.0","upstream_version":"2.0","out_of_date":true}' ]]
++}
++
++@test "config with top-level keys is checked on its own" {
++	create_package first first 1.0 <<- _EOF_
++		[first]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	create_package top-level top-level 1.0 <<- _EOF_
++		# a key before the first table
++		key = "value"
++
++		[top-level]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -0 --separate-stderr _pkgctl_version_check --json --verbose first top-level
++	# one run for first, one for top-level on its own, which fails
++	(( $(nvchecker_runs) == 2 ))
++	[[ $(json_entry first) == '{"pkgbase":"first","status":"success","message":null,"local_version":"1.0","upstream_version":"1.0","out_of_date":false}' ]]
++	[[ $(json_entry top-level | jq --raw-output .status) == failure ]]
++	[[ $(json_entry top-level | jq --raw-output .message) == "failed to run nvchecker: "* ]]
++}
++
++@test "failing combined run falls back to single runs" {
++	create_package first first 1.0 <<- _EOF_
++		[first]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	create_package unknown-source unknown-source 1.0 <<- _EOF_
++		[unknown-source]
++		source = "unknown-source"
++	_EOF_
++	create_package second second 1.0 <<- _EOF_
++		[second]
++		source = "manual"
++		manual = "2.0"
++	_EOF_
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -0 --separate-stderr _pkgctl_version_check --json --verbose first unknown-source second
++	# the combined run, then one for each package
++	(( $(nvchecker_runs) == 4 ))
++	[[ $(json_entry first) == '{"pkgbase":"first","status":"success","message":null,"local_version":"1.0","upstream_version":"1.0","out_of_date":false}' ]]
++	[[ $(json_entry second) == '{"pkgbase":"second","status":"success","message":null,"local_version":"1.0","upstream_version":"2.0","out_of_date":true}' ]]
++	[[ $(json_entry unknown-source | jq --raw-output .status) == failure ]]
++	[[ $(json_entry unknown-source | jq --raw-output .message) == "failed to run nvchecker: "* ]]
++}
++
++@test "pkgbase given more than once" {
++	create_package first first 1.0 <<- _EOF_
++		[first]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	create_package other-first first 1.0 <<- _EOF_
++		[first]
++		source = "manual"
++		manual = "2.0"
++	_EOF_
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -0 _pkgctl_version_check --json --verbose first other-first first
++	# one run per batch: the pkgbase is in each batch once
++	(( $(nvchecker_runs) == 3 ))
++	[[ $(jq --compact-output '[.[].upstream_version]' <<< "${output}") == '["1.0","2.0","1.0"]' ]]
++}
++
++@test "pretty output" {
++	create_package up-to-date up-to-date 1.0 <<- _EOF_
++		[up-to-date]
++		source = "manual"
++		manual = "1.0"
++	_EOF_
++	create_package out-of-date out-of-date 1.0 <<- _EOF_
++		[out-of-date]
++		source = "manual"
++		manual = "2.0"
++	_EOF_
++
++	cd "${BATS_TEST_TMPDIR}"
++	run -2 _pkgctl_version_check --verbose up-to-date out-of-date
++	(( $(nvchecker_runs) == 1 ))
++	[[ ${output} == *"up-to-date"*"current version"*"1.0"*"is latest"* ]]
++	[[ ${output} == *"out-of-date"*"upgrade from version"*"1.0"*"to"*"2.0"* ]]
++	[[ ${output} == *"Up-to-date: "*"1"* ]]
++	[[ ${output} == *"Out-of-date: "*"1"* ]]
++}
