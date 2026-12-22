@@ -435,12 +435,20 @@ per package, and only about what is new:
 - **First, all of them**: `sync` fetches every package of the run, then reviews them one after the
   other, and only then builds. Nothing is built while a review is still open, and a package turned
   down is left out of the run with what depends on it, which the plan says before building.
-- **A question, not a pager**: for each package, a key each: `a` approve, `s` skip, `c` commits,
-  `d` diff, `f` files, `e` edit, `q` quit. *Approve* records the commit as reviewed; *skip* leaves the package (and what
+- **A view, then a question**: the package's files in a list, the one selected next to it,
+  highlighted (fzf, bat and delta; a pager without fzf). Control and invisible characters are written
+  out first, so no file can hide a line with colours or reorder it. Then a key each: `a` approve, `s`
+  skip, `c` commits, `d` diff, `f` files, `e` a shell, `r` drop the edit, `q` quit. *Approve* records the commit as reviewed; *skip* leaves the package (and what
   depends on it) out of this run, without recording anything, so the next run asks again; *quit*
   ends the run before building anything.
 - **Only what is new**: the changes since the reviewed commit, nothing else. A package reviewed
   at its current commit isn't shown at all; one never reviewed shows its files in full, once.
+- **Edits**: a file opens in the person's editor from the view, in their own copy, as the clones may
+  be the build user's. An approval then updates what the edit made stale, `.SRCINFO` and, if the
+  sources changed, the checksums, and shows the whole edit again before it counts. Both run the
+  PKGBUILD's code, so only once it's approved, and as the build user. The edit is recorded with the
+  approval as a patch on the AUR's commit, so an unattended rebuild has it too; a newer commit's
+  review starts with it if it still applies, and says so if it doesn't.
 - **By commit, if wanted**: `c` goes through the commits since the reviewed one, oldest
   first, each with its message, author and diff (`git log -p --reverse reviewed..new`, one at a time),
   and can approve up to one of them: the next run then starts after it. The default view is the
@@ -453,8 +461,9 @@ per package, and only about what is new:
   tray), instead of building it unreviewed; nothing is signed or added (see Preparing and
   publishing). `--no-review` exists, for a run a person vouches for on a terminal, and is never what
   a timer uses.
-- **Recorded as given**: an approval is written to the repository's state right away, with who gave
-  it, as it approves the AUR's commit, whether that builds or not; a failed build doesn't ask again.
+- **Recorded however the review ends**: the approvals are written to the repository's state after the
+  last question, also after *quit*, Ctrl-C, an error or a lost connection, with who gave them, as
+  they approve the AUR's commits, whether those build or not; a failed build doesn't ask again.
 - Local registries aren't reviewed here: their changes come in through git, which the maintainer
   reviews as commits. A registry of someone else's (a collaborator's) can opt in, per registry.
 
