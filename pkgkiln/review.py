@@ -1,31 +1,46 @@
 """The review of AUR packages before they're built: a decision per package, about what is new only
 (docs/design/library.md, step 5).
 
-For each package of a run whose fetched commit isn't the one reviewed: a question, not a pager (a
-approve, s skip, c commits, d diff, f files, e a shell, q quit); its changes since the reviewed commit
-only, or its files in full when it was never reviewed; commit by commit if wanted, approving up to
-one of them. A change of maintainers on the AUR, or a history that doesn't descend from the reviewed
+For each package of a run whose fetched commit isn't the one reviewed: its files in a view (view.py),
+the changed ones since the reviewed commit, or all in full when it was never reviewed, which can be
+edited there, then a question (a approve, s skip, c commits, d diff, f files, e a shell, q quit);
+commit by commit if wanted, approving up to one of them. An edit is approved after its .SRCINFO and
+checksums are updated, and kept as a patch with the approval (workcopy.py). A change of maintainers on the AUR, or a history that doesn't descend from the reviewed
 commit, is shown first and makes approval need the package's name typed, not a key. All packages are
 reviewed before anything is built; without a terminal nothing is approved.
 """
 
-import hashlib
 import os
 import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import system
+from pkgkiln import system, view
+from pkgkiln.reveal import reveal
+from pkgkiln.workcopy import WorkCopy
 
 Ask = Callable[[str], str]
 Show = Callable[[str], None]
-Record = Callable[[dict[str, str]], None]
+Browse = Callable[[WorkCopy, str, bool], None]
+Regenerate = Callable[[WorkCopy], None]
+
+
+@dataclass(frozen=True)
+class Approval:
+    """What was approved: a commit, and the person's edit of it as a patch."""
+
+    commit: str
+    patch: str = ""
+
+
+Record = Callable[[dict[str, Approval]], None]
 
 
 @dataclass
@@ -39,6 +54,8 @@ class Pending:
     maintainers: list[str] = field(default_factory=list)
     reviewed_maintainers: list[str] | None = None
     descends: bool = True
+    # The edit the reviewed commit was approved with
+    patch: str = ""
 
     @property
     def warnings(self) -> list[str]:
@@ -61,12 +78,8 @@ class Pending:
 def git(clone: Path, *arguments: str) -> str:
     """git in a clone, also one of the build user's, which the review only reads. What isn't UTF-8 (a
     Latin-1 patch) is escaped, so that it's shown rather than left out."""
-    return git_bytes(clone, *arguments).decode("utf-8", "backslashreplace")
-
-
-def git_bytes(clone: Path, *arguments: str) -> bytes:
-    """git's output as it is, for files that needn't be text."""
-    return subprocess.run(system.git(clone, *arguments), capture_output=True, check=True).stdout
+    output = subprocess.run(system.git(clone, *arguments), capture_output=True, check=True).stdout
+    return output.decode("utf-8", "backslashreplace")
 
 
 def fetched_head(clone: Path) -> str:
@@ -107,37 +120,8 @@ def pending(
         list(maintainers),
         list(reviewed["maintainers"]) if reviewed and "maintainers" in reviewed else None,
         descends,
+        reviewed.get("patch", "") if reviewed else "",
     )
-
-
-def changes(item: Pending) -> str:
-    """The combined diff since the reviewed commit, or the files in full when there is none to diff
-    against (never reviewed, or a history that doesn't descend from it)."""
-    if item.reviewed and item.descends:
-        return git(item.clone, "diff", "--stat", "--patch", item.reviewed, item.head)
-    return files(item)
-
-
-def files(item: Pending) -> str:
-    """The files of the commit to review, in full."""
-    names = git_bytes(item.clone, "ls-tree", "-r", "-z", "--name-only", item.head).split(b"\0")
-    return "".join(
-        f"==> {name.decode('utf-8', 'backslashreplace')} <==\n"
-        f"{readable(git_bytes(item.clone, 'show', f'{item.head}:{os.fsdecode(name)}'))}\n"
-        for name in names
-        if name
-    )
-
-
-def readable(content: bytes) -> str:
-    """A file's content to read: a binary one (with a NUL byte, as git tells them) is only named as
-    such, never left out silently; other bytes that aren't UTF-8 are escaped."""
-    if b"\0" in content:
-        checksum = hashlib.sha256(content).hexdigest()
-        return (
-            f"(binary, not shown: {len(content)} bytes, sha256 {checksum}; e opens a shell to look at it)\n"
-        )
-    return content.decode("utf-8", "backslashreplace")
 
 
 def commits(item: Pending) -> list[str]:
@@ -146,25 +130,10 @@ def commits(item: Pending) -> list[str]:
     return git(item.clone, "rev-list", "--reverse", span).split()
 
 
-def pager(text: str) -> None:
-    """Show text in $PAGER (less) on a terminal, else print it."""
-    if not sys.stdout.isatty():
-        print(text)
-        return
-    command = os.environ.get("PAGER") or "less -R"
-    subprocess.run(command, shell=True, input=text, text=True, check=False)
-
-
-def shell(item: Pending) -> None:
-    """A shell in the files of the commit to review, a copy removed afterwards: extracted, as the
-    clone may be the build user's, which the review only reads."""
-    with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
-        archive = subprocess.run(
-            system.git(item.clone, "archive", item.head), capture_output=True, check=True
-        ).stdout
-        subprocess.run(["tar", "-x", "-C", folder], input=archive, check=True)
-        print(f"A shell in {item.base} at {item.head[:12]}; exit to return to the review", file=sys.stderr)
-        subprocess.run([os.environ.get("SHELL") or "/bin/sh"], cwd=folder, check=False)
+def shell(copy: WorkCopy) -> None:
+    """A shell in the files of the commit to review; what it changes is an edit, as in the view."""
+    print(f"A shell in {copy.files}; what you change there is your edit, exit returns", file=sys.stderr)
+    subprocess.run([os.environ.get("SHELL") or "/bin/sh"], cwd=copy.files, check=False)
 
 
 def confirm(item: Pending, ask: Ask) -> bool:
@@ -178,7 +147,7 @@ def by_commit(item: Pending, ask: Ask, show: Show) -> str | None:
     """Go through the commits oldest first; the commit approved up to, None if none."""
     listed = commits(item)
     for index, commit in enumerate(listed, 1):
-        show(git(item.clone, "show", "--stat", "--patch", "--format=fuller", commit))
+        show(reveal(git(item.clone, "show", "--stat", "--patch", "--no-color", "--format=fuller", commit)))
         answer = ask(
             f"{item.base}: commit {index}/{len(listed)} {commit[:12]}: n next, a approve up to here, s stop? "
         )
@@ -189,65 +158,109 @@ def by_commit(item: Pending, ask: Ask, show: Show) -> str | None:
     return None
 
 
+def approve_edited(item: Pending, copy: WorkCopy, ask: Ask, show: Show, regenerate: Regenerate) -> str | None:
+    """Approve a package with the person's edit: update what the edit makes stale, show all that
+    differs from the AUR's commit then, and ask again; the edit as a patch, None if not approved."""
+    print(f":: Updating {item.base}'s .SRCINFO, and its checksums if the sources changed…", file=sys.stderr)
+    try:
+        regenerate(copy)
+    except (OSError, RuntimeError, KeyError, tarfile.TarError, subprocess.CalledProcessError) as error:
+        print(f"Couldn't update them, so {item.base} isn't approved: {error}", file=sys.stderr)
+        return None
+    show(copy.diff(copy.head))
+    answer = ask(f"{item.base}: approve it with this edit, y yes, n back to the question? ")
+    return copy.patch() if answer.strip() == "y" else None
+
+
 def review(
     items: Sequence[Pending],
     ask: Ask = input,
-    show: Show = pager,
-    open_shell: Callable[[Pending], None] = shell,
+    show: Show = view.show_diff,
+    browse: Browse = view.browse,
+    open_shell: Callable[[WorkCopy], None] = shell,
+    regenerate: Regenerate = lambda copy: copy.regenerate(build_user=False),
     record: Record = lambda approved: None,
-) -> tuple[dict[str, str], bool]:
-    """Review packages, one after the other: the commit approved for each, by pkgbase (those skipped
+) -> tuple[dict[str, Approval], bool]:
+    """Review packages, one after the other: what was approved for each, by pkgbase (those skipped
     are left out), and whether the run was quit. record gets what was approved however the review
     ends, also by q, Ctrl-C, an error or a terminal that's gone (SIGHUP, a lost SSH connection)."""
-    approved: dict[str, str] = {}
+    approved: dict[str, Approval] = {}
     before = signal.signal(signal.SIGHUP, lambda number, frame: sys.exit(128 + number))
     try:
-        return approved, ask_each(items, approved, ask, show, open_shell)
+        for index, item in enumerate(items, 1):
+            state = (
+                f"since {item.reviewed[:12]}"
+                if item.reviewed and item.descends
+                else "in full, never reviewed"
+            )
+            title = f"[{index}/{len(items)}] {item.base}: {item.head[:12]}, {state}"
+            print(f"\n{title}", file=sys.stderr)
+            with tempfile.TemporaryDirectory(prefix=f"pkgkiln-review-{item.base}-") as folder:
+                copy = WorkCopy(Path(folder), item.clone, item.head, item.reviewed if item.descends else None)
+                approval, quit = decide(item, copy, title, ask, show, browse, open_shell, regenerate)
+            if quit:
+                return approved, True
+            if approval:
+                approved[item.base] = approval
+        return approved, False
     finally:
         signal.signal(signal.SIGHUP, before)
         if approved:
             record(approved)
 
 
-def ask_each(
-    items: Sequence[Pending],
-    approved: dict[str, str],
+def decide(
+    item: Pending,
+    copy: WorkCopy,
+    title: str,
     ask: Ask,
     show: Show,
-    open_shell: Callable[[Pending], None],
-) -> bool:
-    """The question for each package, adding what's approved to approved; whether the run was quit."""
-    for index, item in enumerate(items, 1):
-        state = (
-            f"since {item.reviewed[:12]}" if item.reviewed and item.descends else "in full, never reviewed"
-        )
-        print(f"\n[{index}/{len(items)}] {item.base}: {item.head[:12]}, {state}", file=sys.stderr)
-        for warning in item.warnings:
-            print(f"  warning: {warning}", file=sys.stderr)
-        show(changes(item))
-        while True:
-            answer = ask(
-                f"{item.base}: a approve, s skip, c commits, d diff, f files, e shell, q quit? "
-            ).strip()
-            if answer == "a":
-                if confirm(item, ask):
-                    approved[item.base] = item.head
-                    break
-            elif answer == "s":
-                break
-            elif answer == "c":
-                if commit := by_commit(item, ask, show):
-                    approved[item.base] = commit
-                    break
-            elif answer == "d":
-                show(changes(item))
-            elif answer == "f":
-                show(files(item))
-            elif answer == "e":
-                open_shell(item)
-            elif answer == "q":
-                return True
-    return False
+    browse: Browse,
+    open_shell: Callable[[WorkCopy], None],
+    regenerate: Regenerate,
+) -> tuple[Approval | None, bool]:
+    """The question for one package: what was approved, None if skipped, and whether to quit."""
+    for warning in item.warnings:
+        print(f"  warning: {warning}", file=sys.stderr)
+    if item.patch:
+        if copy.apply(item.patch):
+            print("  Your edit of the reviewed commit is applied again; r drops it", file=sys.stderr)
+        else:
+            print(
+                "  warning: your edit of the reviewed commit doesn't apply to this one, so it's left out",
+                file=sys.stderr,
+            )
+    browse(copy, title, False)
+    while True:
+        edited = copy.edited
+        answer = ask(
+            f"{item.base}{' (edited)' if edited else ''}: a approve, s skip, c commits, d diff, f files, "
+            f"e shell,{' r drop the edit,' if edited else ''} q quit? "
+        ).strip()
+        if answer == "a":
+            if not confirm(item, ask):
+                continue
+            if not edited:
+                return Approval(item.head), False
+            if patch := approve_edited(item, copy, ask, show, regenerate):
+                return Approval(item.head, patch), False
+        elif answer == "s":
+            return None, False
+        elif answer == "c":
+            if edited:
+                print("The commits are the AUR's, without your edit", file=sys.stderr)
+            if commit := by_commit(item, ask, show):
+                return Approval(commit), False
+        elif answer == "d":
+            browse(copy, title, False)
+        elif answer == "f":
+            browse(copy, title, True)
+        elif answer == "e":
+            open_shell(copy)
+        elif answer == "r":
+            copy.reset()
+        elif answer == "q":
+            return None, True
 
 
 def interactive() -> bool:

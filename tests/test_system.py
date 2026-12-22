@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from pkgkiln import launcher, review, system
+from pkgkiln.workcopy import WorkCopy
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -107,7 +108,8 @@ def test_review_shell_reads_an_extracted_copy(tmp_path: Path, monkeypatch: pytes
     script.write_text(f"#!/bin/sh\nls > {seen}\n")
     script.chmod(0o755)
     monkeypatch.setenv("SHELL", str(script))
-    review.shell(review.Pending("x", clone, head))
+    (tmp_path / "copy").mkdir()
+    review.shell(WorkCopy(tmp_path / "copy", clone, head, None))
     assert seen.read_text() == "PKGBUILD\n"
     # Nothing was written into the clone: no worktree of the review left in it
     assert not (clone / ".git" / "worktrees").exists()

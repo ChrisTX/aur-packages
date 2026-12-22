@@ -20,8 +20,9 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
-from pkgkiln import aurweb, build, commit, pins, rebuild, resolve, review, updates, vcs
+from pkgkiln import aurweb, build, commit, pins, rebuild, resolve, review, updates, vcs, workcopy
 from pkgkiln import system as system_side
 from pkgkiln.lookup import fetch
 from pkgkiln.registries import AurRegistry, Candidate, LocalRegistry, Registries
@@ -276,6 +277,11 @@ def maintainers(candidate: Candidate) -> list[str]:
     )
 
 
+def approved_before(reviewed: dict[str, Any] | None) -> review.Approval:
+    """The approval a repository's state records for a package."""
+    return review.Approval(reviewed["commit"], reviewed.get("patch", "")) if reviewed else review.Approval("")
+
+
 def step(message: str) -> None:
     """A step of sync's start, which takes a while without output otherwise, in pacman's style."""
     print(f":: {message}…", file=sys.stderr, flush=True)
@@ -398,15 +404,19 @@ def run_sync(
         return 0
     # Review the AUR's packages, all of them before anything is built
     aur_bases = [base for base in result.order if result.representative(base).folder is None]
-    approved: dict[str, str] = {}
+    approved: dict[str, review.Approval] = {}
     items: list[review.Pending] = []
 
-    def record(approvals: dict[str, str]) -> None:
+    def record(approvals: dict[str, review.Approval]) -> None:
         """Record approvals: they approve the AUR's commits, not that they build."""
         newly = {
-            base: {"commit": approval, "maintainers": maintainers(result.representative(base))}
+            base: {
+                "commit": approval.commit,
+                "maintainers": maintainers(result.representative(base)),
+                **({"patch": approval.patch} if approval.patch else {}),
+            }
             for base, approval in approvals.items()
-            if state.reviewed.get(base, {}).get("commit") != approval
+            if approved_before(state.reviewed.get(base)) != approval
         }
         if newly:
             commit.commit(commit.Change(system.name, reviewed=newly), system)
@@ -415,9 +425,11 @@ def run_sync(
         candidate = result.representative(base)
         item = review.pending(base, clone_of(base), state.reviewed.get(base), maintainers(candidate))
         if item is None:
-            approved[base] = state.reviewed[base]["commit"]
+            approved[base] = approved_before(state.reviewed[base])
         elif no_review:
-            approved[base] = item.head
+            if item.patch:
+                print(f"warning: {base}: built without your edit of the last version", file=sys.stderr)
+            approved[base] = review.Approval(item.head)
         else:
             items.append(item)
     if items and not review.interactive():
@@ -427,7 +439,9 @@ def run_sync(
         )
     elif items:
         # Recorded however the review ends, so the next run asks only about the rest
-        decided, quit = review.review(items, record=record)
+        decided, quit = review.review(
+            items, regenerate=lambda copy: copy.regenerate(build_user), record=record
+        )
         if quit:
             print(
                 f"Quit before building anything; {len(decided)} approvals are recorded",
@@ -453,12 +467,7 @@ def run_sync(
         if candidate.folder is not None:
             folders.append(str(candidate.folder.relative_to(worktree.root)))
         else:
-            checkout_command = system_side.git(
-                clone_of(base), "checkout", "--quiet", "--detach", approved[base]
-            )
-            subprocess.run(
-                system_side.as_build_user(checkout_command) if build_user else checkout_command, check=True
-            )
+            workcopy.checkout(clone_of(base), approved[base].commit, approved[base].patch, build_user)
             folders.append(str(clone_of(base)))
     settings.add = not prepare
     settings.stage = prepare
