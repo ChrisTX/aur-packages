@@ -9,6 +9,7 @@ BOLD = "1"
 DIM = "2"
 KEY = "1;36"
 WARNING = "1;33"
+GOOD = "32"
 
 
 def paint(text: str, code: str, stream: TextIO | None = None) -> str:

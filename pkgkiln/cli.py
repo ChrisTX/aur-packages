@@ -565,7 +565,8 @@ for _command in (
                 "list",
                 "[--explicit|--unneeded]",
                 "The packages with their reasons: explicit, dependency (needed by an explicit one), "
-                "or unneeded (what autoremove takes out)",
+                "or unneeded (what autoremove takes out). On a terminal a table, with the version installed "
+                "here and without the debug packages of the ones it shows; elsewhere a line for each",
                 brief="List the packages with their reasons",
                 options=(
                     Option(("--explicit",), "only the explicit ones"),

@@ -20,7 +20,7 @@ def package_file(folder: Path, name: str, version: str, **extra: list[str]) -> P
         f"pkgname = {name}",
         f"pkgbase = {extra.pop('base', [name])[0]}",
         f"pkgver = {version}",
-        f"pkgdesc = The   {name}  package",
+        f"pkgdesc = {extra.pop('pkgdesc', [f'The   {name}  package'])[0]}",
         "url = https://example.org",
         "builddate = 1790000000",
         "packager = Someone <someone@example.org>",

@@ -2,12 +2,13 @@
 
 import io
 import subprocess
+import sys
 import urllib.request
 from pathlib import Path
 
 import pytest
 
-from pkgkiln import build, repodb, repokeys, repos, signing
+from pkgkiln import build, repodb, repokeys, repos, signing, style
 from pkgkiln import system as system_side
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
@@ -51,6 +52,40 @@ def test_list_and_mark(system: build.SystemRepo, capsys: pytest.CaptureFixture[s
     assert capsys.readouterr().out == "orphan 1-1 (unneeded)\n"
     assert repos.run_mark(["tool"], False) == 0
     assert RepoState.load("aur").explicit == {"app"}
+
+
+def test_list_on_a_terminal(
+    system: build.SystemRepo, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    database = repodb.Database.load(system.db)
+    description = ["Detached debugging symbols for tool"]
+    for name, base in (("tool-debug", "tool"), ("gone-debug", "gone")):
+        database.add(
+            repodb.from_file(package_file(system.root, name, "2-1", base=[base], pkgdesc=description))
+        )
+    database.write()
+    assert repos.run_mark(["tool"], True, from_installed=True) == 0
+    capsys.readouterr()
+    monkeypatch.setattr(repos, "installed_versions", lambda: {"app": "1-1", "tool": "1-1"})
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True)
+    monkeypatch.setenv("NO_COLOR", "1")
+    assert repos.run_list(False, False) == 0
+    # The version installed where it's another one; tool-debug goes with tool, gone-debug has none
+    *table, totals = capsys.readouterr().out.splitlines()
+    assert totals == "7 packages: 2 explicit, 2 dependency, 2 unneeded, 1 debug packages (not shown)"
+    assert [line.split() for line in table] == [
+        ["Package", "Version", "Installed", "Reason"],
+        ["app", "1-1", "yes", "explicit"],
+        ["gone-debug", "2-1", "-", "unneeded"],
+        ["lib", "0.9-2", "-", "dependency"],
+        ["lib-docs", "0.9-2", "-", "dependency"],
+        ["orphan", "1-1", "-", "unneeded"],
+        ["tool", "2-1", "1-1", "explicit"],
+    ]
+    monkeypatch.delenv("NO_COLOR")
+    monkeypatch.setenv("TERM", "xterm")
+    assert repos.run_list(True, False) == 0
+    assert f"{style.paint('app', style.BOLD)} " in capsys.readouterr().out
 
 
 def test_autoremove(system: build.SystemRepo, capsys: pytest.CaptureFixture[str]) -> None:

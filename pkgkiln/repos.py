@@ -18,11 +18,12 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import commit, repodb, repokeys, signing
+from pkgkiln import commit, repodb, repokeys, signing, style
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root, local_repositories
 from pkgkiln.repostate import RepoState
-from pkgkiln.unneeded import installed_packages, read_database
+from pkgkiln.search import installed_versions
+from pkgkiln.unneeded import Entry, installed_packages, read_database
 
 # What repo init calls a new repository
 DEFAULT_NAME = "pkgkiln"
@@ -38,16 +39,22 @@ def known(names: Sequence[str], packages: set[str], repository: str) -> bool:
 
 def run_list(explicit_only: bool, unneeded_only: bool) -> int:
     """The packages of the repository, each with its reason: explicit, or needed by others, or
-    unneeded (what autoremove takes out)."""
+    unneeded (what autoremove takes out). A table on a terminal, else a line for each, for scripts."""
     system = SystemRepo.find()
     entries = read_database(system.db)
     state = RepoState.load(system.name)
     unneeded = set(state.unneeded(entries)) if state.exists else set()
+    listed = {}
     for name in sorted(entries):
         reason = "explicit" if name in state.explicit else "unneeded" if name in unneeded else "dependency"
         if (explicit_only and reason != "explicit") or (unneeded_only and reason != "unneeded"):
             continue
-        print(f"{name} {entries[name].version} ({reason})")
+        listed[name] = reason
+    if sys.stdout.isatty():
+        print_table(entries, listed, installed_versions())
+    else:
+        for name, reason in listed.items():
+            print(f"{name} {entries[name].version} ({reason})")
     if not state.exists:
         print(
             f"{system.name} has no explicit packages yet: repo explicit --from-installed marks the "
@@ -55,6 +62,56 @@ def run_list(explicit_only: bool, unneeded_only: bool) -> int:
             file=sys.stderr,
         )
     return 0
+
+
+REASON_STYLES = {"explicit": style.BOLD, "dependency": style.DIM, "unneeded": style.WARNING}
+
+
+def print_table(entries: dict[str, Entry], listed: dict[str, str], installed: dict[str, str]) -> None:
+    """The packages as a table: name, version, the version installed here, reason. A debug package
+    goes with the one it belongs to, where that is listed for the same reason."""
+    folded = {
+        name
+        for name in listed
+        if entries[name].debug and listed.get(entries[name].base) in (listed[name], "explicit")
+    }
+    rows = []
+    for name, reason in listed.items():
+        if name in folded:
+            continue
+        version, here = entries[name].version, installed.get(name, "")
+        rows.append(
+            (
+                (name, REASON_STYLES[reason]),
+                (version, ""),
+                ("yes", style.GOOD)
+                if here == version
+                else (here or "-", style.WARNING if here else style.DIM),
+                (reason, REASON_STYLES[reason]),
+            )
+        )
+    header = ("Package", "Version", "Installed", "Reason")
+    widths = [
+        max(len(title), *(len(row[i][0]) for row in rows)) if rows else 0 for i, title in enumerate(header)
+    ]
+    if rows:
+        print(
+            style.paint(
+                "  ".join(t.ljust(w) for t, w in zip(header, widths, strict=True)).rstrip(), style.KEY
+            )
+        )
+    for row in rows:
+        cells = [
+            style.paint(text, code) + " " * (width - len(text)) if code else text.ljust(width)
+            for (text, code), width in zip(row, widths, strict=True)
+        ]
+        print("  ".join(cells).rstrip())
+    counts = [
+        f"{count} {reason}" for reason in REASON_STYLES if (count := sum(r[3][0] == reason for r in rows))
+    ]
+    if folded:
+        counts.append(f"{len(folded)} debug packages (not shown)")
+    print(style.paint(f"{len(listed)} packages: {', '.join(counts)}" if listed else "No packages", style.DIM))
 
 
 def run_mark(names: Sequence[str], explicit: bool, from_installed: bool = False) -> int:
