@@ -156,6 +156,25 @@ def cause(package: str, started: float | None, log: Mapping[str, list[tuple[floa
     return Cause(package, since[0][1], since[-1][2]) if since else Cause(package)
 
 
+def dropped_by(
+    path: str, started: float | None, log: Mapping[str, list[tuple[float, str, str]]], behind: Collection[str]
+) -> str | None:
+    """The package that no longer has a library in any version (libboost_container.so.1.92.0): the one
+    upgraded from the library's version since the service started, where several were (boost and
+    boost-libs) the one already behind the service; None if that doesn't settle it."""
+    version = re.search(r"\.so\.(\d+(?:\.\d+)+)$", path)
+    if not version or started is None:
+        return None
+    found = {
+        package
+        for package, entries in log.items()
+        for when, old, _ in entries
+        if when >= started and old.rpartition("-")[0].rpartition(":")[2] == version[1]
+    }
+    found = found.intersection(behind) or found
+    return next(iter(found)) if len(found) == 1 else None
+
+
 def order(causes: Iterable[Cause], own: str = "") -> list[Cause]:
     """The service's own package first, then new versions, then rebuilds."""
     return sorted(set(causes), key=lambda c: (c.package != own, c.rebuild(), c.package))

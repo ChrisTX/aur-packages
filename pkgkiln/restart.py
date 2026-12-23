@@ -128,9 +128,13 @@ def outdated(services: Sequence[Service], replaced: Mapping[str, Collection[str]
         started = service.started if service else None
         own, upgraded = packages.get(service.unit if service else "", ("", 0))
         behind = {causes.cause(own, started, log)} if started is not None and started < upgraded else set()
-        for path in replaced.get(name, ()):
-            package = owners.get(path)
-            behind.add(causes.cause(package, started, log) if package else Cause(Path(path).name))
+        paths = replaced.get(name, ())
+        behind |= {causes.cause(owners[path], started, log) for path in paths if path in owners}
+        packages_behind = {cause.package for cause in behind}
+        for path in paths:
+            if path not in owners:
+                package = causes.dropped_by(path, started, log, packages_behind)
+                behind.add(causes.cause(package, started, log) if package else Cause(Path(path).name))
         if behind:
             found[name] = causes.order(behind, own)
     return found

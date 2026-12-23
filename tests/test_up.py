@@ -205,6 +205,21 @@ Until you restart the computer, these keep their old files:
     assert "may be missing here" in capsys.readouterr().err
 
 
+def test_a_library_its_package_dropped() -> None:
+    log = {
+        "boost": [(5.0, "1.92.0-2", "1.93.0-1")],
+        "boost-libs": [(5.0, "1.92.0-2", "1.93.0-1")],
+        "epoch": [(5.0, "1:4.2-1", "1:4.3-1")],
+    }
+    gone = "/usr/lib/libboost_container.so.1.92.0"
+    assert causes.dropped_by(gone, 1.0, log, {"boost-libs", "znc"}) == "boost-libs"
+    assert causes.dropped_by("/usr/lib/libe.so.4.2", 1.0, log, set()) == "epoch"
+    # Two it could be, upgraded before the service started, or a version that says too little
+    assert causes.dropped_by(gone, 1.0, log, {"znc"}) is None
+    assert causes.dropped_by(gone, 9.0, log, {"boost-libs"}) is None
+    assert causes.dropped_by("/usr/lib/libe.so.4", 1.0, log, set()) is None
+
+
 def test_failed_services_are_offered(
     restarts: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
