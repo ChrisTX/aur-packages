@@ -1261,7 +1261,8 @@ system's aurutils repository, with a review of what changed, and finds them in A
 repositories, the registries and the AUR. pkgkiln dev COMMAND runs pkgkiln-dev's commands, for the \
 maintainers of a registry.
 
-It works on the checkout of the current directory, else the one $PKGKILN_HOME names.
+It works on the checkout of the current directory, else the one $PKGKILN_HOME names. Installed, it \
+runs its own code, however old the checkout is; python -m pkgkiln in a checkout runs that one's.
 """,
     DEV: """\
 Usage: pkgkiln-dev COMMAND [PACKAGE...]
@@ -1272,8 +1273,8 @@ overrides/ Arch Linux's packages with changes of ours (subtrees of Arch's packag
 Those of local/ and overrides/ are built, checked and tracked here, but never published to the AUR: \
 pull, push and adopt refuse them, and publish moves a package of local/ to aur/.
 
-It works on the checkout of the current directory, else the one $PKGKILN_HOME names; a checkout's \
-own ./pkgkiln-dev runs that checkout's code.
+It works on the checkout of the current directory, else the one $PKGKILN_HOME names, and \
+runs that checkout's code.
 """,
 }
 

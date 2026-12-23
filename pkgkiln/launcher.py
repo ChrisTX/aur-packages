@@ -1,9 +1,10 @@
-"""The launcher of pkgkiln and pkgkiln-dev: the checkout to work on, and that checkout's own code.
+"""The launcher of pkgkiln and pkgkiln-dev: the checkout to work on, and whose code runs.
 
-./pkgkiln-dev in a checkout runs it from there; pkgkiln or pkgkiln-dev on PATH (an installed
-package, a symlink or a copy) finds the checkout first and runs the checkout's own ./pkgkiln-dev, so
-the commands always match the checkout's version. Which of the two programs it is goes along in
-$PKGKILN_TOOL, as a script started by its shebang only sees its own path.
+An installed pkgkiln runs its own code, with the checkout as data: its version is the package's,
+however old the checkout is. pkgkiln-dev maintains a checkout, whose git hooks and configuration go
+with its code, so the installed one hands over to the checkout's own ./pkgkiln-dev, and so do both
+programs as symlinks to a checkout's script. Which of the two it is goes along in $PKGKILN_TOOL, as a
+script started by its shebang only sees its own path.
 """
 
 import os
@@ -16,6 +17,8 @@ USER = "pkgkiln"
 DEV = "pkgkiln-dev"
 # The build user (system.BUILD_USER), named here as the launcher imports nothing of the package
 BUILD_USER = "pkgkiln"
+# The folder of the code that runs
+CODE = Path(__file__).resolve().parent
 
 
 def is_checkout(path: Path) -> bool:
@@ -38,13 +41,18 @@ def installed(folder: Path) -> bool:
     return info.st_uid == 0 and not info.st_mode & 0o022 and str(folder.resolve()).startswith("/usr/")
 
 
+def runs_own_code(tool: str) -> bool:
+    """Whether this code does the work itself, whatever the checkout: as root and as the build user,
+    and as pkgkiln if it's installed rather than a checkout's."""
+    return runs_installed_code_only() or (tool == USER and not is_checkout(CODE.parent))
+
+
 def find_checkout(program: str, tool: str) -> Path | None:
     """The checkout to work on, None if it has to run that checkout's own script instead.
 
     Run from a checkout (./pkgkiln-dev, or its path), that one. Run from elsewhere, e.g. installed
     or a symlink on PATH, the checkout of the current directory, else $PKGKILN_HOME, else the one
-    the symlink points into; then that checkout's own script runs, so the commands always match the
-    checkout's version.
+    the symlink points into; then that checkout's own script runs, unless this code is to do it.
     """
     script = Path(program).resolve()
     if is_checkout(Path(program).parent):
@@ -66,7 +74,7 @@ def find_checkout(program: str, tool: str) -> Path | None:
         root = script.parent
     else:
         sys.exit(f"{tool}: not in a checkout of a registry, set PKGKILN_HOME to one")
-    if runs_installed_code_only():
+    if runs_own_code(tool):
         # The checkout's files as data, read by this installed code, never its code run
         return root.resolve()
     # Relative paths in the arguments (--repo, commit-msg's file) are relative to where it was called
@@ -88,7 +96,7 @@ def tool_of(program: str) -> str:
 def main() -> int:
     """Run pkgkiln or pkgkiln-dev, by the program's name, on its checkout."""
     tool = tool_of(sys.argv[0])
-    if runs_installed_code_only() and not installed(Path(__file__).resolve().parent):
+    if runs_installed_code_only() and not installed(CODE):
         sys.exit(
             f"{tool}: as root or as the build user only the installed package runs, not a checkout's code"
         )
@@ -109,13 +117,17 @@ def main() -> int:
         from pkgkiln.commit import run_commit
 
         return run_commit(Path(sys.argv[3]))
+    if tool == USER and sys.argv[1:2] == ["dev"]:
+        # pkgkiln-dev's commands, with the checkout's code as well
+        tool = DEV
+        del sys.argv[1]
     root = find_checkout(sys.argv[0], tool)
     if root is None:
         return 1
     cwd = Path(os.environ.pop("PKGKILN_CWD", os.getcwd()))
     os.chdir(root)
-    # The checkout's own code first, apart from where only the installed package's may run
-    if not runs_installed_code_only():
+    if not runs_own_code(tool):
+        # The checkout's own code first
         sys.path.insert(0, str(root))
     from pkgkiln.cli import run
 

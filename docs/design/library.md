@@ -201,7 +201,7 @@ state, and not to a login. Three parties, each with what it needs and no more:
   through sudo.
 
 What runs as root or as `pkgkiln` comes from the installed package only (`/usr/bin/pkgkiln`, its
-root-owned module), never from a checkout: today's launcher runs a checkout's own code, and a sudo
+root-owned module), never from a checkout: a checkout's code belongs to its user, and a sudo
 rule for that would hand root to whoever can change the checkout. The root side is one command,
 `pkgkiln repo commit STAGING`, and the record of a review: it takes signed package files and a
 prepared list of changes, checks each package's signature against the repository's signers, and

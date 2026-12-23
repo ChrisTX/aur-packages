@@ -35,7 +35,7 @@ ln -s "$PWD/pkgkiln-dev" ~/.local/bin/pkgkiln
 ln -s "$PWD/pkgkiln-dev" ~/.local/bin/pkgkiln-dev
 ```
 
-Run from PATH, they work on the checkout of the current directory, so worktrees and other clones just work; elsewhere on the checkout `PKGKILN_HOME` names, or without it on the one the symlink points into (a copy instead of a symlink needs `PKGKILN_HOME`). They always run that checkout's own `./pkgkiln-dev`, which takes the program from the name it was run by, and `./pkgkiln-dev` in a checkout always works on that one. Installed as a Python package (`pyproject.toml`), e.g. with `pipx install --system-site-packages .`, its `pkgkiln` and `pkgkiln-dev` work the same way as the symlinks, and so does `python -m pkgkiln`.
+Run from PATH, they work on the checkout of the current directory, so worktrees and other clones just work; elsewhere on the checkout `PKGKILN_HOME` names, or without it on the one the symlink points into (a copy instead of a symlink needs `PKGKILN_HOME`). As symlinks, both run that checkout's own `./pkgkiln-dev`, which takes the program from the name it was run by, and `./pkgkiln-dev` in a checkout always works on that one. Installed, by the package or as a Python package (`pyproject.toml`, e.g. with `pipx install --system-site-packages .`), `pkgkiln` runs its own code and only reads the packages from the checkout, so an old checkout doesn't hold back its commands; `pkgkiln-dev` (and `pkgkiln dev`) still runs the checkout's code, as it goes with its git hooks and configuration. To try a change of `pkgkiln` itself, run it from the checkout: `python -m pkgkiln up`.
 
 ```bash
 export PKGKILN_HOME=~/Projects/AUR
