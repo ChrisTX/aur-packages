@@ -10,3 +10,8 @@ d /var/lib/pkgkiln/sources 0755 pkgkiln pkgkiln -
 d /var/cache/pkgkiln 0755 root root -
 d /var/cache/pkgkiln/builds 0755 pkgkiln pkgkiln -
 d /var/cache/pkgkiln/staging 0755 pkgkiln pkgkiln -
+# The folders of the chroots, whose roots devtools creates as root in them
+d /var/lib/pkgkiln-chroot/x86_64 0755 root root -
+d /var/lib/pkgkiln-chroot/multilib-x86_64 0755 root root -
+d /var/lib/pkgkiln-chroot/x86_64-testing 0755 root root -
+d /var/lib/pkgkiln-chroot/multilib-x86_64-testing 0755 root root -

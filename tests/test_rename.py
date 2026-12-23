@@ -162,3 +162,10 @@ def test_command(
     # What root's side refuses, it has said itself
     monkeypatch.setattr(commit, "commit", lambda *_: subprocess.run(["false"], check=True))
     assert repos.run_migrate("", "", False, "pkgkiln") == 1
+
+
+def test_no_repository_yet(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("AUR_REPO", raising=False)
+    monkeypatch.setattr(build, "local_repositories", dict)
+    with pytest.raises(build.BuildError, match="repo init creates one"):
+        build.SystemRepo.find()

@@ -51,6 +51,7 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, homes: Path) -> Iter
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     system = build.SystemRepo("aur", root, root / "aur.db.tar.zst")
     monkeypatch.setattr(build.SystemRepo, "find", classmethod(lambda cls, name=None: system))
+    monkeypatch.setattr(repos, "local_repositories", lambda: {"aur": root})
     yield system
     subprocess.run(
         ["gpgconf", "--homedir", str(RepoState.load("aur").keyring), "--kill", "gpg-agent"], check=False
@@ -238,3 +239,77 @@ def test_resign(
     Path(f"{package}.sig").unlink()
     assert repos.run_resign(dry_run=False) == 1
     assert "Not the files the database lists" in capsys.readouterr().err
+
+
+CONF = "[options]\nColour\n\n# Arch's own\n[core]\nInclude = /etc/pacman.d/mirrorlist\n"
+
+
+@pytest.fixture
+def empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
+    """A system without a local repository, whose changes are applied in-process as root's; the
+    folder of the states."""
+    from pkgkiln import repostate
+    from pkgkiln import system as system_side
+
+    states = Path(tempfile.mkdtemp(prefix="pkgkiln-"))  # short, as above
+    for module in (commit, repostate, system_side):
+        monkeypatch.setattr(module, "SYSTEM_STATE", states)
+    conf = tmp_path / "pacman.conf"
+    conf.write_text(CONF)
+    monkeypatch.setattr(commit, "PACMAN_CONF", conf)
+    monkeypatch.setattr(repos, "local_repositories", dict)
+    monkeypatch.setattr(commit, "commit", commit.apply)
+    yield states
+    for keyring in states.glob("*/keyring"):
+        subprocess.run(["gpgconf", "--homedir", str(keyring), "--kill", "gpg-agent"], check=False)
+    shutil.rmtree(states)
+
+
+def test_init_creates_the_repository(empty: Path, person: str, tmp_path: Path) -> None:
+    folder = tmp_path / "srv" / "packages"
+    assert repos.run_init("", "mine", str(folder)) == 0
+    state = RepoState.load("mine")
+    assert state.path == empty / "mine" / "state.json" and state.signers == [person]
+    # An empty database, signed by the key it got
+    database = folder / "mine.db.tar.zst"
+    assert repodb.Database.load(database).packages == {} and (folder / "mine.db").is_symlink()
+    assert repokeys.signer_of(state.keyring, database) == state.key
+    # First, above the comment of what was first
+    section = f"[mine]\nSigLevel = Required TrustedOnly\nServer = file://{folder}\n\n"
+    assert commit.PACMAN_CONF.read_text() == CONF.replace("# Arch's own", f"{section}# Arch's own")
+    # It takes packages
+    package = package_file(tmp_path, "tool", "1-1")
+    repokeys.sign(Path(os.environ["GNUPGHOME"]), person, package)
+    system = commit.new_repository("mine", folder)
+    assert commit.apply(commit.Change("mine", add=[package]), system).added == ["tool"]
+
+
+def test_init_creates_all_or_nothing(
+    empty: Path,
+    person: str,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    folder = tmp_path / "srv" / "packages"
+
+    def nothing_left() -> None:
+        assert not folder.parent.exists() and not list(empty.iterdir())
+
+    for name, why in (("a b", "isn't a name"), ("core", "has a section")):
+        assert repos.run_init("", name, str(folder)) == 1
+        assert why in capsys.readouterr().err
+        nothing_left()
+    with monkeypatch.context() as patch:
+
+        def fails(*_: object) -> None:
+            raise RuntimeError("no entropy")
+
+        patch.setattr(repokeys, "generate", fails)
+        assert repos.run_init("", "mine", str(folder)) == 1
+    nothing_left()
+    assert commit.PACMAN_CONF.read_text() == CONF
+    # One that is there isn't created again, or moved
+    monkeypatch.setattr(repos, "local_repositories", lambda: {"mine": folder})
+    assert repos.run_init("", "", str(folder)) == 1
+    assert "repo migrate --folder" in capsys.readouterr().err

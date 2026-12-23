@@ -649,14 +649,24 @@ for _command in (
             ),
             Command(
                 "init",
-                "[--user-id TEXT]",
-                "Give the repository a key of its own, in a keyring next to its state, which signs its "
+                "[--name NAME] [--folder DIR] [--user-id TEXT]",
+                "Create the repository, where pacman.conf has no local one yet, or not the one --name "
+                "names (default: pkgkiln, in /var/lib/NAME-repo): its folder, its state, an empty signed "
+                "database and its section of pacman.conf, before the others, so its packages win. It "
+                "belongs to root.\n\n"
+                "The one there is gets only the rest: a key of its own, in a keyring next to its state, which signs its "
                 "database from now on, and make you its first signer, with the key you sign with "
                 "($GPGKEY, else gpg's default). Each package is signed by the person who adds it, the "
                 "database by the repository's key; clients trust both (repo publish, repo use)",
-                options=(Option(("--user-id",), "the key's user ID", "TEXT"),),
-                brief="Give the repository a key of its own",
-                run=lambda c, a: repos.run_init(a.user_id or ""),
+                options=(
+                    Option(("--name",), "the repository's name", "NAME"),
+                    Option(("--folder",), "the folder to create it in", "DIR", "dirs"),
+                    Option(("--user-id",), "the key's user ID", "TEXT"),
+                ),
+                brief="Create the repository, with a key of its own",
+                run=lambda c, a: repos.run_init(
+                    a.user_id or "", a.name or "", str(c.cwd / a.folder) if a.folder else ""
+                ),
             ),
             Command(
                 "signers",
@@ -1422,7 +1432,7 @@ def run(root: Path, cwd: Path, argv: Sequence[str], tool: str = USER) -> int:
     try:
         parsed = parser_for(target, prog).parse_intermixed_args(args)
         return target.run(checkout, parsed)
-    except (SelectionError, MissingTools) as error:
+    except (SelectionError, MissingTools, build.BuildError) as error:
         print(error, file=sys.stderr)
         return 1
     except network.Unreachable as error:

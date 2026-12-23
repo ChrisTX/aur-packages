@@ -20,9 +20,12 @@ from pathlib import Path
 
 from pkgkiln import commit, repodb, repokeys, signing
 from pkgkiln import system as system_side
-from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root
+from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root, local_repositories
 from pkgkiln.repostate import RepoState
 from pkgkiln.unneeded import installed_packages, read_database
+
+# What repo init calls a new repository
+DEFAULT_NAME = "pkgkiln"
 
 
 def known(names: Sequence[str], packages: set[str], repository: str) -> bool:
@@ -177,10 +180,20 @@ def web_snippet(server: str, name: str, url: str, root: Path) -> str:
     )
 
 
-def run_init(user_id: str) -> int:
-    """Give the repository a key of its own, which signs its database from now on, and make the person
-    running it its first signer, with their own key."""
-    system = SystemRepo.find()
+def run_init(user_id: str, name: str = "", folder: str = "") -> int:
+    """Create the repository, where pacman.conf has none yet or not the one named, or give the one it
+    has a key of its own, which signs its database from now on; the person running it is its first
+    signer, with their own key."""
+    local = local_repositories()
+    creates = name not in local if name else not local
+    if creates:
+        name = name or DEFAULT_NAME
+        system = commit.new_repository(name, Path(folder or f"/var/lib/{name}-repo"))
+    elif folder:
+        print(f"{name or ' '.join(local)} exists: repo migrate --folder moves it", file=sys.stderr)
+        return 1
+    else:
+        system = SystemRepo.find(name or None)
     state = RepoState.load(system.name)
     own = signing.fingerprint()
     if not own:
@@ -192,9 +205,14 @@ def run_init(user_id: str) -> int:
         system.name,
         create_key=user_id or f"{system.name} repository (pkgkiln) on {socket.gethostname()}",
         signers_add={own: signing.public_key(own)} if own not in state.signers else {},
+        create=str(system.root) if creates else "",
     )
+    if creates:
+        print(f"Creating the repository {system.name} in {system.root}", file=sys.stderr)
     try:
         commit.commit(change, system)
+    except subprocess.CalledProcessError as error:
+        return error.returncode  # root's side has said why
     except (BuildError, RuntimeError) as error:
         print(error, file=sys.stderr)
         return 1
@@ -204,6 +222,8 @@ def run_init(user_id: str) -> int:
         f"database; signers: {' '.join(state.signers) or own}",
         file=sys.stderr,
     )
+    if creates:
+        print("sudo pacman -Syu fetches its database, pkgkiln sync NAME... adds packages", file=sys.stderr)
     return 0
 
 

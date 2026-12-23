@@ -104,7 +104,9 @@ class Chroot:
         """The commands that create the root if it's missing, and update it."""
         commands = []
         if not self.root.is_dir():
-            commands.append([*auth(), "install", "-d", "-m", "755", str(self.directory)])
+            # The package's tmpfiles.d has the usual ones: the build user may only run devtools' tools
+            if not self.directory.is_dir():
+                commands.append([*auth(), "install", "-d", "-m", "755", str(self.directory)])
             commands.append(
                 [*auth(), "mkarchroot", "-C", str(self.pacman_conf), "-M", str(self.makepkg_conf), str(self.root),
                  *self.base_packages]

@@ -36,6 +36,9 @@ def test_commands(container: chroot.Chroot, tmp_path: Path) -> None:
         str(tmp_path / "x86_64" / "root"),
         "base-devel",
     ]
+    # A folder that's there, as the package creates them, isn't created again: the build user may not
+    (tmp_path / "x86_64").mkdir()
+    assert [command[1] for command in container.prepare_commands()] == ["mkarchroot", "arch-nspawn"]
     # Without the lock an interrupted update left
     assert update[:2] == ["sudo", "arch-nspawn"]
     assert update[-3:] == ["sh", "-c", "rm -f /var/lib/pacman/db.lck && exec pacman -Syu --noconfirm"]

@@ -789,11 +789,13 @@ class SystemRepo:
                 raise BuildError(f"{wanted} isn't a repository of pacman.conf with a file:// server")
         elif len(local) == 1:
             wanted = next(iter(local))
-        else:
-            found = ", ".join(local) or "none"
+        elif local:
             raise BuildError(
-                f"Not one repository with a file:// server in pacman.conf ({found}): set AUR_REPO"
+                f"Several repositories with a file:// server in pacman.conf ({', '.join(local)}): "
+                "set AUR_REPO to one"
             )
+        else:
+            raise BuildError("No local repository in pacman.conf yet: pkgkiln repo init creates one")
         root = local[wanted]
         link = root / f"{wanted}.db"
         db = link.resolve() if link.is_symlink() else link

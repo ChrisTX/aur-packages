@@ -24,7 +24,7 @@ import tempfile
 import time
 import urllib.parse
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -78,6 +78,8 @@ class Change:
     # Its new name (repo migrate --name), and its new folder with --folder
     rename: str = ""
     folder: str = ""
+    # The folder to create the repository in, which pacman.conf doesn't have yet (repo init)
+    create: str = ""
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -101,6 +103,7 @@ class Change:
             "migrate": self.migrate,
             "rename": self.rename,
             "folder": self.folder,
+            "create": self.create,
         }
 
     @classmethod
@@ -132,6 +135,7 @@ class Change:
             migrate=str(data.get("migrate", "")),
             rename=str(data.get("rename", "")),
             folder=str(data.get("folder", "")),
+            create=str(data.get("create", "")),
         )
 
 
@@ -341,6 +345,8 @@ def left_over(database: repodb.Database, root: Path, added: list[str]) -> list[s
 def apply(change: Change, system: SystemRepo) -> Result:
     """Apply a change, the privileged part, under repo-add's lock: the files and the database, then
     the state. Not over a newer version (repo-add --prevent-downgrade), but for a changed edit."""
+    if change.create:
+        return create(change, system)
     # The state too is read under the lock, or of two changes at once the later would undo the other's
     with system.locked():
         result = Result()
@@ -448,6 +454,64 @@ def migrate(system: SystemRepo, owners_state: Path) -> None:
             os.chown(path, 0, 0, follow_symlinks=False)
 
 
+def create(change: Change, system: SystemRepo) -> Result:
+    """Create a repository of root's: its folder, its state, and an empty database its new key signs.
+    pacman.conf gets it last, once pacman can use it; if anything fails, nothing of it stays."""
+    name, root, state = system.name, system.root, SYSTEM_STATE / system.name
+    check_name(name)
+    if not root.is_absolute():
+        raise BuildError(f"{root} isn't an absolute path")
+    if state.exists() or list(root.glob(f"{name}.db*")):
+        raise BuildError(f"There is a repository {name} already ({state if state.exists() else root})")
+    conf = PACMAN_CONF.resolve()
+    text = with_section(conf.read_text(), name, root)
+    made = [path for path in (root, *root.parents) if not path.exists()]
+    try:
+        root.mkdir(mode=0o755, parents=True, exist_ok=True)
+        state.mkdir(mode=0o755, parents=True)
+        result = apply(replace(change, create=""), system)
+        write_conf(conf, text)
+    except BaseException:
+        shutil.rmtree(state, ignore_errors=True)
+        for path in root.glob(f"{name}.*"):
+            path.unlink()
+        for path in made:
+            path.rmdir()
+        raise
+    return result
+
+
+def check_name(name: str) -> None:
+    """Refuse what pacman.conf, a file or a URL can't have as a repository's name."""
+    if not NAME.match(name) or name in ("local", "options"):
+        raise BuildError(f"{name} isn't a name for a repository")
+
+
+def with_section(conf: str, name: str, folder: Path) -> str:
+    """A pacman.conf with the section of a new repository before all others, so its packages win,
+    above the comment of the one that was first."""
+    lines = conf.splitlines(keepends=True)
+    headers = [(index, m[1]) for index, line in enumerate(lines) if (m := re.match(r"\s*\[(.+?)\]", line))]
+    if name in (header for _, header in headers):
+        raise BuildError(f"{PACMAN_CONF} has a section [{name}] already")
+    first = next((index for index, header in headers if header != "options"), len(lines))
+    while first and lines[first - 1].startswith("#"):
+        first -= 1
+    before = "".join(lines[:first])
+    before += "" if not before or before.endswith("\n") else "\n"
+    server = f"file://{urllib.parse.quote(str(folder))}"
+    section = f"[{name}]\nSigLevel = Required TrustedOnly\nServer = {server}\n\n"
+    return before + section + "".join(lines[first:])
+
+
+def write_conf(conf: Path, text: str) -> None:
+    """Replace pacman.conf in one step, with its permissions."""
+    temporary = conf.with_name(f".{conf.name}.pkgkiln")
+    temporary.write_text(text)
+    shutil.copystat(conf, temporary)
+    os.replace(temporary, conf)
+
+
 def renamed_section(conf: str, old: str, new: str, folder: Path | None) -> str:
     """A pacman.conf with a repository's section renamed, and its file:// server in the new folder."""
     parts = re.split(r"(?m)^(?=[ \t]*\[)", conf)
@@ -471,8 +535,7 @@ def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None
     stay valid, they don't cover names. A served one keeps its old names as links, for the clients
     that still use them. Everything is checked before anything is changed."""
     old, target = system.name, Path(folder) if folder else system.root
-    if not NAME.match(name) or name in ("local", "options"):
-        raise BuildError(f"{name} isn't a name for a repository")
+    check_name(name)
     if not system_side.system_repository(old):
         raise BuildError(f"{old} doesn't belong to root yet")
     if name == old and target == system.root:
@@ -517,10 +580,7 @@ def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None
         os.rename(root, target)
         if state.published:
             root.symlink_to(os.path.relpath(target, root.parent))
-    temporary = conf.with_name(f".{conf.name}.pkgkiln")
-    temporary.write_text(text)
-    shutil.copystat(conf, temporary)
-    os.replace(temporary, conf)
+    write_conf(conf, text)
 
     # From here on it goes by its new name; what is left of the old one
     if name != old:
@@ -538,6 +598,11 @@ def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None
         (target / f"{name}.conf").write_text(pacman_section(name, str(state.publish["url"])))
     # The lock, which is taken by the old path
     (target / f"{system.db.name}.lck").unlink(missing_ok=True)
+
+
+def new_repository(name: str, folder: Path) -> SystemRepo:
+    """A repository that is about to be created, with the names its database will have."""
+    return SystemRepo(name, folder, folder / f"{name}.db.tar.zst")
 
 
 def writable(system: SystemRepo) -> bool:
@@ -577,7 +642,7 @@ def commit(change: Change, system: SystemRepo | None = None) -> Result:
     system = system or SystemRepo.find(change.repository)
     change.by = change.by or person()
     # A move to root is root's to apply, whoever owns the repository now
-    if writable(system) and not change.migrate:
+    if not change.create and writable(system) and not change.migrate:
         return apply(change, system)
     with tempfile.TemporaryDirectory(prefix="pkgkiln-change-") as staging:
         folder = Path(staging)
@@ -615,7 +680,10 @@ def run_commit(staging: Path) -> int:
         # Only the staging folder's own files, whatever paths the manifest names
         change.add = [staging / Path(name).name for name in data.get("add", [])]
         change.by = str(data.get("by", "")) or person()
-        system = SystemRepo.find(change.repository)
+        if change.create:
+            system = new_repository(change.repository, Path(change.create))
+        else:
+            system = SystemRepo.find(change.repository)
         result = apply(change, system)
     except BuildError as error:
         print(error, file=sys.stderr)
