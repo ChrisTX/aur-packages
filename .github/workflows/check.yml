@@ -26,6 +26,7 @@ jobs:
         run: >-
           pacman -Syu --noconfirm --needed git jq prek shfmt shellcheck shellharden ruff biome tombi rumdl typos
           systemd-lsp editorconfig-checker reuse mypy python-pytest bats
+          devtools groff pacman-contrib pyalpm python-gobject python-identify python-yaml
       # Mago is an AUR package: its static binary from the release
       - name: Install Mago
         env:
