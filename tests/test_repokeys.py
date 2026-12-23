@@ -121,7 +121,12 @@ def test_signers_add_remove_export(
     assert repos.run_signers("export", [str(exported)]) == 0
     client = homes / "client"
     assert sorted(repokeys.import_key(client, exported.read_text())) == sorted([state.key, person, other])
+    # What a served repository gives its clients goes with its signers
+    served = system.root / "aur.asc"
+    assert repos.run_publish("https://repo.example.org/aur", None, None, False) == 0
+    assert other in repokeys.read_keys(served.read_text())
     assert repos.run_signers("remove", [other]) == 0
+    assert sorted(repokeys.read_keys(served.read_text())) == sorted([state.key, person])
     assert RepoState.load("aur").signers == [person]
     capsys.readouterr()
     assert repos.run_signers("list", []) == 0

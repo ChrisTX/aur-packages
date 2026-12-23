@@ -207,6 +207,12 @@ def update_keys(change: Change, system: SystemRepo, state: RepoState) -> None:
         state.path.parent.mkdir(parents=True, exist_ok=True)
         state.public_keys.write_text(repokeys.export(state.keyring, [state.key, *state.signers]))
         state.public_keys.chmod(0o644)
+    published = system.root / f"{system.name}.asc"
+    if state.key and state.published and published.is_file():
+        # What clients fetch (repo use) goes with it, or they'd still trust a signer who is gone
+        keys = state.public_keys.read_text()
+        if published.read_text() != keys:
+            published.write_text(keys)
 
 
 def check_signed(system: SystemRepo, state: RepoState, targets: list[Path]) -> None:
