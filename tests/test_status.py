@@ -1,6 +1,7 @@
 """pkgkiln status, and how the tray shows it."""
 
 import shutil
+import subprocess
 from typing import Any
 
 import pytest
@@ -101,4 +102,8 @@ def test_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     command = tray_icon.in_terminal(["kitty"], "/a b", "true")
     # Outside the icon's own service, which would take pacman with it
     assert command[:3] == ["systemd-run", "--user", "--scope"]
-    assert command[-1].startswith("cd '/a b' && true; ")
+    assert "cd '/a b' && true;" in command[-1]
+    for ran, end in (("true", "Finished."), ("true && false", "Stopped, see above.")):
+        script = tray_icon.in_terminal([], "/", ran)[-1]
+        shown = subprocess.run(["sh", "-c", script], input="\n", capture_output=True, text=True, check=True)
+        assert shown.stdout == f"\n\x1b[1m─── {end} Press Enter to close this window ───\x1b[0m\n"

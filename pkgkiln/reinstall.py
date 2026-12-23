@@ -12,6 +12,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from pkgkiln import style
 from pkgkiln.build import SystemRepo, auth
 from pkgkiln.unneeded import Entry, parse_desc, read_database
 
@@ -44,6 +45,9 @@ def run_reinstall(dry_run: bool, upgrade: bool = False) -> int:
         print(f"The installed packages of {system.name} are its builds", file=sys.stderr)
         return 0
     command = [*auth(), "pacman", "-Syu", *(f"{system.name}/{name}" for name in names)]
+    if not dry_run and sys.stderr.isatty():
+        # It usually follows sync, in the same window
+        print(style.heading("Upgrading the system with pacman", sys.stderr), file=sys.stderr)
     if names:
         print(f"Rebuilt in {system.name} since they were installed: {' '.join(names)}", file=sys.stderr)
     if dry_run:

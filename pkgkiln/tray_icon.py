@@ -279,7 +279,10 @@ def in_terminal(prefix: list[str], checkout: str, command: str) -> list[str]:
     """A shell command run in a checkout in a terminal, which stays open to read its output. In a
     scope of its own: the icon's service takes its processes with it when it ends, and pacman must
     not be among them."""
-    script = f'cd {shlex.quote(checkout)} && {command}; echo; printf "Enter closes this window: "; read -r _'
+    script = (
+        f"if cd {shlex.quote(checkout)} && {command}; then end=Finished; else end='Stopped, see above'; fi; "
+        "printf '\\n\\033[1m─── %s. Press Enter to close this window ───\\033[0m\\n' \"$end\"; read -r _"
+    )
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *prefix, "sh", "-c", script]
 
 
