@@ -892,7 +892,8 @@ for _command in (
         "still runs from before: the kernel, if the upgrade has replaced it, and the services whose "
         "files it has replaced, which it restarts if you choose them.\n\n"
         "Services are restarted only by your choice, and those that would end your session, like the "
-        "login screen, aren't offered. They are found with checkservices, of archlinux-contrib. If "
+        "login screen, aren't offered. It finds those that started before their own package was "
+        "upgraded, and with checkservices, of archlinux-contrib, those with replaced libraries. If "
         "sync fails, it asks whether to upgrade the system anyway. On a machine without a "
         "repository of its own, it leaves sync out. -c only does the last part, -n shows "
         "what the first two would do.",

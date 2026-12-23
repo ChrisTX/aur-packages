@@ -29,6 +29,33 @@ Found: 1
 """
 
 
+# keycloak is only found by its package, nginx by both
+OLDER = ["auditd.service", "keycloak.service", "nginx.service"]
+
+
+def test_older_than_their_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, date, files in (
+        ("keycloak-2-1", 200, "%FILES%\nusr/\nusr/lib/systemd/system/keycloak.service\n"),
+        ("memcached-1-1", 100, "%FILES%\nusr/lib/systemd/system/memcached@.service\n"),
+    ):
+        folder = tmp_path / "local" / name
+        folder.mkdir(parents=True)
+        (folder / "files").write_text(files)
+        (folder / "desc").write_text(f"%NAME%\nx\n\n%BUILDDATE%\n999\n\n%INSTALLDATE%\n{date}\n")
+    units = "/usr/lib/systemd/system"
+    services = [
+        restart.Service("keycloak.service", f"{units}/keycloak.service", 150),
+        restart.Service("memcached@sogo.service", f"{units}/memcached@.service", 150),
+        restart.Service("own.service", "/etc/systemd/system/own.service", 1),
+    ]
+    answer = subprocess.CompletedProcess([], 0, f"{tmp_path}/\n")
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: answer)
+    assert restart.older_than_their_package(services) == ["keycloak.service"]
+    # Restarted by a hook of its own after the upgrade
+    services[0].started = 201
+    assert restart.older_than_their_package(services) == []
+
+
 def test_replaced_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(restart, "MODULES", tmp_path)
     monkeypatch.setattr(restart, "CONTAINER", tmp_path / "container")
@@ -44,11 +71,15 @@ def test_replaced_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
 
 
 def test_chosen() -> None:
-    services = ["a", "b", "c"]
+    services = ["w", "x", "y", "z"]
     assert restart.chosen("", services) == []
     assert restart.chosen(" a ", services) == services
-    assert restart.chosen("3, 1 3", services) == ["a", "c"]
-    for wrong in ("0", "4", "1 x", "-1", "y"):
+    assert restart.chosen("3, 1 3", services) == ["w", "y"]
+    assert restart.chosen("2-3 4", services) == ["x", "y", "z"]
+    # Without the ones named: of all, or of those picked
+    assert restart.chosen("^2", services) == restart.chosen("a ^2", services) == ["w", "y", "z"]
+    assert restart.chosen("1-3 ^2-3", services) == ["w"]
+    for wrong in ("0", "5", "3-5", "3-2", "1 x", "-1", "y", "^", "^9", "1-"):
         assert restart.chosen(wrong, services) is None
 
 
@@ -63,6 +94,8 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
         return subprocess.CompletedProcess(command, 0, output)
 
     monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(restart, "running_services", lambda: [restart.Service("auditd.service", "", 0, True)])
+    monkeypatch.setattr(restart, "older_than_their_package", lambda services: OLDER)
     monkeypatch.setattr(restart, "auth", lambda: ["root"])
     monkeypatch.setattr(shutil, "which", lambda name: name)
     return commands
@@ -81,13 +114,16 @@ def test_only_chosen_services_restart(
     assert restarted("") == []
     out = capsys.readouterr().out
     # Those that end the session are named, not offered; the unattended build isn't either
-    assert "their old files: gdm.service getty@tty1.service\n" in out
-    assert "2 services still run on" in out and "1 cups\n" in out and "2 nginx\n" in out
+    assert "their old files: auditd.service gdm.service getty@tty1.service\n" in out
+    assert "3 services still run on" in out and "2 keycloak\n" in out and out.count("nginx") == 1
     assert "prepare" not in out
-    assert restarted("9", "2") == ["nginx.service"]
-    assert restarted("a") == ["cups.service", "nginx.service"]
+    assert restarted("9", "2") == ["keycloak.service"]
+    assert restarted("a") == ["cups.service", "keycloak.service", "nginx.service"]
     # Without someone to ask, only the list
     assert restarted() == []
+    # Without archlinux-contrib, those its package tells about are left
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    assert restarted("a") == ["keycloak.service", "nginx.service"]
 
 
 def test_the_steps(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
@@ -136,12 +172,21 @@ def test_ctrl_c_lets_pacman_finish(tmp_path: Path) -> None:
     """The signal goes to both, as a terminal sends it: pacman cleans up for a while, and up waits."""
     done = tmp_path / "done"
     pacman = f"trap 'sleep 1; echo > {done}; exit 3' INT; echo > {done}.ready; while :; do sleep 0.05; done"
-    code = f"import sys; from pkgkiln import up; sys.exit(up.finish(['sh', '-c', {pacman!r}]))"
+    # A background job ignores the signal, and what it starts does as well: undone first
+    code = (
+        "import signal, sys; from pkgkiln import up; "
+        "signal.signal(signal.SIGINT, signal.default_int_handler); "
+        f"sys.exit(up.finish(['sh', '-c', {pacman!r}]))"
+    )
     root = Path(up.__file__).parents[1]
     with subprocess.Popen([sys.executable, "-c", code], cwd=root, start_new_session=True) as process:
         deadline = time.monotonic() + 20
         while not Path(f"{done}.ready").exists() and time.monotonic() < deadline:
             time.sleep(0.05)
         os.killpg(process.pid, signal.SIGINT)
-        assert process.wait(timeout=20) == 3
+        try:
+            assert process.wait(timeout=20) == 3
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
     assert done.exists()

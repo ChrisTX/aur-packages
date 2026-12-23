@@ -88,7 +88,7 @@ One command upgrades the repository and then the system:
 pkgkiln up
 ```
 
-At its end, it says whether the computer needs a restart for a new kernel, and lists the services that still run on files from before the upgrade (with `archlinux-contrib` installed), to restart those you choose. `pkgkiln up -c` only does that.
+At its end, it says whether the computer needs a restart for a new kernel, and lists the services that still run on files from before the upgrade, to restart those you choose (`1 3-5`, `^2` for all but the second, `a` for all, nothing for none); install `archlinux-contrib` for it to find those with replaced libraries, too. `pkgkiln up -c` only does that.
 
 | Command | What it does |
 | --- | --- |
