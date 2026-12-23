@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -354,3 +355,26 @@ def test_init_creates_all_or_nothing(
     monkeypatch.setattr(repos, "local_repositories", lambda: {"mine": folder})
     assert repos.run_init("", "", str(folder)) == 1
     assert "repo migrate --folder" in capsys.readouterr().err
+
+
+def test_a_renewed_key_reaches_the_clients(empty: Path, person: str, tmp_path: Path) -> None:
+    """A signer's key added again with a later expiry updates the published file, and a client that
+    trusted it only has to add it again."""
+    folder, client = tmp_path / "srv", tmp_path / "client"
+    own = Path(os.environ["GNUPGHOME"])
+    assert repos.run_init("", "mine", str(folder)) == 0
+    system = commit.new_repository("mine", folder)
+    commit.apply(commit.Change("mine", publish={"url": "https://example.org/mine", "grace": 24}), system)
+    published = folder / "mine.asc"
+    try:
+        repokeys.generate(client, "client@example.org")
+        repokeys.import_key(client, published.read_text())
+        assert not repokeys.gpg(own, "--quick-set-expire", person, "2y").returncode
+        renewed = {person: repokeys.export(own, [person])}
+        commit.apply(commit.Change("mine", signers_add=renewed), system)
+        assert repokeys.read_keys(published.read_text())[person].expires > time.time() + 700 * 86400
+        repokeys.import_key(client, published.read_text())
+        exported = repokeys.read_keys(repokeys.export(client, [person]))
+        assert exported[person].expires == repokeys.read_keys(renewed[person])[person].expires
+    finally:
+        subprocess.run(["gpgconf", "--homedir", str(client), "--kill", "gpg-agent"], check=False)

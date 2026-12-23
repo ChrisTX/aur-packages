@@ -609,7 +609,8 @@ for _command in (
                 "its signing key (REPO.asc) and the pacman.conf section of its clients (REPO.conf) "
                 "next to its database, and from then on keeps the files of removed or replaced "
                 "packages for the grace period (default 24 hours), which repo clean honours, as "
-                "clients use the database they synced last. --web prints a snippet of that web "
+                "clients use the database they synced last. Prints the steps to use it on another "
+                "machine, which needs only pacman for them. --web prints a snippet of that web "
                 "server's configuration for the folder, --install writes it to its snippets folder "
                 "as root, for its configuration to include; neither changes the configuration itself.",
                 brief="Serve the repository to other machines",

@@ -123,7 +123,7 @@ def test_publish_and_the_grace_period(
     assert repos.run_publish("https://repo.example.org/aur/", 2, "nginx", False) == 0
     out, err = capsys.readouterr()
     assert "location /aur/ {" in out and f"alias {system.root}/;" in out
-    assert "isn't signed" in err
+    assert "isn't signed" in err and "pacman-key" not in err
     assert (system.root / "aur.conf").read_text() == (
         "[aur]\nSigLevel = Required\nServer = https://repo.example.org/aur\n"
     )
@@ -168,6 +168,20 @@ def test_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Cap
     assert "Server = https://repo.example.org/aur" in out
     assert f"Leaving out {stranger}" in err
     assert repos.run_use("", "https://x", fingerprint, dry_run=True) == 2
+
+
+def test_client_steps() -> None:
+    steps = repos.client_steps("ours", "https://example.org/ours", ["A" * 40, "B" * 40])
+    commands = [line.strip() for line in steps.splitlines() if line.startswith("  ")]
+    assert commands == [
+        "curl -fO https://example.org/ours/ours.asc",
+        "sudo pacman-key --add ours.asc",
+        f"sudo pacman-key --lsign-key {'A' * 40}",
+        f"sudo pacman-key --lsign-key {'B' * 40}",
+        "[ours]",
+        "SigLevel = Required",
+        "Server = https://example.org/ours",
+    ]
 
 
 def test_clean_of_a_root_repository_leaves_the_result_to_root(

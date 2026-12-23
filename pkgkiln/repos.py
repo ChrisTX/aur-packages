@@ -229,6 +229,22 @@ def pacman_section(name: str, url: str) -> str:
     return pacmanconf.section(name, url)
 
 
+def client_steps(name: str, url: str, trusted: Sequence[str]) -> str:
+    """How another machine uses a served repository without pkgkiln, with pacman's own tools: the same
+    as repo use does. The keys are signed by their full fingerprint, so one that somebody swapped in
+    the download isn't trusted, and the section is to be pasted rather than fetched, as its SigLevel
+    decides whether any of that counts."""
+    keys = [f"curl -fO {url}/{name}.asc", f"sudo pacman-key --add {name}.asc"]
+    keys += [f"sudo pacman-key --lsign-key {fingerprint}" for fingerprint in trusted]
+    return (
+        "On another machine, trust its keys (the first two again whenever one was renewed):\n\n"
+        + "".join(f"  {command}\n" for command in keys)
+        + "\nadd this to /etc/pacman.conf, directly above the first repository, [core] usually:\n\n"
+        + "".join(f"  {line}\n" for line in pacman_section(name, url).splitlines())
+        + "\nthen: sudo pacman -Syu\n"
+    )
+
+
 def web_snippet(server: str, name: str, url: str, root: Path) -> str:
     """The configuration snippet of a web server for the repository's folder at its URL."""
     parsed = urllib.parse.urlsplit(url)
@@ -561,7 +577,7 @@ def run_publish(url: str, grace: float | None, web: str | None, install: bool) -
     state = RepoState.load(system.name)
     settings = {"url": url, "grace": grace if grace is not None else state.publish.get("grace", 24)}
     # A repository without a key of its own is signed with the person's, as before repo init
-    public = ""
+    public, own = "", ""
     if not state.key and system.signed():
         own = signing.fingerprint()
         public = signing.public_key(own) if own else ""
@@ -585,6 +601,8 @@ def run_publish(url: str, grace: float | None, web: str | None, install: bool) -
         + (f" and {system.name}.asc" if signed else ""),
         file=sys.stderr,
     )
+    if trusted := [state.key, *state.signers] if state.key else [own] if own else []:
+        print(f"\n{client_steps(system.name, url, trusted)}", file=sys.stderr)
     if web:
         snippet = web_snippet(web, system.name, url, system.root)
         if install:

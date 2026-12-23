@@ -120,26 +120,46 @@ pkgkiln tray install
 
 ## Other machines
 
-A machine that only installs packages needs neither pkgkiln's build user nor a chroot. On the one that builds, serve the repository's folder with a web server, and tell pkgkiln its address, which writes the keys and the configuration for the clients next to the database:
+A machine that only installs packages doesn't need pkgkiln, which would bring devtools and a build user along. On the one that builds, serve the repository's folder with a web server, and tell pkgkiln its address, which writes the keys and the configuration for the clients next to the database:
 
 ```bash
 pkgkiln repo publish --url https://example.org/pkgkiln
 ```
 
-`--web nginx` or `--web caddy` prints a matching configuration of the web server. On the other machine, with pkgkiln installed, fetch the keys and check them against the repository's fingerprint (the first line of `pkgkiln repo signers list` on the one that builds):
+`--web nginx` or `--web caddy` prints a matching configuration of the web server. The command also prints the steps for the other machines, with your address and the fingerprints of your keys. There, fetch the keys and add them to pacman's keyring:
+
+```bash
+curl -fO https://example.org/pkgkiln/pkgkiln.asc
+```
+
+```bash
+sudo pacman-key --add pkgkiln.asc
+```
+
+Then trust each of them, the repository's key, which signs the database, and those of its signers, which sign the packages. Take the fingerprints from the machine that builds, not from the download: that's what makes a swapped file harmless.
+
+```bash
+sudo pacman-key --lsign-key FINGERPRINT
+```
+
+Add the repository to `/etc/pacman.conf`, directly above `[core]` or whichever repository comes first, and upgrade with `sudo pacman -Syu`:
+
+```ini
+[pkgkiln]
+SigLevel = Required
+Server = https://example.org/pkgkiln
+```
+
+Keys expire. Once you have extended yours, `pkgkiln repo signers add` updates the repository's copy and the published file, and the other machines need the first two commands again.
+
+Where pkgkiln is installed anyway, `repo use` does all of this, with the repository's fingerprint only, the first line of `pkgkiln repo signers list` on the machine that builds. It writes the section to `/etc/pacman.d/pkgkiln-pkgkiln.conf` and includes that in `/etc/pacman.conf` (`-n` shows it first):
 
 ```bash
 pkgkiln repo use --name pkgkiln --url https://example.org/pkgkiln \
   --fingerprint FINGERPRINT
 ```
 
-It writes `/etc/pacman.d/pkgkiln-pkgkiln.conf` and includes that in `/etc/pacman.conf`, above `[core]` and any other repository (`-n` shows it first):
-
-```ini
-Include = /etc/pacman.d/pkgkiln-pkgkiln.conf
-```
-
-The order matters: pacman takes a package from the first repository that has it, whatever the versions. Below `[core]` and `[extra]`, a changed build of one of Arch Linux's packages would never be installed. If you move the line, keep it below the settings of `[options]`: what follows it belongs to the included repository, up to the next section.
+The order matters: pacman takes a package from the first repository that has it, whatever the versions. Below `[core]` and `[extra]`, a changed build of one of Arch Linux's packages would never be installed. The section, or the line that includes it, also has to stay below the settings of `[options]`: what follows it belongs to our repository, up to the next section.
 
 ## Your own packages
 
