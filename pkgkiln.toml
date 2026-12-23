@@ -13,3 +13,8 @@ sections = ["PowerShell", ".NET", "SourceMod", "Other"]
 [plugins]
 # The plugins of pkgkiln/plugins/ this registry enables
 enabled = ["dotnet"]
+
+[rebuild.ignore]
+# Build dependencies that never reach a package's files, whose new versions need no rebuild of it:
+# these only mount the ISO the fonts are copied from, a download of some 350 MB each time
+ttf-ms-win-httpdirfs = ["httpdirfs", "udfclientfs-fuse3"]
