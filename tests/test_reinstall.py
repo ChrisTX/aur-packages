@@ -1,4 +1,6 @@
-"""Reinstalling what a rebuild changed without a new version."""
+"""Reinstalling what a rebuild changed without a new version, and what sync leaves to install."""
+
+import pytest
 
 from pkgkiln import reinstall, unneeded
 
@@ -32,3 +34,30 @@ def test_rebuilt() -> None:
     assert reinstall.rebuilt(repo, installed) == ["rebuilt"]
     assert entry("x", "1-1", 7).builddate == 7
     assert unneeded.parse_desc("%NAME%\nx\n\n%VERSION%\n1-1\n").builddate == 0
+
+
+def test_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = {
+        e.name: e
+        for e in [
+            entry("devtools", "1:1.5.3-1.1", 200),
+            entry("new", "1-1", 200),
+            entry("rebuilt", "1-1", 200),
+            entry("same", "1-1", 100),
+            entry("newer-here", "1-1", 100),
+        ]
+    }
+    here = [
+        entry("devtools", "1:1.5.3-1", 100),
+        entry("rebuilt", "1-1", 100),
+        entry("same", "1-1", 100),
+        entry("newer-here", "2-1", 100),
+    ]
+    monkeypatch.setattr(reinstall, "installed_entries", lambda: {e.name: e for e in here})
+    assert reinstall.to_install(["packages/overrides/devtools", "new", "rebuilt", "same"], "ours", repo) == (
+        "ours has devtools 1:1.5.3-1.1 already (installed: 1:1.5.3-1)\n"
+        "ours has new 1-1 already (not installed on this system)\n"
+        "ours has rebuilt 1-1 already (another build of it is installed)\n"
+        "To install: sudo pacman -Syu ours/devtools ours/new ours/rebuilt"
+    )
+    assert reinstall.to_install(["same", "newer-here", "unknown"], "ours", repo) is None

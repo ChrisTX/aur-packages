@@ -31,6 +31,7 @@ from pkgkiln import (
     overrides,
     pins,
     rebuild,
+    reinstall,
     repodb,
     resolve,
     review,
@@ -497,6 +498,8 @@ def run_sync(
         return 1
     if not result.order:
         print(f"{system.name} is up to date", file=sys.stderr)
+        if requested and not prepare and (left := reinstall.to_install(requested, system.name, entries)):
+            print(left, file=sys.stderr)
         if prepare:
             write_summary(system.name, result, [], 0)
         return 0

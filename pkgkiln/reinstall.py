@@ -10,10 +10,12 @@ same version, and upgrades the rest with them, so the system never has a partial
 import os
 import subprocess
 import sys
+from collections.abc import Collection
 from pathlib import Path
 
 from pkgkiln import style
-from pkgkiln.build import SystemRepo, auth
+from pkgkiln.build import SystemRepo, auth, newer
+from pkgkiln.repo import package_name
 from pkgkiln.unneeded import Entry, parse_desc, read_database
 
 
@@ -44,6 +46,35 @@ def names_to_reinstall() -> list[str]:
 
 def upgrade_command(names: list[str]) -> list[str]:
     return ["pacman", "-Syu", *names]
+
+
+def to_install(requested: Collection[str], name: str, repo: dict[str, Entry]) -> str | None:
+    """What's left to do for packages asked for that the repository, called name, has already: to
+    install them. None if they're installed as it has them."""
+    wanted = {package_name(folder.rstrip("/")) for folder in requested}
+    installed = installed_entries()
+    lines, targets = [], []
+    for entry in sorted(repo.values(), key=lambda entry: entry.name):
+        here = installed.get(entry.name)
+        # Of a split package asked for by its pkgbase, those installed, or the one named like it
+        if entry.name not in wanted and not (entry.base in wanted and here):
+            continue
+        if here and (here.version, here.builddate) == (entry.version, entry.builddate):
+            continue
+        # pacman would downgrade it
+        if here and newer(here.version, entry.version):
+            continue
+        if not here:
+            state = "not installed on this system"
+        elif here.version == entry.version:
+            state = "another build of it is installed"
+        else:
+            state = f"installed: {here.version}"
+        lines.append(f"{name} has {entry.name} {entry.version} already ({state})")
+        targets.append(f"{name}/{entry.name}")
+    if not targets:
+        return None
+    return "\n".join([*lines, f"To install: sudo {' '.join(upgrade_command(targets))}"])
 
 
 def say_rebuilt(names: list[str]) -> None:
