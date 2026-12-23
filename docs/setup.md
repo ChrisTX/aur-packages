@@ -90,6 +90,8 @@ pkgkiln up
 
 At its end, it says whether the computer needs a restart for a new kernel, and lists the services that still run on files from before the upgrade, to restart those you choose (`1 3-5`, `^2` for all but the second, `a` for all, nothing for none); install `archlinux-contrib` for it to find those with replaced libraries, too. `pkgkiln up -c` only does that.
 
+To add a package, name it: `pkgkiln up devtools` builds it into the repository and installs it with the upgrade. `pkgkiln sync devtools` only does the former, e.g. for other machines that use the repository.
+
 | Command | What it does |
 | --- | --- |
 | `pkgkiln search TERM` | search Arch Linux's repositories, this checkout and the AUR at once |

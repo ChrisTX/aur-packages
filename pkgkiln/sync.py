@@ -357,6 +357,18 @@ def step(message: str) -> None:
     print(f":: {message}…", file=sys.stderr, flush=True)
 
 
+def unnamed_rebuilds(due: Mapping[str, str], reasons: Mapping[str, str]) -> str | None:
+    """What to say about the rebuilds due that a run for the packages named leaves out: an upgrade of
+    the system takes in all of Arch's packages, whatever was named."""
+    others = [f"{base} ({why})" for base, why in sorted(due.items()) if base not in reasons]
+    if not others:
+        return None
+    return (
+        "warning: due for a rebuild as well, but not named, so left out (sync or up without names builds "
+        f"them): {', '.join(others)}"
+    )
+
+
 def run_sync(
     checkout: Checkout,
     requested: Sequence[str],
@@ -479,15 +491,8 @@ def run_sync(
             )
     for name in result.gone:
         print(f"warning: {name}: in no registry any more (aur-status, repo autoremove)", file=sys.stderr)
-    if requested and (
-        others := {base: why for base, why in (due or {}).items() if base not in result.reasons}
-    ):
-        # An upgrade of the system takes in all of Arch's packages, also with only some of ours named
-        print(
-            "warning: due for a rebuild as well, but not named, so left out (sync or up without names builds "
-            "them): " + ", ".join(f"{base} ({why})" for base, why in sorted(others.items())),
-            file=sys.stderr,
-        )
+    if requested and (warning := unnamed_rebuilds(due or {}, result.reasons)):
+        print(warning, file=sys.stderr)
     # Ours that are there to replace a package but wouldn't, or are in the wrong folder for it
     step("Comparing local/ and overrides/ with what they replace")
     try:

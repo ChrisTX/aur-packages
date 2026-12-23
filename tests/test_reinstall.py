@@ -1,8 +1,10 @@
 """Reinstalling what a rebuild changed without a new version, and what sync leaves to install."""
 
+from types import SimpleNamespace
+
 import pytest
 
-from pkgkiln import reinstall, unneeded
+from pkgkiln import reinstall, sync, unneeded
 
 
 def entry(name: str, version: str, builddate: int) -> unneeded.Entry:
@@ -61,3 +63,15 @@ def test_to_install(monkeypatch: pytest.MonkeyPatch) -> None:
         "To install: sudo pacman -Syu ours/devtools ours/new ours/rebuilt"
     )
     assert reinstall.to_install(["same", "newer-here", "unknown"], "ours", repo) is None
+    # up's targets: Arch's packages, which our repository doesn't have, as they are
+    system = SimpleNamespace(name="ours", db=None)
+    monkeypatch.setattr(reinstall, "SystemRepo", SimpleNamespace(find=lambda: system))
+    monkeypatch.setattr(reinstall, "read_database", lambda db: repo)
+    assert reinstall.targets_for(["devtools", "same", "firefox"]) == ["ours/devtools", "firefox"]
+
+
+def test_unnamed_rebuilds() -> None:
+    due = {"nginx-mod-lua": "held at nginx=1.30.8", "tool": "libfoo.so=1"}
+    assert sync.unnamed_rebuilds(due, {"tool": "rebuild: libfoo.so=1", "nginx-mod-lua": "1-1 -> 1-2"}) is None
+    message = sync.unnamed_rebuilds(due, {"tool": "rebuild: libfoo.so=1"})
+    assert message is not None and message.endswith("them): nginx-mod-lua (held at nginx=1.30.8)")
