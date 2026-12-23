@@ -175,7 +175,7 @@ def commands_of(tool: str) -> frozenset[str]:
     return USER_COMMANDS if tool == USER else DEV_COMMANDS
 
 
-def run_signers(arguments: list[str]) -> int:
+def run_signers(arguments: list[str], verbose: bool = False) -> int:
     """repo signers ACTION [FINGERPRINT...|FILE]."""
     action, rest = (arguments[0], arguments[1:]) if arguments else ("", [])
     most = {"list": 0, "export": 1}.get(action, len(rest))
@@ -189,7 +189,7 @@ def run_signers(arguments: list[str]) -> int:
             file=sys.stderr,
         )
         return 2
-    return repos.run_signers(action, rest)
+    return repos.run_signers(action, rest, verbose)
 
 
 def run_completion(checkout: Checkout, args: argparse.Namespace) -> int:
@@ -671,8 +671,10 @@ for _command in (
             ),
             Command(
                 "signers",
-                "list|add [FINGERPRINT...]|remove FINGERPRINT...|export [FILE]",
-                "The people whose packages the repository takes, by their keys: add takes them from "
+                "list [-v]|add [FINGERPRINT...]|remove FINGERPRINT...|export [FILE]",
+                "The people whose packages the repository takes, by their keys: list shows the repository's "
+                "key and theirs, whose they are and those that expire soon, -v also their algorithm and "
+                "dates; add takes them from "
                 "your keyring (yours without a fingerprint), and the repository's key certifies them, so "
                 "clients check them by its fingerprint alone; remove lists their packages, which stay "
                 "valid until rebuilt. Once it has signers, repo commit refuses a package signed by "
@@ -681,7 +683,8 @@ for _command in (
                 "to; it needs no rights, as repo commit keeps them in keys.asc next to the state",
                 arguments="signer-actions",
                 brief="List, add or remove the repository's signers",
-                run=lambda c, a: run_signers(a.arguments),
+                options=(Option(("-v", "--verbose"), "with list: all about the keys"),),
+                run=lambda c, a: run_signers(a.arguments, a.verbose),
             ),
             Command(
                 "resign",

@@ -374,15 +374,42 @@ def owners_signing_key(system: SystemRepo, owner: str) -> tuple[str, str] | None
     return (found[0], exported) if found else None
 
 
-def run_signers(action: str, fingerprints: Sequence[str]) -> int:
+def print_key(role: str, fingerprint: str, key: repokeys.PublicKey | None, verbose: bool) -> None:
+    """A key of the repository: its fingerprint and whose it is, with verbose all it says on lines of
+    its own. That it has expired, or does soon, always: pacman then refuses what it signs."""
+    if key is None:
+        print(f"{role} {fingerprint}")
+        return
+    soon = style.paint(f" ({key.expiry})", style.WARNING) if key.expires_within(60) else ""
+    if not verbose:
+        print(f"{role} {fingerprint} {style.paint(', '.join(key.names[:1]), style.BOLD)}{soon}")
+        return
+    print(f"{role} {style.paint((key.names or ['(no name)'])[0], style.BOLD)}{soon}")
+    details = [("also", name) for name in key.names[1:]]
+    details += [
+        ("fingerprint", fingerprint),
+        ("algorithm", key.algorithm),
+        ("created", repokeys.day(key.created)),
+        ("expires", repokeys.day(key.expires) if key.expires else "never"),
+    ]
+    for what, value in details:
+        print(f"  {style.paint(what.ljust(11), style.DIM)}  {value}")
+
+
+def run_signers(action: str, fingerprints: Sequence[str], verbose: bool = False) -> int:
     """List, add or remove the people whose packages the repository takes: their keys, from the
     keyring of the person running it, certified by the repository's key."""
     system = SystemRepo.find()
     state = RepoState.load(system.name)
     if action == "list":
-        print(f"key {state.key or '(none: repo init)'}")
+        # Readable by everyone, unlike the keyring of a repository that belongs to root
+        keys = repokeys.read_keys(state.public_keys.read_text()) if state.public_keys.is_file() else {}
+        if state.key:
+            print_key("key", state.key, keys.get(state.key), verbose)
+        else:
+            print("key (none: repo init)")
         for fingerprint in state.signers:
-            print(f"signer {fingerprint}")
+            print_key("signer", fingerprint, keys.get(fingerprint), verbose)
         return 0
     if action == "export":
         if not state.key or not state.public_keys.is_file():

@@ -9,7 +9,60 @@ from __future__ import annotations
 import os
 import re
 import subprocess
+import tempfile
+import time
+from dataclasses import dataclass, field
 from pathlib import Path
+
+# OpenPGP's numbers of the algorithms, for keys without a named curve
+ALGORITHMS = {"1": "RSA", "17": "DSA", "19": "ECDSA", "22": "EdDSA"}
+
+
+@dataclass
+class PublicKey:
+    """What a public key says about itself: whose it is, and since and until when."""
+
+    fingerprint: str = ""
+    names: list[str] = field(default_factory=list)
+    algorithm: str = ""
+    # Seconds since the epoch, 0 for one that never expires
+    created: int = 0
+    expires: int = 0
+
+    @property
+    def expiry(self) -> str:
+        """The day it expires or did, empty for never."""
+        if not self.expires:
+            return ""
+        return f"{'expired' if self.expires <= time.time() else 'expires'} {day(self.expires)}"
+
+    def expires_within(self, days: int) -> bool:
+        """Whether it has expired, or does in that many days."""
+        return 0 < self.expires <= time.time() + days * 86400
+
+
+def day(when: int) -> str:
+    return time.strftime("%Y-%m-%d", time.localtime(when))
+
+
+def read_keys(armoured: str) -> dict[str, PublicKey]:
+    """The public keys of an armoured export by fingerprint, read without importing them anywhere."""
+    with tempfile.TemporaryDirectory(prefix="pkgkiln-") as home:
+        listing = gpg(Path(home), "--with-colons", "--show-keys", stdin=armoured).stdout
+    keys: dict[str, PublicKey] = {}
+    key, primary = PublicKey(), False
+    for line in listing.splitlines():
+        fields = line.split(":")
+        if fields[0] == "pub":
+            algorithm = fields[16] or f"{ALGORITHMS.get(fields[3], fields[3])} {fields[2]}"
+            key = PublicKey(algorithm=algorithm, created=int(fields[5] or 0), expires=int(fields[6] or 0))
+            primary = True
+        elif fields[0] == "fpr" and primary:
+            key.fingerprint, primary = fields[9], False
+            keys[key.fingerprint] = key
+        elif fields[0] == "uid":
+            key.names.append(fields[9].replace(r"\x3a", ":"))
+    return keys
 
 
 def gpg(home: Path, *arguments: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:

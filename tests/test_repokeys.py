@@ -125,7 +125,33 @@ def test_signers_add_remove_export(
     assert RepoState.load("aur").signers == [person]
     capsys.readouterr()
     assert repos.run_signers("list", []) == 0
-    assert capsys.readouterr().out == f"key {state.key}\nsigner {person}\n"
+    out = capsys.readouterr().out
+    assert f"key {state.key} aur repository (pkgkiln) on " in out
+    assert out.splitlines()[1] == f"signer {person} Alice <alice@example.org>"
+    assert repos.run_signers("list", [], verbose=True) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert "signer Alice <alice@example.org>" in lines and f"  fingerprint  {person}" in lines
+    assert "  expires      never" in lines and "  algorithm    ed25519" in lines
+
+
+def test_keys_that_expire(homes: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    home = homes / "expiring"
+    repokeys.ensure(home)
+    for name, when in (("Soon", "20d"), ("Later", "2y")):
+        made = repokeys.gpg(
+            home, "--passphrase", "", "--quick-gen-key", f"{name}: x <x@example.org>", "ed25519", "sign", when
+        )
+        assert made.returncode == 0
+    listing = repokeys.gpg(home, "--armor", "--export").stdout
+    keys = {key.names[0]: key for key in repokeys.read_keys(listing).values()}
+    soon, later = keys["Soon: x <x@example.org>"], keys["Later: x <x@example.org>"]
+    for key in (soon, later):
+        repos.print_key("signer", key.fingerprint, key, verbose=False)
+    first, second = capsys.readouterr().out.splitlines()
+    assert first.endswith(f"Soon: x <x@example.org> (expires {repokeys.day(soon.expires)})")
+    assert second.endswith("Later: x <x@example.org>")
+    soon.expires = soon.created
+    assert soon.expiry.startswith("expired ")
 
 
 def test_export_without_a_key(system: build.SystemRepo, capsys: pytest.CaptureFixture[str]) -> None:
