@@ -733,14 +733,15 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.build_menu(summary, updates, self.state.get("failures", []), error)
 
     def repository_items(self) -> list[MenuItem]:
-        """The menu's part of the system repository, each with copying the command that does it."""
+        """The menu's part of the system and its repository: what there is, each with copying the
+        command that does it, and then what does all of it."""
+        items = [MenuItem(RESTART)] if self.restart else []
         if not self.repo:
-            return []
+            return items
         name = self.repo.get("repository", "")
         sync = MenuItem(
             "Copy pkgkiln sync", lambda: self.copy_command("pkgkiln sync", "the sync command", self.repo)
         )
-        items = [MenuItem(separator=True)]
         pending, first = self.repo.get("updates") or [], self.repo.get("first") or []
         if pending:
             listed = [MenuItem(f"{u['name']}  {u['old']} → {u['new']}") for u in pending[:LISTED]]
@@ -755,17 +756,6 @@ class Tray(Gio.Application):  # type: ignore[misc]
                     children=[MenuItem(shorten(f"{base}: {reasons.get(base, '')}")) for base in first],
                 )
             )
-        if stuck := self.repo.get("stuck"):
-            items.append(
-                MenuItem(
-                    f"{plural(len(stuck), 'package')} held at an old version by the PKGBUILD",
-                    children=[MenuItem(f"{package}: {needs}") for package, needs in sorted(stuck.items())],
-                )
-            )
-        if pending or first or self.prepared.get("waiting") or self.prepared.get("ready"):
-            items.append(MenuItem("Build and upgrade in a terminal", self.on_upgrade))
-        if self.repo.get("rebuilds") and system_repository(name):
-            items.append(MenuItem("Prepare the rebuilds", self.on_prepare))
         if waiting := self.prepared.get("waiting"):
             items.append(
                 MenuItem(
@@ -803,22 +793,31 @@ class Tray(Gio.Application):  # type: ignore[misc]
                     children=[*due, MenuItem(separator=True), sync],
                 )
             )
-        items.append(MenuItem(f"{name} checked: {format_time(self.repo.get('checked'))}"))
+        if stuck := self.repo.get("stuck"):
+            items.append(
+                MenuItem(
+                    f"{plural(len(stuck), 'package')} held at an old version by the PKGBUILD",
+                    children=[MenuItem(f"{package}: {needs}") for package, needs in sorted(stuck.items())],
+                )
+            )
+        # pkgkiln up, which reinstalls as well
+        reinstall = self.repo.get("reinstall")
+        if pending or first or reinstall or self.prepared.get("waiting") or self.prepared.get("ready"):
+            items.append(MenuItem("Build and upgrade in a terminal", self.on_upgrade))
+        if self.repo.get("rebuilds") and system_repository(name):
+            items.append(MenuItem("Prepare the rebuilds", self.on_prepare))
         return items
 
     def build_menu(
         self, summary: str, updates: list[dict[str, Any]], failures: list[dict[str, Any]], error: str | None
     ) -> None:
-        """Rebuild the menu and tell the tray to read it again."""
-        items = [MenuItem(summary)]
-        items += [MenuItem(f"{update_name(u)}  {u['current']} → {u['new']}") for u in updates]
-        items += self.repository_items()
-        items += [MenuItem(RESTART)] if self.restart else []
-        items += [MenuItem(separator=True)]
-        if self.checking:
-            items.append(MenuItem("Checking…"))
-        elif self.state:
-            items.append(MenuItem(f"Last check: {format_time(self.state.get('checked'))}"))
+        """Rebuild the menu and tell the tray to read it again: the checkout's outdated packages, the
+        system and its repository, the notes and problems, and the checks, with a line between them."""
+        outdated = [MenuItem(f"{update_name(u)}  {u['current']} → {u['new']}") for u in updates]
+        if updates:
+            outdated = [MenuItem(summary), *outdated, MenuItem("Copy pkgkiln-dev upgrade", self.on_copy)]
+        repository = self.repository_items()
+        items: list[MenuItem] = []
         if error:
             items.append(MenuItem(shorten(f"Check failed: {error}")))
         rate_limited = self.state.get("rate_limited") or {}
@@ -877,14 +876,19 @@ class Tray(Gio.Application):  # type: ignore[misc]
                     children=[self.upstream_item(note, "the AUR's page") for note in aur],
                 )
             )
-        items += [
-            MenuItem(separator=True),
-            MenuItem("Check now", self.on_check, enabled=not self.checking),
-            *([MenuItem("Copy upgrade command", self.on_copy, enabled=bool(updates))] if self.state else []),
+        checks = []
+        if self.repo:
+            checks.append(MenuItem(f"System checked: {format_time(self.repo.get('checked'))}"))
+        if self.state:
+            checks.append(MenuItem(f"Upstream versions checked: {format_time(self.state.get('checked'))}"))
+        checks += [
+            MenuItem("Checking…" if self.checking else "Check now", self.on_check, enabled=not self.checking),
             MenuItem("Quit", self.quit),
         ]
+        groups = [group for group in (outdated, repository, items) if group] or [[MenuItem(summary)]]
+        separated = [item for group in groups for item in (*group, MenuItem(separator=True))]
         self.revision += 1
-        self.root = MenuItem(children=items)
+        self.root = MenuItem(children=[*separated, *checks])
         self.items = {}
         # New IDs for each revision, so a click in a menu that was open during a change does nothing
         # rather than hitting another item

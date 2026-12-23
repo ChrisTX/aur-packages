@@ -69,13 +69,11 @@ def test_the_menu_of_an_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
     icon = tray_icon.Tray()
     icon.repo = UPGRADE
     found = icon.repository_items()
-    assert labels(found)[:5] == [
-        "41 system updates",
-        "1 package to build before the upgrade",
-        "1 package held at an old version by the PKGBUILD",
-        "Build and upgrade in a terminal",
-        "Prepare the rebuilds",
-    ]
+    # What there is, then what does it
+    names = labels(found)
+    assert names[:2] == ["41 system updates", "1 package to build before the upgrade"]
+    assert "1 package held at an old version by the PKGBUILD" in names[2:-2]
+    assert names[-2:] == ["Build and upgrade in a terminal", "Prepare the rebuilds"]
     updates = next(item for item in found if item.label == "41 system updates")
     assert len(updates.children) == tray_icon.LISTED + 1 and updates.children[-1].label == "… and 1 more"
     icon.update()
@@ -93,6 +91,35 @@ def test_the_menu_of_an_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tray_icon, "replaced_kernel", lambda: "7.3.10-zen1-1-zen")
     icon.update()
     assert (icon.title, icon.status) == (f"pkgkiln: {tray_icon.RESTART}", "Active")
+
+
+def test_the_menu_as_a_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tray_icon, "system_repository", lambda name: False)
+    monkeypatch.setattr(tray_icon, "replaced_kernel", lambda: "")
+    icon = tray_icon.Tray()
+
+    def menu() -> list[str]:
+        icon.update()
+        return ["-" if item.separator else item.label.split(":")[0] for item in icon.root.children]
+
+    checks = ["System checked", "Upstream versions checked", "Check now", "Quit"]
+    icon.state = {"checked": "2026-12-23T08:01:00+00:00", "updates": []}
+    icon.repo = {
+        "repository": "ours",
+        "checked": "2026-12-23T09:06:44+00:00",
+        "updates": [{"name": "cppcheck", "old": "1-1", "new": "2-1"}],
+        "reinstall": ["devtools"],
+    }
+    system = ["1 system update", "1 package to reinstall", "Build and upgrade in a terminal", "-"]
+    # Nothing twice, and no command for outdated packages without any
+    assert menu() == [*system, *checks]
+    icon.state["updates"] = [{"package": "tool", "pkgbase": "tool", "current": "1", "new": "2"}]
+    assert menu() == ["1 package outdated", "tool  1 → 2", "Copy pkgkiln-dev upgrade", "-", *system, *checks]
+    # Only something to reinstall, which the upgrade does as well
+    icon.state["updates"], icon.repo["updates"] = [], []
+    assert menu() == [*system[1:], *checks]
+    icon.repo["reinstall"] = []
+    assert menu() == ["Everything up to date", "-", *checks]
 
 
 def test_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
