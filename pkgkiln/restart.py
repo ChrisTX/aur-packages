@@ -10,6 +10,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -162,6 +163,70 @@ def ask(services: Sequence[str]) -> list[str]:
         )
 
 
+def progress(services: Sequence[str]) -> dict[str, dict[str, str]]:
+    """How far systemd is with each service: its state, the start it's from (InvocationID), and the
+    job it still has for it, if any."""
+    command = ["systemctl", "show", "--property=Id,ActiveState,InvocationID,Job", "--", *services]
+    shown = subprocess.run(command, capture_output=True, text=True, check=False).stdout
+    blocks = [dict(line.split("=", 1) for line in b.splitlines() if "=" in line) for b in shown.split("\n\n")]
+    # In the order they were asked for: an alias has the Id of another
+    return dict(zip(services, blocks, strict=False))
+
+
+def waiting_line(services: Sequence[str], seconds: float) -> str:
+    """What is waited for, in one line of the terminal."""
+    names = [service.removesuffix(".service") for service in services]
+    end = f" ({seconds:.0f} s)"
+    room = shutil.get_terminal_size().columns - len(end) - 1
+    text = f"  waiting for {', '.join(names)}"
+    return (text if len(text) <= room else text[: room - 1] + "…") + end
+
+
+def restart(services: Sequence[str]) -> bool:
+    """Restart services, saying which are through while the others still stop or start; whether all of
+    them run again. One command for all: systemd does them at the same time, in the order they need."""
+    before = progress(services)
+    left = list(services)
+    terminal = sys.stdout.isatty()
+    started = time.monotonic()
+    began = False
+    width = max(len(service.removesuffix(".service")) for service in services)
+
+    def through(service: str, now: dict[str, str], restarted: bool) -> None:
+        if not restarted and now.get("ActiveState") == "active":
+            # systemctl failed before it, e.g. as the password was wrong
+            word = style.paint("not restarted", style.WARNING)
+        elif now.get("ActiveState") == "active":
+            word = style.paint("restarted", style.GOOD)
+        else:
+            word = style.paint("didn't start again", style.WARNING)
+        print(f"  {service.removesuffix('.service'):<{width}}  {word}", flush=True)
+        left.remove(service)
+
+    with subprocess.Popen([*auth(), "systemctl", "restart", "--", *services]) as process:
+        while True:
+            try:
+                code: int | None = process.wait(timeout=0.3)
+            except subprocess.TimeoutExpired:
+                code = None
+            now = progress(left)
+            again = {
+                s for s in left if now.get(s, {}).get("InvocationID") != before.get(s, {}).get("InvocationID")
+            }
+            # Nothing is said until systemd has the jobs: sudo may still ask for the password
+            began = began or bool(again) or any(state.get("Job") for state in now.values())
+            if terminal and began:
+                print("\r\x1b[K", end="")
+            for service in list(left):
+                state = now.get(service, {})
+                if code is not None or (service in again and not state.get("Job")):
+                    through(service, state, service in again)
+            if code is not None:
+                return code == 0
+            if terminal and began and left:
+                print(waiting_line(left, time.monotonic() - started), end="", flush=True)
+
+
 def run_services(interactive: bool) -> int:
     """List the services to restart, and restart those the person chooses."""
     running = running_services()
@@ -191,10 +256,9 @@ def run_services(interactive: bool) -> int:
     picked = ask(services) if interactive else []
     if not picked:
         return status
-    if subprocess.run([*auth(), "systemctl", "restart", "--", *picked], check=False).returncode:
+    if not restart(picked):
         print("Not all of them started again: systemctl --failed lists those", file=sys.stderr)
         return 1
-    print(f"Restarted: {' '.join(service.removesuffix('.service') for service in picked)}")
     return status
 
 

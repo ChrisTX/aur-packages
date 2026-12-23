@@ -97,6 +97,12 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     monkeypatch.setattr(restart, "running_services", lambda: [restart.Service("auditd.service", "", 0, True)])
     monkeypatch.setattr(restart, "older_than_their_package", lambda services: OLDER)
     monkeypatch.setattr(restart, "auth", lambda: ["root"])
+
+    def restarted(services: list[str]) -> bool:
+        commands.append(["restart", *services])
+        return True
+
+    monkeypatch.setattr(restart, "restart", restarted)
     monkeypatch.setattr(shutil, "which", lambda name: name)
     return commands
 
@@ -109,7 +115,7 @@ def test_only_chosen_services_restart(
         left = list(answers)
         monkeypatch.setattr("builtins.input", lambda prompt: left.pop(0))
         assert restart.run_services(interactive=bool(answers)) == 0 and not left
-        return [service for command in ran if "restart" in command for service in command[4:]]
+        return [service for command in ran if command[0] == "restart" for service in command[1:]]
 
     assert restarted("") == []
     out = capsys.readouterr().out
@@ -124,6 +130,51 @@ def test_only_chosen_services_restart(
     # Without archlinux-contrib, those its package tells about are left
     monkeypatch.setattr(shutil, "which", lambda name: None)
     assert restarted("a") == ["keycloak.service", "nginx.service"]
+
+
+def test_restart_says_which_are_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With a systemctl whose restart takes a while: quick is through before slow, broken fails."""
+    fake = tmp_path / "systemctl"
+    fake.write_text(f"""#!/bin/sh
+cd {tmp_path} || exit
+if [ "$1" = restart ]; then
+  touch jobs; sleep 0.5; touch quick; sleep 1; touch slow broken; rm jobs; exit 1
+fi
+shift 3
+for service; do
+  name=${{service%.service}}
+  echo "Id=$service"
+  if [ -e "$name" ]; then
+    echo InvocationID=2
+    [ "$name" = broken ] && echo ActiveState=failed || echo ActiveState=active
+  else
+    echo InvocationID=1; echo ActiveState=active
+    [ -e jobs ] && echo Job=7
+  fi
+  echo
+done
+""")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:{os.environ['PATH']}")
+    monkeypatch.setattr(restart, "auth", list)
+    assert not restart.restart(["broken.service", "quick.service", "slow.service"])
+    assert [line.split(maxsplit=1) for line in capsys.readouterr().out.splitlines()] == [
+        ["quick", "restarted"],
+        ["broken", "didn't start again"],
+        ["slow", "restarted"],
+    ]
+    # A command that fails before systemd has the jobs, at the password
+    for name in ("quick", "slow", "broken"):
+        (tmp_path / name).unlink()
+    monkeypatch.setattr(restart, "auth", lambda: ["false"])
+    assert not restart.restart(["quick.service"])
+    assert capsys.readouterr().out.split(maxsplit=1) == ["quick", "not restarted\n"]
+    monkeypatch.setenv("COLUMNS", "40")
+    assert restart.waiting_line(["a.service"], 3.2) == "  waiting for a (3 s)"
+    long = restart.waiting_line(["a-long-name.service"] * 9, 12)
+    assert len(long) < 40 and long.endswith("… (12 s)")
 
 
 def test_the_steps(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
