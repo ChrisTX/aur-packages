@@ -16,11 +16,13 @@ import base64
 import getpass
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,11 +30,15 @@ from typing import Any
 
 from pkgkiln import repodb, repokeys, system
 from pkgkiln import signing as signing_module
+from pkgkiln import system as system_side
 from pkgkiln.build import PACKAGE_FILE, BuildError, SystemRepo, package_files, repo_filenames
 from pkgkiln.repostate import RepoState
 from pkgkiln.system import SYSTEM_STATE
 
 MANIFEST = "change.json"
+PACMAN_CONF = Path("/etc/pacman.conf")
+# What a repository may be called: a section of pacman.conf, a file and part of a URL
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 
 
 @dataclass
@@ -69,6 +75,9 @@ class Change:
     public_key: str = ""
     # Move the repository to root (repo migrate): its owner's state folder, copied to the system's
     migrate: str = ""
+    # Its new name (repo migrate --name), and its new folder with --folder
+    rename: str = ""
+    folder: str = ""
 
     def manifest(self) -> dict[str, Any]:
         return {
@@ -90,6 +99,8 @@ class Change:
             "publish": self.publish,
             "public_key": self.public_key,
             "migrate": self.migrate,
+            "rename": self.rename,
+            "folder": self.folder,
         }
 
     @classmethod
@@ -119,6 +130,8 @@ class Change:
             publish=dict(data.get("publish", {})),
             public_key=str(data.get("public_key", "")),
             migrate=str(data.get("migrate", "")),
+            rename=str(data.get("rename", "")),
+            folder=str(data.get("folder", "")),
         )
 
 
@@ -400,6 +413,8 @@ def apply(change: Change, system: SystemRepo) -> Result:
         if change.forget_missing:
             state.forget_missing(read_entries(system))
         state.save()
+        if change.rename or change.folder:
+            rename(system, state, change.rename or system.name, change.folder)
         return result
 
 
@@ -431,6 +446,98 @@ def migrate(system: SystemRepo, owners_state: Path) -> None:
     if as_root:
         for path in [system.root, *system.root.iterdir()]:
             os.chown(path, 0, 0, follow_symlinks=False)
+
+
+def renamed_section(conf: str, old: str, new: str, folder: Path | None) -> str:
+    """A pacman.conf with a repository's section renamed, and its file:// server in the new folder."""
+    parts = re.split(r"(?m)^(?=[ \t]*\[)", conf)
+    header = re.compile(rf"[ \t]*\[{re.escape(old)}\]")
+    sections = [index for index, part in enumerate(parts) if header.match(part)]
+    if len(sections) != 1:
+        raise BuildError(f"{PACMAN_CONF} doesn't have one section [{old}] of its own, but {len(sections)}")
+    section = header.sub(f"[{new}]", parts[sections[0]], count=1)
+    if folder is not None:
+        server = re.compile(r"(?m)^([ \t]*Server[ \t]*=[ \t]*)file://.*$")
+        section, found = server.subn(lambda m: f"{m[1]}file://{urllib.parse.quote(str(folder))}", section)
+        if found != 1:
+            raise BuildError(f"The section [{old}] of {PACMAN_CONF} doesn't have one file:// server")
+    parts[sections[0]] = section
+    return "".join(parts)
+
+
+def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None:
+    """Give a repository that belongs to root another name, and with folder another folder: its
+    database, its state, and its section of pacman.conf, by which everything finds it. The signatures
+    stay valid, they don't cover names. A served one keeps its old names as links, for the clients
+    that still use them. Everything is checked before anything is changed."""
+    old, target = system.name, Path(folder) if folder else system.root
+    if not NAME.match(name) or name in ("local", "options"):
+        raise BuildError(f"{name} isn't a name for a repository")
+    if not system_side.system_repository(old):
+        raise BuildError(f"{old} doesn't belong to root yet")
+    if name == old and target == system.root:
+        raise BuildError(f"{old} is called that already, in {system.root}")
+    state_folder, staged = SYSTEM_STATE / old, system_side.staging(old)
+    if name != old and ((SYSTEM_STATE / name).exists() or list(system.root.glob(f"{name}.db*"))):
+        raise BuildError(f"There is a repository {name} already")
+    if staged.is_dir() and package_files(staged):
+        raise BuildError(f"Builds wait in {staged}: publish them first (pkgkiln sync)")
+    if not target.is_absolute():
+        raise BuildError(f"{target} isn't an absolute path")
+    # The same folder at two places, a mount of its own, needs only the new one in pacman.conf
+    moves = not (target.exists() and target.samefile(system.root))
+    if moves and target.exists():
+        raise BuildError(f"{target} is there already")
+    if moves and (system.root.is_mount() or target.parent.stat().st_dev != system.root.stat().st_dev):
+        raise BuildError(
+            f"{system.root} is a mount, or {target} on another file system: mount it at {target} as well first"
+        )
+    conf = PACMAN_CONF.resolve()
+    text = renamed_section(conf.read_text(), old, name, target if folder else None)
+
+    root = system.root
+    if name != old:
+        for path in sorted(root.glob(f"{old}.*")):
+            rest = path.name.removeprefix(old)
+            if not re.fullmatch(r"\.(db|files)(\.tar(\.\w+)?)?(\.sig)?|\.asc", rest):
+                continue  # .old, .conf and the lock
+            if path.is_symlink():
+                (root / f"{name}{rest}").symlink_to(str(path.readlink()).replace(old, name, 1))
+            else:
+                os.link(path, root / f"{name}{rest}")
+    if state.published:
+        url = str(state.publish["url"]).rstrip("/")
+        if moves and url.endswith(f"/{root.name}"):
+            url = f"{url.removesuffix(root.name)}{target.name}"
+        state.publish["url"] = url
+        state.save()
+    if name != old:
+        os.rename(state_folder, SYSTEM_STATE / name)
+    if moves:
+        os.rename(root, target)
+        if state.published:
+            root.symlink_to(os.path.relpath(target, root.parent))
+    temporary = conf.with_name(f".{conf.name}.pkgkiln")
+    temporary.write_text(text)
+    shutil.copystat(conf, temporary)
+    os.replace(temporary, conf)
+
+    # From here on it goes by its new name; what is left of the old one
+    if name != old:
+        for path in sorted(target.glob(f"{old}.*")):
+            path.unlink()
+        if state.published:
+            for ending in (".db", ".db.sig", ".files", ".files.sig", ".asc"):
+                if (target / f"{name}{ending}").exists():
+                    (target / f"{old}{ending}").symlink_to(f"{name}{ending}")
+        shutil.rmtree(staged, ignore_errors=True)
+        system_side.summary_file(old).unlink(missing_ok=True)
+    if state.published:
+        from pkgkiln.repos import pacman_section  # here: repos imports this module
+
+        (target / f"{name}.conf").write_text(pacman_section(name, str(state.publish["url"])))
+    # The lock, which is taken by the old path
+    (target / f"{system.db.name}.lck").unlink(missing_ok=True)
 
 
 def writable(system: SystemRepo) -> bool:

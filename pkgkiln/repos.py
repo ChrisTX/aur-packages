@@ -207,16 +207,32 @@ def run_init(user_id: str) -> int:
     return 0
 
 
-def run_migrate(owners_state: str, user_id: str, dry_run: bool) -> int:
+def run_migrate(owners_state: str, user_id: str, dry_run: bool, name: str = "", folder: str = "") -> int:
     """Move the repository from its owning user to root (docs/design/library.md, Who owns what): its
     state to /var/lib/pkgkiln/repos, its folder to root, a key of its own, and you as its first
-    signer; one change, through sudo pkgkiln repo commit."""
+    signer; one change, through sudo pkgkiln repo commit. With name and folder, it gets those too, or
+    only them if it belongs to root already."""
     system = SystemRepo.find()
+    if name or folder:
+        print(
+            f"Renaming {system.name} ({system.root}) to {name or system.name} ({folder or system.root}): its "
+            "database, its state and its section of pacman.conf.",
+            file=sys.stderr,
+        )
+    if system_side.system_repository(system.name) and (name or folder):
+        if dry_run:
+            return 0
+        try:
+            commit.commit(commit.Change(system.name, rename=name, folder=folder), system)
+        except subprocess.CalledProcessError as error:
+            return error.returncode  # root's side has said why
+        print("pacman -Syu fetches its database under the new name", file=sys.stderr)
+        return 0
     if system_side.system_repository(system.name):
         print(f"{system.name} belongs to root already", file=sys.stderr)
         return 1
     owner = system.root.owner()
-    folder = (
+    owners_folder = (
         Path(owners_state)
         if owners_state
         else Path(pwd.getpwnam(owner).pw_dir) / ".local" / "state" / "pkgkiln" / "repos" / system.name
@@ -234,7 +250,7 @@ def run_migrate(owners_state: str, user_id: str, dry_run: bool) -> int:
         signers.setdefault(previous[0], previous[1])
     from_owner = f" (the key {owner} signed it with)" if previous is not None and previous[0] != own else ""
     print(
-        f"Moving {system.name} ({system.root}, {owner}'s) to root: its state from {folder} to "
+        f"Moving {system.name} ({system.root}, {owner}'s) to root: its state from {owners_folder} to "
         f"{system_side.SYSTEM_STATE / system.name}, its folder to root, a key of its own that signs its "
         f"database from now on, and as its signers {' and '.join(signers)}{from_owner}.",
         file=sys.stderr,
@@ -243,7 +259,9 @@ def run_migrate(owners_state: str, user_id: str, dry_run: bool) -> int:
         return 0
     change = commit.Change(
         system.name,
-        migrate=str(folder),
+        migrate=str(owners_folder),
+        rename=name,
+        folder=folder,
         create_key=user_id or f"{system.name} repository (pkgkiln) on {socket.gethostname()}",
         signers_add=signers,
     )

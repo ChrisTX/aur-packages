@@ -685,21 +685,37 @@ for _command in (
             ),
             Command(
                 "migrate",
-                "[--from DIR] [--user-id TEXT] [-n]",
+                "[--from DIR] [--user-id TEXT] [--name NAME] [--folder DIR] [-n]",
                 "Move the repository from its owning user (an aurutils user's) to root: its state from "
                 "the owner's $XDG_STATE_HOME/pkgkiln/repos (--from another folder) to "
                 "/var/lib/pkgkiln/repos, its folder and files to root, a key of its own that signs its "
                 "database from then on, and you as its first signer, with the key you sign with. One "
                 "change, applied through sudo pkgkiln repo commit, from the installed package. Its "
                 "packages keep their signatures; add the key that made them with repo signers add, if "
-                "it isn't yours. -n says what it would do",
+                "it isn't yours.\n\n"
+                "--name gives a repository that belongs to root, or does then, another name: its "
+                "database, its state and its section of pacman.conf, in one change; --folder moves it to "
+                "another folder, or if that is a second mount of the same one, only changes pacman.conf. "
+                "The signatures stay valid. A served repository (repo publish) keeps its old names and "
+                "address as links for its clients; delete those once they use the new ones. -n says what "
+                "it would do",
                 options=(
                     Option(("--from",), "the owner's state folder of the repository", "DIR", "dirs"),
                     Option(("--user-id",), "the user ID of the repository's key", "TEXT"),
+                    Option(("--name",), "the repository's new name", "NAME"),
+                    Option(("--folder",), "the repository's new folder", "DIR", "dirs"),
                     Option(("-n", "--dry-run"), "only say what it would do"),
                 ),
-                brief="Move the repository to root, with a key of its own",
-                run=lambda c, a: repos.run_migrate(getattr(a, "from") or "", a.user_id or "", a.dry_run),
+                brief="Move the repository to root, or rename it",
+                run=lambda c, a: alone(
+                    lambda: repos.run_migrate(
+                        getattr(a, "from") or "",
+                        a.user_id or "",
+                        a.dry_run,
+                        a.name or "",
+                        str(c.cwd / a.folder) if a.folder else "",
+                    )
+                ),
             ),
             Command(
                 "commit",
