@@ -86,8 +86,13 @@ def test_the_menu_of_an_upgrade(monkeypatch: pytest.MonkeyPatch) -> None:
     )
     # An older status.json, and nothing to do: the icon goes to the overflow
     icon.repo = {"repository": "aur", "reinstall": [], "rebuilds": {}, "aur": []}
+    monkeypatch.setattr(tray_icon, "replaced_kernel", lambda: "")
     icon.update()
     assert (icon.title, icon.status) == ("pkgkiln: Everything up to date", "Passive")
+    # A replaced kernel shows it again
+    monkeypatch.setattr(tray_icon, "replaced_kernel", lambda: "7.3.10-zen1-1-zen")
+    icon.update()
+    assert (icon.title, icon.status) == (f"pkgkiln: {tray_icon.RESTART}", "Active")
 
 
 def test_terminal(monkeypatch: pytest.MonkeyPatch) -> None:

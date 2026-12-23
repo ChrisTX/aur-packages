@@ -34,6 +34,7 @@ from typing import Any
 from gi.repository import Gio, GLib
 
 from pkgkiln import syncdb
+from pkgkiln.restart import replaced_kernel
 from pkgkiln.state import update_name
 from pkgkiln.status import plural
 from pkgkiln.system import STAGING, summary_file, system_repository
@@ -63,7 +64,9 @@ SETTLED = 5
 # How many updates the menu lists
 LISTED = 40
 # What upgrades the system: sync's builds first, then the reinstalls with the upgrade, in one transaction
-UPGRADE = "pkgkiln sync && pkgkiln reinstall --upgrade"
+UPGRADE = "pkgkiln up"
+# Said once an upgrade has replaced the running kernel
+RESTART = "Restart the computer for the new kernel"
 # Terminals to look for, and what comes before the command they run
 TERMINALS = {
     "xdg-terminal-exec": [],
@@ -355,6 +358,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.monitor: Gio.FileMonitor | None = None
         self.reload_source = 0
         self.checking = False
+        self.restart = False
         self.state: dict[str, Any] = {}
         # status.json, and the summary of the build user's preparation of its repository
         self.repo: dict[str, Any] = {}
@@ -689,7 +693,9 @@ class Tray(Gio.Application):  # type: ignore[misc]
         updates = self.state.get("updates", [])
         error = self.state.get("error")
         count = len({u["package"] for u in updates})
-        repository = repository_lines(self.repo, self.prepared)
+        # Looked up now rather than in status.json, which would still say so after the restart
+        self.restart = bool(replaced_kernel())
+        repository = repository_lines(self.repo, self.prepared) + ([RESTART] if self.restart else [])
         if count:
             summary = f"{count} package{'s' if count != 1 else ''} outdated"
         elif repository:
@@ -807,6 +813,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         items = [MenuItem(summary)]
         items += [MenuItem(f"{update_name(u)}  {u['current']} → {u['new']}") for u in updates]
         items += self.repository_items()
+        items += [MenuItem(RESTART)] if self.restart else []
         items += [MenuItem(separator=True)]
         if self.checking:
             items.append(MenuItem("Checking…"))

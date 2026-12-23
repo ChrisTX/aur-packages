@@ -1,0 +1,147 @@
+"""pkgkiln up, and what it says is left to do."""
+
+import os
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from pkgkiln import reinstall, restart, up
+
+REPORT = """:: Services with broken maps files
+Found: 5
+-------8<-------------------------------8<---------
+'cups.service'
+'gdm.service'
+'getty@tty1.service'
+'pkgkiln-prepare@ours.service'
+'nginx.service'
+-------8<-------------------------------8<---------
+:: Services missing on the system bus
+Found: 1
+-------8<-------------------------------8<---------
+'cups.service'
+-------8<-------------------------------8<---------
+"""
+
+
+def test_replaced_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(restart, "MODULES", tmp_path)
+    monkeypatch.setattr(restart, "CONTAINER", tmp_path / "container")
+    assert restart.replaced_kernel("7.1-zen") == ""  # no kernel installed at all
+    (tmp_path / "7.2-zen").mkdir()
+    (tmp_path / "7.2-zen" / "vmlinuz").touch()
+    assert restart.replaced_kernel("7.2-zen") == ""
+    # Modules of its own, e.g. from DKMS, can stay behind
+    (tmp_path / "7.1-zen").mkdir()
+    assert restart.replaced_kernel("7.1-zen") == "7.1-zen"
+    (tmp_path / "container").touch()
+    assert restart.replaced_kernel("7.1-zen") == ""
+
+
+def test_chosen() -> None:
+    services = ["a", "b", "c"]
+    assert restart.chosen("", services) == []
+    assert restart.chosen(" a ", services) == services
+    assert restart.chosen("3, 1 3", services) == ["a", "c"]
+    for wrong in ("0", "4", "1 x", "-1", "y"):
+        assert restart.chosen(wrong, services) is None
+
+
+@pytest.fixture
+def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """The commands run_services runs, with the report above."""
+    commands: list[list[str]] = []
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        output = REPORT if "checkservices" in command else "gdm.service\n" if "show" in command else ""
+        return subprocess.CompletedProcess(command, 0, output)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(restart, "auth", lambda: ["root"])
+    monkeypatch.setattr(shutil, "which", lambda name: name)
+    return commands
+
+
+def test_only_chosen_services_restart(
+    ran: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def restarted(*answers: str) -> list[str]:
+        ran.clear()
+        left = list(answers)
+        monkeypatch.setattr("builtins.input", lambda prompt: left.pop(0))
+        assert restart.run_services(interactive=bool(answers)) == 0 and not left
+        return [service for command in ran if "restart" in command for service in command[4:]]
+
+    assert restarted("") == []
+    out = capsys.readouterr().out
+    # Those that end the session are named, not offered; the unattended build isn't either
+    assert "their old files: gdm.service getty@tty1.service\n" in out
+    assert "2 services still run on" in out and "1 cups\n" in out and "2 nginx\n" in out
+    assert "prepare" not in out
+    assert restarted("9", "2") == ["nginx.service"]
+    assert restarted("a") == ["cups.service", "nginx.service"]
+    # Without someone to ask, only the list
+    assert restarted() == []
+
+
+def test_the_steps(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    steps: list[str] = []
+    results = {"sync": 0, "pacman": 0}
+    repository = {"ours": Path("/srv")}
+
+    def step(name: str) -> int:
+        steps.append(name)
+        return results.get(name, 0)
+
+    monkeypatch.setattr(up, "local_repositories", lambda: repository)
+    monkeypatch.setattr(reinstall, "names_to_reinstall", lambda: ["ours/tool"])
+    monkeypatch.setattr(up, "finish", lambda command: step(command[1]))
+    monkeypatch.setattr(up, "auth", lambda: ["root"])
+    monkeypatch.setattr(restart, "run_check", lambda interactive: step("check"))
+    answers = [""]
+    monkeypatch.setattr("builtins.input", lambda prompt: answers[0])
+
+    def run(interactive: bool = True, dry_run: bool = False, check: bool = False) -> tuple[int, list[str]]:
+        steps.clear()
+        return up.run_up(lambda: step("sync"), interactive, dry_run, check), list(steps)
+
+    assert run() == (0, ["sync", "pacman", "check"])
+    assert run(check=True) == (0, ["check"])
+    capsys.readouterr()
+    assert run(dry_run=True) == (0, ["sync"])
+    assert "root pacman -Syu ours/tool" in capsys.readouterr().out
+    # sync failed: only if the person says so, and never after Ctrl-C
+    results["sync"] = 1
+    assert run() == run(interactive=False) == (1, ["sync"])
+    answers[0] = "y"
+    assert run() == (0, ["sync", "pacman", "check"])
+    results["sync"] = up.INTERRUPTED
+    assert run() == (up.INTERRUPTED, ["sync"])
+    # pacman declined or failed
+    results.update(sync=0, pacman=1)
+    assert run() == (1, ["sync", "pacman"])
+    # A machine that only installs
+    repository.clear()
+    results["pacman"] = 0
+    assert run() == (0, ["pacman", "check"])
+
+
+def test_ctrl_c_lets_pacman_finish(tmp_path: Path) -> None:
+    """The signal goes to both, as a terminal sends it: pacman cleans up for a while, and up waits."""
+    done = tmp_path / "done"
+    pacman = f"trap 'sleep 1; echo > {done}; exit 3' INT; echo > {done}.ready; while :; do sleep 0.05; done"
+    code = f"import sys; from pkgkiln import up; sys.exit(up.finish(['sh', '-c', {pacman!r}]))"
+    root = Path(up.__file__).parents[1]
+    with subprocess.Popen([sys.executable, "-c", code], cwd=root, start_new_session=True) as process:
+        deadline = time.monotonic() + 20
+        while not Path(f"{done}.ready").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.killpg(process.pid, signal.SIGINT)
+        assert process.wait(timeout=20) == 3
+    assert done.exists()

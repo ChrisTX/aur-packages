@@ -346,6 +346,8 @@ request), and builds what is newer, ours and the AUR's in one queue, ordered by 
   `--rebuild NAME…` and `--dependants` for rebuilding by hand, without per-package `aur sync` runs,
   since the queue isolates failures itself.
 - `pkgkiln reinstall`: today's command, for the host's pacman.
+- `pkgkiln up`: `sync`, `reinstall --upgrade`, then the kernel and the services to restart. Not
+  `upgrade`, which `pkgkiln-dev` has for our packages' upstream versions.
 - `pkgkiln status`: today's `aur-status`, for the AUR's packages of the repository.
 
 ### Upstream releases during sync

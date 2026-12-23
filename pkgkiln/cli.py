@@ -34,10 +34,12 @@ from pkgkiln import (
     rebuild,
     reinstall,
     repos,
+    review,
     search,
     status,
     sync,
     tray,
+    up,
     updates,
     upstream,
 )
@@ -150,6 +152,7 @@ USER_COMMANDS = frozenset(
         "build",
         "repo",
         "reinstall",
+        "up",
         "rebuild-check",
         "aur-status",
         "status",
@@ -293,6 +296,20 @@ def run_sync(checkout: Checkout, args: argparse.Namespace) -> int:
         plan_only=args.dry_run,
         unattended=args.prepare,
     )
+
+
+def run_up(checkout: Checkout, args: argparse.Namespace) -> int:
+    given = ["--dry-run"] if args.dry_run else []
+    parsed = parser_for(TABLE.commands["sync"]).parse_args(given)
+
+    def synced() -> int:
+        try:
+            return run_sync(checkout, parsed)
+        except (MissingTools, build.BuildError, network.Unreachable) as error:
+            print(error, file=sys.stderr)
+            return 1
+
+    return up.run_up(synced, review.interactive(), args.dry_run, args.check)
 
 
 SANITISERS = ("undefined", "address", "address,undefined")
@@ -868,6 +885,25 @@ for _command in (
         run=lambda checkout, args: reinstall.run_reinstall(args.dry_run, args.upgrade),
     ),
     Command(
+        "up",
+        "[-n] [-c]",
+        "Upgrade everything: build and publish what's due (sync, with its review), upgrade the system "
+        "with the packages rebuilt at the same version (reinstall --upgrade), and then name what "
+        "still runs from before: the kernel, if the upgrade has replaced it, and the services whose "
+        "files it has replaced, which it restarts if you choose them.\n\n"
+        "Services are restarted only by your choice, and those that would end your session, like the "
+        "login screen, aren't offered. They are found with checkservices, of archlinux-contrib. If "
+        "sync fails, it asks whether to upgrade the system anyway. On a machine without a "
+        "repository of its own, it leaves sync out. -c only does the last part, -n shows "
+        "what the first two would do.",
+        brief="Upgrade everything: sync, the system, and what to restart",
+        options=(
+            Option(("-n", "--dry-run"), "only show what would be built and pacman's command"),
+            Option(("-c", "--check"), "only look for what needs a restart"),
+        ),
+        run=lambda checkout, args: run_up(checkout, args),
+    ),
+    Command(
         "rebuild-check",
         "",
         "List the packages of the system repository that Arch Linux's packages, as pacman last synced "
@@ -1229,7 +1265,7 @@ GROUPS = {
         ("Finding packages", ("search", "info", "depends", "fetch")),
         (
             "Building and installing",
-            ("sync", "build", "repo", "reinstall", "rebuild-check", "status", "aur-status"),
+            ("up", "sync", "build", "repo", "reinstall", "rebuild-check", "status", "aur-status"),
         ),
         ("Setup", ("tray", "completion", "help")),
     ),

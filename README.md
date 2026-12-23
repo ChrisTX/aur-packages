@@ -38,7 +38,7 @@ pkgkiln sync powershell yay
 ```
 
 ```bash
-pkgkiln sync && pkgkiln reinstall -u
+pkgkiln up
 ```
 
 The first adds packages, the second upgrades them and the system. **[Setting up pkgkiln](docs/setup.md)** goes through the installation step by step; [the design](docs/design/library.md) explains how it works.

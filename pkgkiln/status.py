@@ -16,7 +16,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import aurstatus, aurweb, rebuild, reinstall, resolve, syncdb
+from pkgkiln import aurstatus, aurweb, rebuild, reinstall, resolve, restart, syncdb
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo
 from pkgkiln.registries import LocalRegistry, Registries
@@ -78,6 +78,7 @@ def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[s
         "first": sorted({entries[n].base for n in entries if n in installed} & set(broken)),
         "stuck": stuck,
         "updates": syncdb.updates(databases),
+        "replaced_kernel": restart.replaced_kernel(),
         "aur": aur,
     }
 
@@ -109,6 +110,8 @@ def lines(status: dict[str, Any]) -> list[str]:
         found += [f"  {update['name']} {update['old']} -> {update['new']}" for update in updates]
     if first := status.get("first"):
         found.append(f"To build before that upgrade (pkgkiln sync): {' '.join(first)}")
+    if kernel := status.get("replaced_kernel"):
+        found.append(f"Restart the computer: the running kernel, {kernel}, has been replaced")
     found += [f"AUR: {note['folder']}: {note['message']}" for note in status["aur"]]
     return found
 

@@ -85,12 +85,15 @@ Coming from another AUR helper, name the packages it installed; `pacman -Qmq` li
 One command upgrades the repository and then the system:
 
 ```bash
-pkgkiln sync && pkgkiln reinstall -u
+pkgkiln up
 ```
+
+At its end, it says whether the computer needs a restart for a new kernel, and lists the services that still run on files from before the upgrade (with `archlinux-contrib` installed), to restart those you choose. `pkgkiln up -c` only does that.
 
 | Command | What it does |
 | --- | --- |
 | `pkgkiln search TERM` | search Arch Linux's repositories, this checkout and the AUR at once |
+| `pkgkiln sync` | build and publish what's due, without upgrading the system |
 | `pkgkiln sync NAME` | add a package, or upgrade only that one |
 | `pkgkiln status` | what there is to do: updates, reviews, rebuilds |
 | `pkgkiln aur-status` | AUR packages that are orphaned, out of date or gone |
