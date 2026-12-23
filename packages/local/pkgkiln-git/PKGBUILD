@@ -40,6 +40,7 @@ checkdepends=(
 optdepends=(
   'nvchecker: for updates, upgrade and the daily check'
   'pacman-contrib: for upgrade and edits in the review (updpkgsums)'
+  'archlinux-contrib: for up to find the services to restart'
   'fzf: for the view of the review'
   'bat: to highlight files in the review'
   'git-delta: to highlight changes in the review'

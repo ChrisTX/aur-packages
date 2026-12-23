@@ -26,6 +26,7 @@ pkgbase = pkgkiln-git
 	depends = python-yaml
 	optdepends = nvchecker: for updates, upgrade and the daily check
 	optdepends = pacman-contrib: for upgrade and edits in the review (updpkgsums)
+	optdepends = archlinux-contrib: for up to find the services to restart
 	optdepends = fzf: for the view of the review
 	optdepends = bat: to highlight files in the review
 	optdepends = git-delta: to highlight changes in the review
