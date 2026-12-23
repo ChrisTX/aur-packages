@@ -920,7 +920,9 @@ for _command in (
         "says which other packages should be rebuilt before it.\n\n"
         "Services are restarted only by your choice, and those that would end your session, like the "
         "login screen, aren't offered. It finds those that started before their own package was "
-        "upgraded, and with checkservices, of archlinux-contrib, those with replaced libraries. If "
+        "upgraded, and those with replaced programs or libraries loaded, and lists them with the "
+        "package upgrades behind each, those with only a rebuild of the same version last. To choose, "
+        "name their numbers, or a package, for all it is behind. If "
         "sync fails, it asks whether to upgrade the system anyway. On a machine without a "
         "repository of its own, it leaves sync out. -c only does the last part, -n shows "
         "what the first two would do.",

@@ -1,59 +1,122 @@
 """pkgkiln up, and what it says is left to do."""
 
 import os
-import shutil
 import signal
 import subprocess
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pytest
 
-from pkgkiln import reinstall, restart, up
+from pkgkiln import causes, reinstall, restart, up
 
-REPORT = """:: Services with broken maps files
-Found: 5
--------8<-------------------------------8<---------
-'cups.service'
-'gdm.service'
-'getty@tty1.service'
-'pkgkiln-prepare@ours.service'
-'nginx.service'
--------8<-------------------------------8<---------
-:: Services missing on the system bus
-Found: 1
--------8<-------------------------------8<---------
-'cups.service'
--------8<-------------------------------8<---------
-"""
+Cause = causes.Cause
+OPENSSL = Cause("openssl", "3.6.1-1", "3.6.2-1")
+# What outdated finds; an unattended build isn't one to restart
+BEHIND = {
+    "auditd.service": [Cause("systemd-libs", "262.3-1", "263-1")],
+    "cups.service": [OPENSSL],
+    "gdm.service": [OPENSSL],
+    "getty@tty1.service": [OPENSSL],
+    "keycloak.service": [Cause("keycloak", "26.8.3-1", "26.8.4-1")],
+    "chronyd.service": [Cause("nettle", "3.10.2-1", "3.10.2-2")],
+    "pkgkiln-prepare@ours.service": [OPENSSL],
+}
 
 
-# keycloak is only found by its package, nginx by both
-OLDER = ["auditd.service", "keycloak.service", "nginx.service"]
+def test_causes() -> None:
+    assert str(OPENSSL) == "openssl 3.6.1 → 3.6.2" and not OPENSSL.rebuild()
+    rebuilt = Cause("nettle", "1:3-1", "1:3-2")
+    assert str(rebuilt) == "nettle 1:3-1 → 1:3-2" and rebuilt.rebuild()
+    assert str(Cause("own", "1-1", "1-1")) == "own 1-1 built again"
+    assert str(Cause("libgone.so.1")) == "libgone.so.1" and str(Cause("new", "", "1-1")) == "new 1-1"
+    log = causes.changes(
+        [
+            "[2026-12-01T10:00:00+0100] [ALPM] upgraded openssl (3.6.0-1 -> 3.6.1-1)\n",
+            "[2026-12-02T10:00:00+0100] [ALPM] upgraded openssl (3.6.1-1 -> 3.6.1-2)\n",
+            "[2026-12-03T10:00:00+0100] [ALPM] upgraded openssl (3.6.1-2 -> 3.6.2-1)\n",
+            "[2026-12-03T10:00:01+0100] [ALPM] reinstalled own (1-1)\n",
+            "[2026-12-03T10:00:02+0100] [PACMAN] Running 'pacman -Syu'\n",
+        ]
+    )
+    # From the version it started with to the present one, over all upgrades since
+    between = datetime.fromisoformat("2026-12-01T12:00:00+01:00").timestamp()
+    assert causes.cause("openssl", between, log) == OPENSSL
+    assert causes.cause("openssl", None, log) == Cause("openssl", "3.6.1-2", "3.6.2-1")
+    assert causes.cause("own", between, log) == Cause("own", "1-1", "1-1")
+    assert causes.cause("unknown", between, log) == Cause("unknown")
+    own = Cause("z", "1-1", "2-1")
+    assert causes.order([rebuilt, OPENSSL, own, OPENSSL], "z") == [own, OPENSSL, rebuilt]
 
 
-def test_older_than_their_package(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    for name, date, files in (
-        ("keycloak-2-1", 200, "%FILES%\nusr/\nusr/lib/systemd/system/keycloak.service\n"),
-        ("memcached-1-1", 100, "%FILES%\nusr/lib/systemd/system/memcached@.service\n"),
+def test_service_of() -> None:
+    assert causes.service_of("0::/system.slice/cups.service\n") == "cups.service"
+    nested = "0::/system.slice/system-getty.slice/getty@tty1.service"
+    assert causes.service_of(nested) == "getty@tty1.service"
+    user = "0::/user.slice/user-1000.slice/user@1000.service"
+    assert causes.service_of(f"{user}/init.scope") == "user@1000.service"
+    # A person's programs, a login session and containers, whose files are others
+    for other in (
+        f"{user}/app.slice/firefox.service",
+        "0::/user.slice/user-1000.slice/session-2.scope",
+        "0::/machine.slice/systemd-nspawn@x.service/payload",
+        "0::/system.slice/office.service/libpod-payload-1a2b",
+        "0::/init.scope",
     ):
-        folder = tmp_path / "local" / name
-        folder.mkdir(parents=True)
-        (folder / "files").write_text(files)
-        (folder / "desc").write_text(f"%NAME%\nx\n\n%BUILDDATE%\n999\n\n%INSTALLDATE%\n{date}\n")
-    units = "/usr/lib/systemd/system"
+        assert causes.service_of(other) is None
+
+
+def test_replaced_maps() -> None:
+    text = """\
+/proc/8/maps:7f00-7f01 r-xp 00000000 00:1b 123                        /usr/lib/libfoo.so.1.2 (deleted)
+/proc/8/maps:7f01-7f02 r--p 00000000 00:1b 123                        /usr/lib/libdata.so.1 (deleted)
+/proc/8/maps:7f02-7f03 r-xs 00000000 00:1b 123                        /memfd:jit (deleted)
+/proc/9/maps:7f00-7f01 r-xp 00000000 00:1b 123                        /usr/lib/a b (deleted)
+"""
+    assert causes.replaced_maps(text) == {"8": {"/usr/lib/libfoo.so.1.2"}, "9": {"/usr/lib/a b"}}
+
+
+def local_package(root: Path, name: str, version: str, date: int, *files: str) -> None:
+    folder = root / "local" / f"{name}-{version}"
+    folder.mkdir(parents=True)
+    (folder / "files").write_text("%FILES%\n" + "\n".join(files) + "\n")
+    (folder / "desc").write_text(f"%NAME%\n{name}\n\n%BUILDDATE%\n999\n\n%INSTALLDATE%\n{date}\n")
+
+
+def test_outdated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    units = "usr/lib/systemd/system"
+    local_package(tmp_path, "keycloak", "2-1", 200, "usr/", f"{units}/keycloak.service")
+    local_package(tmp_path, "memcached", "1-1", 100, f"{units}/memcached@.service", "usr/bin/memcached")
+    # Libraries whose version is in their name, now in another one, and two that differ in a number
+    local_package(tmp_path, "nghttp2", "2-1", 200, "usr/lib/libnghttp2.so.14.31.0")
+    local_package(tmp_path, "nghttp3", "1-1", 100, "usr/lib/libnghttp3.so.9.1.0")
+    local_package(tmp_path, "systemd", "263-1", 200, "usr/lib/systemd/libsystemd-shared-263-1.so")
+    stamp = "[1970-01-01T00:03:20+0000] [ALPM] upgraded"
+    log = tmp_path / "pacman.log"
+    log.write_text("".join(f"{stamp} {name} (1-1 -> 2-1)\n" for name in ("keycloak", "nghttp2", "systemd")))
+    monkeypatch.setattr(restart, "pacman_path", lambda setting: log if setting == "LogFile" else tmp_path)
     services = [
-        restart.Service("keycloak.service", f"{units}/keycloak.service", 150),
-        restart.Service("memcached@sogo.service", f"{units}/memcached@.service", 150),
-        restart.Service("own.service", "/etc/systemd/system/own.service", 1),
+        restart.Service("keycloak.service", f"/{units}/keycloak.service", 150),
+        restart.Service("memcached@sogo.service", f"/{units}/memcached@.service", 150),
+        restart.Service("own.service", "/etc/systemd/system/own.service", 150),
     ]
-    answer = subprocess.CompletedProcess([], 0, f"{tmp_path}/\n")
-    monkeypatch.setattr(subprocess, "run", lambda *_, **__: answer)
-    assert restart.older_than_their_package(services) == ["keycloak.service"]
+    keycloak = Cause("keycloak", "1-1", "2-1")
+    assert restart.outdated(services, {}) == {"keycloak.service": [keycloak]}
+    libraries = [
+        "/usr/lib/libnghttp2.so.14.30.0",
+        "/usr/lib/systemd/libsystemd-shared-262.3-1.so",
+        "/usr/lib/libgone.so.1",
+    ]
+    assert restart.outdated(services, {"own.service": libraries})["own.service"] == [
+        Cause("libgone.so.1"),
+        Cause("nghttp2", "1-1", "2-1"),
+        Cause("systemd", "1-1", "2-1"),
+    ]
     # Restarted by a hook of its own after the upgrade
     services[0].started = 201
-    assert restart.older_than_their_package(services) == []
+    assert restart.outdated(services, {}) == {}
 
 
 def test_replaced_kernel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -79,57 +142,76 @@ def test_chosen() -> None:
     # Without the ones named: of all, or of those picked
     assert restart.chosen("^2", services) == restart.chosen("a ^2", services) == ["w", "y", "z"]
     assert restart.chosen("1-3 ^2-3", services) == ["w"]
-    for wrong in ("0", "5", "3-5", "3-2", "1 x", "-1", "y", "^", "^9", "1-"):
+    assert restart.chosen("x 4", services) == ["x", "z"]
+    for wrong in ("0", "5", "3-5", "3-2", "1 q", "-1", "yes", "^", "^9", "1-"):
         assert restart.chosen(wrong, services) is None
 
 
 @pytest.fixture
-def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
-    """The commands run_services runs, with the report above."""
-    commands: list[list[str]] = []
+def restarts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The services run_services restarts, of those above."""
+    services: list[str] = []
 
-    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-        commands.append(command)
-        output = REPORT if "checkservices" in command else "gdm.service\n" if "show" in command else ""
-        return subprocess.CompletedProcess(command, 0, output)
-
-    monkeypatch.setattr(subprocess, "run", run)
-    monkeypatch.setattr(restart, "running_services", lambda: [restart.Service("auditd.service", "", 0, True)])
-    monkeypatch.setattr(restart, "older_than_their_package", lambda services: OLDER)
-    monkeypatch.setattr(restart, "auth", lambda: ["root"])
-
-    def restarted(services: list[str]) -> bool:
-        commands.append(["restart", *services])
+    def restarted(picked: list[str]) -> bool:
+        services.extend(picked)
         return True
 
     monkeypatch.setattr(restart, "restart", restarted)
-    monkeypatch.setattr(shutil, "which", lambda name: name)
-    return commands
+    monkeypatch.setattr(restart, "running_services", lambda: [restart.Service("auditd.service", "", 0, True)])
+    monkeypatch.setattr(restart, "display_manager", lambda: "gdm.service")
+    monkeypatch.setattr(restart, "outdated", lambda services, replaced: BEHIND)
+    monkeypatch.setattr(causes, "replaced_files", dict)
+    return services
 
 
 def test_only_chosen_services_restart(
-    ran: list[list[str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    restarts: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     def restarted(*answers: str) -> list[str]:
-        ran.clear()
+        restarts.clear()
         left = list(answers)
         monkeypatch.setattr("builtins.input", lambda prompt: left.pop(0))
         assert restart.run_services(interactive=bool(answers)) == 0 and not left
-        return [service for command in ran if command[0] == "restart" for service in command[1:]]
+        return list(restarts)
 
     assert restarted("") == []
-    out = capsys.readouterr().out
     # Those that end the session are named, not offered; the unattended build isn't either
-    assert "their old files: auditd.service gdm.service getty@tty1.service\n" in out
-    assert "3 services still run on" in out and "2 keycloak\n" in out and out.count("nginx") == 1
-    assert "prepare" not in out
+    assert (
+        capsys.readouterr().out
+        == """\
+Until you restart the computer, these keep their old files:
+  auditd      systemd-libs 262.3 → 263
+  gdm         openssl 3.6.1 → 3.6.2
+  getty@tty1  openssl 3.6.1 → 3.6.2
+
+2 services still run on files from before a new version:
+  1  cups      openssl 3.6.1 → 3.6.2
+  2  keycloak  keycloak 26.8.3 → 26.8.4
+1 service still runs on files from before a rebuild of the same version:
+  3  chronyd  nettle 3.10.2-1 → 3.10.2-2
+"""
+    )
     assert restarted("9", "2") == ["keycloak.service"]
-    assert restarted("a") == ["cups.service", "keycloak.service", "nginx.service"]
+    assert restarted("a") == ["cups.service", "keycloak.service", "chronyd.service"]
+    # By the package behind them; one behind none that can be restarted isn't an answer
+    assert restarted("openssl") == ["cups.service"]
+    assert restarted("systemd-libs", "^nettle") == ["cups.service", "keycloak.service"]
     # Without someone to ask, only the list
     assert restarted() == []
-    # Without archlinux-contrib, those its package tells about are left
-    monkeypatch.setattr(shutil, "which", lambda name: None)
-    assert restarted("a") == ["keycloak.service", "nginx.service"]
+    # Without root's look at the libraries, what is known is still listed
+    monkeypatch.setattr(causes, "replaced_files", lambda: None)
+    assert restart.run_services(interactive=False) == 1
+    assert "may be missing here" in capsys.readouterr().err
+
+
+def test_long_lists_wrap(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setenv("COLUMNS", "60")
+    many = [Cause(f"library{n}", "1.0-1", "1.1-1") for n in range(4)]
+    restart.listed(["a.service"], {"a.service": many}, 1)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0].startswith("  1  a  library0 1.0 → 1.1, ") and len(lines) == 2
+    assert lines[1].startswith("        library") and lines[1].endswith("library3 1.0 → 1.1")
+    assert all(len(line) <= 60 for line in lines)
 
 
 def test_restart_says_which_are_through(

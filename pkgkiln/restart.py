@@ -1,7 +1,6 @@
 """What still runs from before an upgrade: the kernel, whose modules are gone once pacman has replaced
-it, and the services with files that were replaced under them. Two checks find those: checkservices of
-archlinux-contrib, which sees the programs and libraries a service has loaded, and the time its package
-was upgraded, for the rest, like the jars of a Java service or the modules of a Python one."""
+it, and the services with files that were replaced under them, with the package upgrades behind each
+(causes.py)."""
 
 from __future__ import annotations
 
@@ -10,19 +9,21 @@ import re
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
-from collections.abc import Collection, Sequence
+from collections import Counter
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from pkgkiln import style
+from pkgkiln import causes, style
 from pkgkiln.build import auth
+from pkgkiln.causes import Cause
 
 MODULES = Path("/usr/lib/modules")
 # Of a container, which runs its host's kernel
 CONTAINER = Path("/run/systemd/container")
 # Without pacdiff, a reload of systemd, restarts and the failed units: it only reports then
-CHECK = ("checkservices", "-P", "-L", "-R", "-F")
 # Restarting these ends the session of the person who asks, or the system's
 SESSION = re.compile(
     r"(user|getty|serial-getty|container-getty|autovt|kmsconvt)@.*|display-manager|dbus(-broker)?|systemd-logind"
@@ -77,32 +78,47 @@ def running_services() -> list[Service]:
     return services
 
 
-def installed_since(units: Collection[str], database: Path) -> dict[str, int]:
-    """When the package of each unit file was installed or last upgraded, from pacman's local
+def installed_since(units: Collection[str], database: Path) -> dict[str, tuple[str, int]]:
+    """The package of each unit file and when it was installed or last upgraded, from pacman's local
     database; a unit no package has is left out."""
     wanted = {unit.lstrip("/"): unit for unit in units if unit}
     since = {}
     for files in database.glob("local/*/files"):
         owned = wanted.keys() & set(files.read_text().splitlines())
         if owned and (date := re.search(r"%INSTALLDATE%\n(\d+)", (files.parent / "desc").read_text())):
-            since.update({wanted[path]: int(date[1]) for path in owned})
+            package = files.parent.name.rsplit("-", 2)[0]
+            since.update({wanted[path]: (package, int(date[1])) for path in owned})
     return since
 
 
-def older_than_their_package(services: Sequence[Service]) -> list[str]:
-    """The services that started before the package with their unit file was last upgraded."""
-    dbpath = subprocess.run(["pacman-conf", "DBPath"], capture_output=True, text=True, check=True).stdout
-    since = installed_since({service.unit for service in services}, Path(dbpath.strip()))
-    return [service.name for service in services if service.started < since.get(service.unit, 0)]
+def pacman_path(setting: str) -> Path:
+    """A path of pacman's configuration."""
+    result = subprocess.run(["pacman-conf", setting], capture_output=True, text=True, check=True)
+    return Path(result.stdout.strip())
 
 
-def outdated_services() -> list[str] | None:
-    """The running services with replaced programs or libraries, None if that can't be checked."""
-    result = subprocess.run([*auth(), *CHECK], stdout=subprocess.PIPE, text=True, check=False)
-    if result.returncode:
-        return None
-    found = re.findall(r"(?m)^'(.+\.service)'$", result.stdout)
-    return list(dict.fromkeys(found))
+def outdated(services: Sequence[Service], replaced: Mapping[str, Collection[str]]) -> dict[str, list[Cause]]:
+    """The services that run on files from before an upgrade, with the upgrades: those with replaced
+    programs or libraries, and those that started before the package with their unit file was last
+    upgraded."""
+    database = pacman_path("DBPath")
+    packages = installed_since({service.unit for service in services}, database)
+    owners = causes.owners({path for paths in replaced.values() for path in paths}, database)
+    with pacman_path("LogFile").open(errors="replace") as lines:
+        log = causes.changes(lines)
+    known = {service.name: service for service in services}
+    found = {}
+    for name in {*known, *replaced}:
+        service = known.get(name)
+        started = service.started if service else None
+        own, upgraded = packages.get(service.unit if service else "", ("", 0))
+        behind = {causes.cause(own, started, log)} if started is not None and started < upgraded else set()
+        for path in replaced.get(name, ()):
+            package = owners.get(path)
+            behind.add(causes.cause(package, started, log) if package else Cause(Path(path).name))
+        if behind:
+            found[name] = causes.order(behind, own)
+    return found
 
 
 def ends_session(service: str, display_manager: str) -> bool:
@@ -115,10 +131,16 @@ def display_manager() -> str:
     return subprocess.run(command, capture_output=True, text=True, check=False).stdout.strip()
 
 
-def chosen(answer: str, services: Sequence[str]) -> list[str] | None:
+def chosen(
+    answer: str, services: Sequence[str], behind: Mapping[str, Sequence[Cause]] | None = None
+) -> list[str] | None:
     """The services an answer names, as pacman's selection of a group's packages does: numbers, ranges
-    (1-3), a for all, and with ^ what to leave out, of all of them if it names nothing else. None if it
-    isn't one."""
+    (1-3), a for all, and with ^ what to leave out, of all of them if it names nothing else; also a
+    package, for the services it's behind, or a service. None if it isn't one."""
+    named_by: dict[str, set[int]] = {}
+    for number, service in enumerate(services, 1):
+        for name in {service.removesuffix(".service"), *(c.package for c in (behind or {}).get(service, ()))}:
+            named_by.setdefault(name, set()).add(number)
     everything = set(range(1, len(services) + 1))
     words = answer.replace(",", " ").split()
     picked: set[int] = set()
@@ -132,6 +154,8 @@ def chosen(answer: str, services: Sequence[str]) -> list[str] | None:
             if not 1 <= first <= last <= len(services):
                 return None
             numbers = set(range(first, last + 1))
+        elif named in named_by:
+            numbers = named_by[named]
         else:
             return None
         if word.startswith("^"):
@@ -143,11 +167,14 @@ def chosen(answer: str, services: Sequence[str]) -> list[str] | None:
     return [services[number - 1] for number in sorted(picked - left_out)]
 
 
-def ask(services: Sequence[str]) -> list[str]:
+def ask(services: Sequence[str], behind: Mapping[str, Sequence[Cause]]) -> list[str]:
     """Which of the services to restart: none, unless the person says so."""
+    # As an example of a package to answer with, the one behind most of them
+    packages = Counter(cause.package for service in services for cause in behind[service] if cause.new)
+    example = {packages.most_common(1)[0][0]: "those behind it"} if packages else {}
     prompt = style.question(
         "Restart",
-        {"a": "all", "1 3-5": "those", "^2": "all but those", "Enter": "none"},
+        {"a": "all", "1 3-5": "those", "^2": "all but those", **example, "Enter": "none"},
         "each is interrupted briefly",
     )
     while True:
@@ -156,10 +183,11 @@ def ask(services: Sequence[str]) -> list[str]:
         except EOFError:
             print()
             return []
-        if (picked := chosen(answer, services)) is not None:
+        if (picked := chosen(answer, services, behind)) is not None:
             return picked
         print(
-            f"Numbers from 1 to {len(services)}, ranges like 1-3, ^ before those to leave out, a, or nothing"
+            f"Numbers from 1 to {len(services)}, ranges like 1-3, a package or service of the list, "
+            "^ before those to leave out, a, or nothing"
         )
 
 
@@ -227,33 +255,59 @@ def restart(services: Sequence[str]) -> bool:
                 print(waiting_line(left, time.monotonic() - started), end="", flush=True)
 
 
+def counted(number: int) -> str:
+    return f"{number} service{' still runs' if number == 1 else 's still run'}"
+
+
+def listed(services: Sequence[str], behind: Mapping[str, Sequence[Cause]], first: int | None = None) -> None:
+    """The services with the upgrades behind them, numbered from first, if it's given."""
+    names = [service.removesuffix(".service") for service in services]
+    width = max(map(len, names))
+    digits = len(str(first + len(services) - 1)) if first else 0
+    indent = (4 + digits if first else 2) + width + 2
+    room = shutil.get_terminal_size().columns
+    for number, (service, name) in enumerate(zip(services, names, strict=True), first or 0):
+        start = f"  {style.paint(f'{number:>{digits}}', style.KEY)}" if first else ""
+        # All of them, over several lines if need be: the one left out could be the one that matters
+        lines = textwrap.wrap(
+            ", ".join(str(cause).replace(" ", "\0") for cause in behind[service]),
+            max(room - indent, 40),
+            break_long_words=False,
+            break_on_hyphens=False,
+        )
+        print(f"{start}  {name:<{width}}  " + f"\n{' ' * indent}".join(lines).replace("\0", " "))
+
+
 def run_services(interactive: bool) -> int:
     """List the services to restart, and restart those the person chooses."""
     running = running_services()
-    status, loaded = 0, []
-    if not shutil.which(CHECK[0]):
-        print("With archlinux-contrib installed, this also finds services with replaced libraries")
-    elif (checked := outdated_services()) is None:
-        print("checkservices failed: services with replaced libraries may be missing here", file=sys.stderr)
-        status = 1
-    else:
-        loaded = checked
-    found = sorted({*loaded, *older_than_their_package(running)}, key=str.lower)
-    found = [service for service in found if not service.startswith(OWN)]
+    status, replaced = 0, causes.replaced_files()
+    if replaced is None:
+        print(
+            "Services with replaced libraries couldn't be looked for and may be missing here", file=sys.stderr
+        )
+        status, replaced = 1, {}
+    behind = outdated(running, replaced)
+    found = sorted((service for service in behind if not service.startswith(OWN)), key=str.lower)
     manager, fixed = display_manager(), {service.name for service in running if service.fixed}
     session = [service for service in found if service in fixed or ends_session(service, manager)]
-    services = [service for service in found if service not in session]
+    rebuilt = [s for s in found if s not in session and all(cause.rebuild() for cause in behind[s])]
+    upgraded = [service for service in found if service not in session and service not in rebuilt]
+    services = [*upgraded, *rebuilt]
     if session:
-        print(f"Until you restart the computer, these keep their old files: {' '.join(session)}")
+        print("Until you restart the computer, these keep their old files:")
+        listed(session, behind)
+        print()
     if not services:
         print("No other service needs a restart" if session else "No service needs a restart")
         return status
-    count = len(services)
-    print(f"{count} service{' still runs' if count == 1 else 's still run'} on files from before an upgrade:")
-    width = len(str(count))
-    for number, service in enumerate(services, 1):
-        print(f"  {style.paint(f'{number:>{width}}', style.KEY)} {service.removesuffix('.service')}")
-    picked = ask(services) if interactive else []
+    if upgraded:
+        print(f"{counted(len(upgraded))} on files from before a new version:")
+        listed(upgraded, behind, 1)
+    if rebuilt:
+        print(f"{counted(len(rebuilt))} on files from before a rebuild of the same version:")
+        listed(rebuilt, behind, len(upgraded) + 1)
+    picked = ask(services, behind) if interactive else []
     if not picked:
         return status
     if not restart(picked):
