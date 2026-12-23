@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import build, commit, repodb, repokeys, repos, signing
+from pkgkiln import build, commit, pacmanconf, repodb, repokeys, repos, signing
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
 
@@ -287,7 +287,8 @@ def empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
         monkeypatch.setattr(module, "SYSTEM_STATE", states)
     conf = tmp_path / "pacman.conf"
     conf.write_text(CONF)
-    monkeypatch.setattr(commit, "PACMAN_CONF", conf)
+    monkeypatch.setattr(pacmanconf, "PACMAN_CONF", conf)
+    monkeypatch.setattr(pacmanconf, "INCLUDES", tmp_path)
     monkeypatch.setattr(repos, "local_repositories", dict)
     monkeypatch.setattr(commit, "commit", commit.apply)
     yield states
@@ -306,8 +307,10 @@ def test_init_creates_the_repository(empty: Path, person: str, tmp_path: Path) -
     assert repodb.Database.load(database).packages == {} and (folder / "mine.db").is_symlink()
     assert repokeys.signer_of(state.keyring, database) == state.key
     # First, above the comment of what was first
-    section = f"[mine]\nSigLevel = Required TrustedOnly\nServer = file://{folder}\n\n"
-    assert commit.PACMAN_CONF.read_text() == CONF.replace("# Arch's own", f"{section}# Arch's own")
+    include = tmp_path / "pkgkiln-mine.conf"
+    assert include.read_text() == f"[mine]\nSigLevel = Required TrustedOnly\nServer = file://{folder}\n"
+    line = f"Include = {include}\n\n"
+    assert pacmanconf.PACMAN_CONF.read_text() == CONF.replace("# Arch's own", f"{line}# Arch's own")
     # It takes packages
     package = package_file(tmp_path, "tool", "1-1")
     repokeys.sign(Path(os.environ["GNUPGHOME"]), person, package)
@@ -339,7 +342,14 @@ def test_init_creates_all_or_nothing(
         patch.setattr(repokeys, "generate", fails)
         assert repos.run_init("", "mine", str(folder)) == 1
     nothing_left()
-    assert commit.PACMAN_CONF.read_text() == CONF
+    assert pacmanconf.PACMAN_CONF.read_text() == CONF
+    # A file that is there stays as it is
+    include = tmp_path / "pkgkiln-mine.conf"
+    assert not include.exists()
+    include.write_text("someone's")
+    assert repos.run_init("", "mine", str(folder)) == 1
+    nothing_left()
+    assert include.read_text() == "someone's"
     # One that is there isn't created again, or moved
     monkeypatch.setattr(repos, "local_repositories", lambda: {"mine": folder})
     assert repos.run_init("", "", str(folder)) == 1

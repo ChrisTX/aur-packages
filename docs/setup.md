@@ -58,7 +58,7 @@ pkgkiln repo init
 sudo pacman -Syu
 ```
 
-It is called `pkgkiln` and lies in `/var/lib/pkgkiln-repo`, unless you say otherwise with `--name` and `--folder`. The command adds it to `/etc/pacman.conf`, above the other repositories, so its packages win over Arch Linux's of the same name. It also gets a key of its own, which signs its database; you become the first one who may publish packages, and pacman trusts both keys.
+It is called `pkgkiln` and lies in `/var/lib/pkgkiln-repo`, unless you say otherwise with `--name` and `--folder`. The command writes its section to `/etc/pacman.d/pkgkiln-pkgkiln.conf` and includes that in `/etc/pacman.conf`, above the other repositories, so its packages win over Arch Linux's of the same name. It also gets a key of its own, which signs its database; you become the first one who may publish packages, and pacman trusts both keys.
 
 There is nothing else to add. The packages of this checkout and the AUR aren't pacman repositories but the sources pkgkiln builds from: it looks for a package in the checkout first, then on the AUR, and puts what it built into this one repository.
 
@@ -133,13 +133,13 @@ pkgkiln repo use --name pkgkiln --url https://example.org/pkgkiln \
   --fingerprint FINGERPRINT
 ```
 
-It writes `/etc/pacman.d/pkgkiln-pkgkiln.conf`. Include that in `/etc/pacman.conf`, above `[core]` and any other repository:
+It writes `/etc/pacman.d/pkgkiln-pkgkiln.conf` and includes that in `/etc/pacman.conf`, above `[core]` and any other repository (`-n` shows it first):
 
 ```ini
 Include = /etc/pacman.d/pkgkiln-pkgkiln.conf
 ```
 
-The order matters: pacman takes a package from the first repository that has it, whatever the versions. Below `[core]` and `[extra]`, a changed build of one of Arch Linux's packages would never be installed.
+The order matters: pacman takes a package from the first repository that has it, whatever the versions. Below `[core]` and `[extra]`, a changed build of one of Arch Linux's packages would never be installed. If you move the line, keep it below the settings of `[options]`: what follows it belongs to the included repository, up to the next section.
 
 ## Your own packages
 

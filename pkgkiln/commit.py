@@ -22,13 +22,12 @@ import subprocess
 import sys
 import tempfile
 import time
-import urllib.parse
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import repodb, repokeys, system
+from pkgkiln import pacmanconf, repodb, repokeys, system
 from pkgkiln import signing as signing_module
 from pkgkiln import system as system_side
 from pkgkiln.build import PACKAGE_FILE, BuildError, SystemRepo, package_files, repo_filenames
@@ -36,7 +35,6 @@ from pkgkiln.repostate import RepoState
 from pkgkiln.system import SYSTEM_STATE
 
 MANIFEST = "change.json"
-PACMAN_CONF = Path("/etc/pacman.conf")
 # What a repository may be called: a section of pacman.conf, a file and part of a URL
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 
@@ -469,15 +467,19 @@ def create(change: Change, system: SystemRepo) -> Result:
         raise BuildError(f"{root} isn't an absolute path")
     if state.exists() or list(root.glob(f"{name}.db*")):
         raise BuildError(f"There is a repository {name} already ({state if state.exists() else root})")
-    conf = PACMAN_CONF.resolve()
-    text = with_section(conf.read_text(), name, root)
+    conf, include = pacmanconf.PACMAN_CONF.resolve(), pacmanconf.include_file(name)
+    text = conf.read_text()
+    added = pacmanconf.with_include(text, name)
+    if added == text or include.exists():
+        raise BuildError(f"There is {include} already, for a repository {name} of another place")
     made = [path for path in (root, *root.parents) if not path.exists()]
     try:
         root.mkdir(mode=0o755, parents=True, exist_ok=True)
         state.mkdir(mode=0o755, parents=True)
         result = apply(replace(change, create=""), system)
-        write_conf(conf, text)
+        pacmanconf.write({include: pacmanconf.local_section(name, root), conf: added})
     except BaseException:
+        include.unlink(missing_ok=True)
         shutil.rmtree(state, ignore_errors=True)
         for path in root.glob(f"{name}.*"):
             path.unlink()
@@ -491,48 +493,6 @@ def check_name(name: str) -> None:
     """Refuse what pacman.conf, a file or a URL can't have as a repository's name."""
     if not NAME.match(name) or name in ("local", "options"):
         raise BuildError(f"{name} isn't a name for a repository")
-
-
-def with_section(conf: str, name: str, folder: Path) -> str:
-    """A pacman.conf with the section of a new repository before all others, so its packages win,
-    above the comment of the one that was first."""
-    lines = conf.splitlines(keepends=True)
-    headers = [(index, m[1]) for index, line in enumerate(lines) if (m := re.match(r"\s*\[(.+?)\]", line))]
-    if name in (header for _, header in headers):
-        raise BuildError(f"{PACMAN_CONF} has a section [{name}] already")
-    first = next((index for index, header in headers if header != "options"), len(lines))
-    while first and lines[first - 1].startswith("#"):
-        first -= 1
-    before = "".join(lines[:first])
-    before += "" if not before or before.endswith("\n") else "\n"
-    server = f"file://{urllib.parse.quote(str(folder))}"
-    section = f"[{name}]\nSigLevel = Required TrustedOnly\nServer = {server}\n\n"
-    return before + section + "".join(lines[first:])
-
-
-def write_conf(conf: Path, text: str) -> None:
-    """Replace pacman.conf in one step, with its permissions."""
-    temporary = conf.with_name(f".{conf.name}.pkgkiln")
-    temporary.write_text(text)
-    shutil.copystat(conf, temporary)
-    os.replace(temporary, conf)
-
-
-def renamed_section(conf: str, old: str, new: str, folder: Path | None) -> str:
-    """A pacman.conf with a repository's section renamed, and its file:// server in the new folder."""
-    parts = re.split(r"(?m)^(?=[ \t]*\[)", conf)
-    header = re.compile(rf"[ \t]*\[{re.escape(old)}\]")
-    sections = [index for index, part in enumerate(parts) if header.match(part)]
-    if len(sections) != 1:
-        raise BuildError(f"{PACMAN_CONF} doesn't have one section [{old}] of its own, but {len(sections)}")
-    section = header.sub(f"[{new}]", parts[sections[0]], count=1)
-    if folder is not None:
-        server = re.compile(r"(?m)^([ \t]*Server[ \t]*=[ \t]*)file://.*$")
-        section, found = server.subn(lambda m: f"{m[1]}file://{urllib.parse.quote(str(folder))}", section)
-        if found != 1:
-            raise BuildError(f"The section [{old}] of {PACMAN_CONF} doesn't have one file:// server")
-    parts[sections[0]] = section
-    return "".join(parts)
 
 
 def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None:
@@ -561,8 +521,7 @@ def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None
         raise BuildError(
             f"{system.root} is a mount, or {target} on another file system: mount it at {target} as well first"
         )
-    conf = PACMAN_CONF.resolve()
-    text = renamed_section(conf.read_text(), old, name, target if folder else None)
+    configuration = pacmanconf.plan_rename(old, name, target if folder else None)
 
     root = system.root
     if name != old:
@@ -586,7 +545,7 @@ def rename(system: SystemRepo, state: RepoState, name: str, folder: str) -> None
         os.rename(root, target)
         if state.published:
             root.symlink_to(os.path.relpath(target, root.parent))
-    write_conf(conf, text)
+    pacmanconf.write(configuration)
 
     # From here on it goes by its new name; what is left of the old one
     if name != old:

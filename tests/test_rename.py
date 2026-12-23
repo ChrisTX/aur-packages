@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import build, commit, repodb, repos, repostate
+from pkgkiln import build, commit, pacmanconf, repodb, repos, repostate
 from pkgkiln import system as system_side
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
@@ -50,7 +50,8 @@ def system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> build.SystemRepo:
     state.save()
     conf = tmp_path / "pacman.conf"
     conf.write_text(CONF.format(root=root))
-    monkeypatch.setattr(commit, "PACMAN_CONF", conf)
+    monkeypatch.setattr(pacmanconf, "PACMAN_CONF", conf)
+    monkeypatch.setattr(pacmanconf, "INCLUDES", tmp_path)
     return build.SystemRepo("aur", root, root / "aur.db.tar.zst")
 
 
@@ -79,7 +80,7 @@ def test_renames_all_of_it(system: build.SystemRepo, tmp_path: Path) -> None:
     assert RepoState.load("pkgkiln").explicit == {"tool"}
     # Only its section, and only what has to change
     expected = CONF.format(root=system.root).replace("\n[aur]", "\n[pkgkiln]")
-    assert commit.PACMAN_CONF.read_text() == expected.replace(f"{system.root}/", str(target))
+    assert pacmanconf.PACMAN_CONF.read_text() == expected.replace(f"{system.root}/", str(target))
     # The next change works under the new name
     renamed = build.SystemRepo("pkgkiln", target, target / "pkgkiln.db.tar.zst")
     commit.apply(commit.Change("pkgkiln", explicit=["other"]), renamed)
@@ -117,17 +118,17 @@ def test_a_folder_that_is_mounted_there_already(system: build.SystemRepo, tmp_pa
     assert system.root.is_dir() and names(system.root) >= database_names("aur")
     assert (
         f"[aur]\nSigLevel = Required TrustedOnly\nServer = file://{second}\n"
-        in commit.PACMAN_CONF.read_text()
+        in pacmanconf.PACMAN_CONF.read_text()
     )
 
 
 def test_refuses_before_changing_anything(system: build.SystemRepo, tmp_path: Path) -> None:
-    before, conf = names(system.root), commit.PACMAN_CONF.read_text()
+    before, conf = names(system.root), pacmanconf.PACMAN_CONF.read_text()
 
     def refused(match: str, name: str = "pkgkiln", folder: str = "") -> None:
         with pytest.raises(build.BuildError, match=match):
             commit.apply(commit.Change("aur", rename=name, folder=folder), system)
-        assert names(system.root) == before and commit.PACMAN_CONF.read_text() == conf
+        assert names(system.root) == before and pacmanconf.PACMAN_CONF.read_text() == conf
         assert RepoState.load("aur").explicit == {"tool"}
 
     for name in ("../etc", "a b", "options", "-x"):
@@ -145,7 +146,7 @@ def test_refuses_before_changing_anything(system: build.SystemRepo, tmp_path: Pa
     built.unlink()
     # Its section in a file pacman.conf includes
     conf = conf.replace("[aur]\nSig", "[custom]\nSig")
-    commit.PACMAN_CONF.write_text(conf)
+    pacmanconf.PACMAN_CONF.write_text(conf)
     refused(r"one section \[aur\]")
 
 

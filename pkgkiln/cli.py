@@ -629,7 +629,8 @@ for _command in (
                 "Use a repository served elsewhere on this host: fetches its key (URL/NAME.asc), "
                 "checks it against the full fingerprint given out of band, adds it to pacman's keyring "
                 "and signs it locally, and writes its section (SigLevel = Required) to "
-                "/etc/pacman.d/pkgkiln-NAME.conf, as root, for an Include line in pacman.conf. -n "
+                "/etc/pacman.d/pkgkiln-NAME.conf, which it includes in pacman.conf before the other "
+                "repositories, so its packages win over theirs, as root. -n "
                 "checks the key and shows what it would do. Run it as the user that installs packages.",
                 brief="Use a served repository on this host",
                 options=(
@@ -653,7 +654,8 @@ for _command in (
                 "[--name NAME] [--folder DIR] [--user-id TEXT]",
                 "Create the repository, where pacman.conf has no local one yet, or not the one --name "
                 "names (default: pkgkiln, in /var/lib/NAME-repo): its folder, its state, an empty signed "
-                "database and its section of pacman.conf, before the others, so its packages win. It "
+                "database, and its section in /etc/pacman.d/pkgkiln-NAME.conf, which pacman.conf "
+                "includes before the other repositories, so its packages win. It "
                 "belongs to root.\n\n"
                 "The one there is gets only the rest: a key of its own, in a keyring next to its state, which signs its "
                 "database from now on, and make you its first signer, with the key you sign with "

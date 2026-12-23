@@ -18,7 +18,7 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import commit, overrides, repodb, repokeys, signing, style
+from pkgkiln import commit, overrides, pacmanconf, repodb, repokeys, signing, style
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root, local_repositories
 from pkgkiln.repostate import RepoState
@@ -226,7 +226,7 @@ SNIPPET_FOLDERS = {"nginx": Path("/etc/nginx/snippets"), "caddy": Path("/etc/cad
 
 def pacman_section(name: str, url: str) -> str:
     """The pacman.conf section of a served repository, for its clients."""
-    return f"[{name}]\nSigLevel = Required\nServer = {url}\n"
+    return pacmanconf.section(name, url)
 
 
 def web_snippet(server: str, name: str, url: str, root: Path) -> str:
@@ -599,7 +599,8 @@ def run_publish(url: str, grace: float | None, web: str | None, install: bool) -
 
 def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
     """Use a served repository on this host: its key, checked against the fingerprint given out of
-    band, added to pacman's keyring and locally signed, and its section in /etc/pacman.d."""
+    band, added to pacman's keyring and locally signed, and its section in /etc/pacman.d, which
+    pacman.conf includes before the other repositories."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) or not url.startswith(("https://", "http://")):
         print("pkgkiln repo use: expected --name NAME and an HTTP(S) --url", file=sys.stderr)
         return 2
@@ -632,11 +633,21 @@ def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
         # Only those go into pacman's keyring
         armoured = repokeys.export(Path(home), trusted)
         subprocess.run(["gpgconf", "--homedir", home, "--kill", "gpg-agent"], check=False)
-    include = Path(f"/etc/pacman.d/pkgkiln-{name}.conf")
+    include = pacmanconf.include_file(name)
+    section, conf = pacmanconf.section(name, url), pacmanconf.PACMAN_CONF.resolve()
+    text = conf.read_text()
+    try:
+        added = pacmanconf.with_include(text, name)
+    except BuildError as error:
+        print(error, file=sys.stderr)
+        return 1
+    first = pacmanconf.first_repository(text)
+    place = f"{conf}, above [{first}]" if first else str(conf)
+    line = f"Include = {include}"
     if dry_run:
-        print(
-            f"Would add and locally sign {' '.join(trusted)}, and write {include}:\n{pacman_section(name, url)}"
-        )
+        print(f"Would add and locally sign {' '.join(trusted)}, and write {include}:\n{section}")
+        if added != text:
+            print(f"Would add to {place}:\n{line}")
         return 0
     with tempfile.NamedTemporaryFile("w", suffix=".asc", prefix="pkgkiln-") as key_file:
         key_file.write(armoured)
@@ -644,15 +655,11 @@ def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
         as_root(["pacman-key", "--add", key_file.name])
     for key in trusted:
         as_root(["pacman-key", "--lsign-key", key])
-    install_as_root(pacman_section(name, url), include)
-    if f"Include = {include}" not in Path("/etc/pacman.conf").read_text():
-        first = next(iter(overrides.repositories()), "")
-        print(
-            f"Add this line to /etc/pacman.conf, {f'above [{first}]' if first else 'at its end'}, so its "
-            f"packages win over Arch Linux's of the same name, then pacman -Syu:\nInclude = {include}",
-            file=sys.stderr,
-        )
-    elif problem := overrides.order_problem(name, overrides.repositories()):
+    install_as_root(section, include)
+    if added != text:
+        install_as_root(added, conf)
+        print(f"Added to {place}: {line}", file=sys.stderr)
+    if problem := overrides.order_problem(name, overrides.repositories()):
         print(f"{name} is set up, but {problem}", file=sys.stderr)
     else:
         print(f"{name} is set up, pacman -Syu syncs it", file=sys.stderr)

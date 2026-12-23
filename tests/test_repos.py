@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import build, overrides, repodb, repokeys, repos, signing, style
+from pkgkiln import build, overrides, pacmanconf, repodb, repokeys, repos, signing, style
 from pkgkiln import system as system_side
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
@@ -192,7 +192,7 @@ def test_order_of_the_repositories() -> None:
     assert problem.endswith("move it above [core-testing]")
 
 
-def test_use_says_where_it_belongs(
+def test_use_includes_it_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     home = tmp_path / "repo"
@@ -201,9 +201,26 @@ def test_use_says_where_it_belongs(
         armoured = repokeys.export(home, [fingerprint])
     finally:
         subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
+    conf, include = tmp_path / "pacman.conf", tmp_path / "pkgkiln-ours.conf"
+    before = "[options]\nSigLevel = Required DatabaseOptional\n\n[core]\nServer = https://example.org/core\n"
+    conf.write_text(before)
+    monkeypatch.setattr(pacmanconf, "PACMAN_CONF", conf)
+    monkeypatch.setattr(pacmanconf, "INCLUDES", tmp_path)
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(armoured.encode()))
     monkeypatch.setattr(repos, "as_root", lambda command: None)
-    monkeypatch.setattr(repos, "install_as_root", lambda text, path: None)
-    monkeypatch.setattr(overrides, "repositories", lambda: ["core-testing", "core"])
-    assert repos.run_use("not-there", "https://repo.example.org/x", fingerprint, dry_run=False) == 0
-    assert "above [core-testing]" in capsys.readouterr().err
+    monkeypatch.setattr(repos, "install_as_root", lambda text, path: path.write_text(text))
+    monkeypatch.setattr(overrides, "repositories", lambda: ["ours", "core"])
+
+    def use(url: str, *, dry_run: bool = False) -> str:
+        assert repos.run_use("ours", url, fingerprint, dry_run) == 0
+        captured = capsys.readouterr()
+        return captured.out + captured.err
+
+    assert "above [core]" in use("https://example.org/a", dry_run=True)
+    assert conf.read_text() == before and not include.exists()
+    assert "above [core]" in use("https://example.org/a")
+    added = before.replace("[core]", f"Include = {include}\n\n[core]")
+    assert conf.read_text() == added
+    # Again, for another address: only our file changes
+    assert "Added" not in use("https://example.org/b")
+    assert conf.read_text() == added and "Server = https://example.org/b\n" in include.read_text()
