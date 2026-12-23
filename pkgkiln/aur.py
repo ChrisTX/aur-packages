@@ -1,13 +1,15 @@
 """Publishing to the AUR: pull, push, adopt, and publish (moving a package of local/ to the top level)."""
 
+import os
 import subprocess
 import sys
 import tempfile
 from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from pkgkiln import checks, maintainers, state
-from pkgkiln.git import aur_head, aur_push_url, aur_url, git, ok, sign
+from pkgkiln.git import aur_head, aur_push_url, aur_url, git, ok, sign, write_commit
 from pkgkiln.git import run as run_git
 from pkgkiln.repo import AUR, LOCAL, Checkout, SelectionError, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
@@ -75,15 +77,83 @@ def split_problem(package: str) -> str | None:
     return split(package)[1]
 
 
-def split(package: str) -> tuple[str, str | None]:
+def joined(package: str) -> tuple[str, str] | None:
+    """The newest commit that joins a history to the package (adopt's, publish's), and that history."""
+    found = git(
+        "log", "-1", "--first-parent", f"--grep=^git-subtree-dir: {package}$",
+        "--format=%H %(trailers:key=git-subtree-split,valueonly,separator=%x20)",
+    ).split()  # fmt: skip
+    if len(found) != 2 or not ok("merge-base", "--is-ancestor", found[1], found[0]):
+        return None
+    return found[0], found[1]
+
+
+def quick_split(package: str) -> str | None:
+    """The history push pushes, as git subtree split makes it, from the newest commit that joins one
+    to the package and the commits since, or from the commit that added it. None where that takes git
+    subtree, which goes through every commit of the repository, for most of a minute: where a merge
+    since brought in more than the history of something else.
+    """
+    join = joined(package)
+    head = join[1] if join else None
+    if join and git("rev-parse", f"{head}^{{tree}}") != git("rev-parse", f"{join[0]}:{package}"):
+        return None
+    since = f"{join[0]}..HEAD" if join else "HEAD"
+    mainline = [
+        line.split()
+        for line in git("rev-list", "--first-parent", "--reverse", "--parents", since).splitlines()
+    ]
+    # What merges brought in has to be the history of something else: without the package at any time,
+    # and without the commits the package's joins name, from which git subtree goes on
+    if sides := [side for _, *parents in mainline for side in parents[1:]]:
+        if git("rev-list", "-n", "1", "--full-history", *sides, "--", package):
+            return None
+        named = git(
+            "log", f"--grep=^git-subtree-dir: {package}$",
+            "--format=%(trailers:key=git-subtree-mainline,key=git-subtree-split,valueonly)",
+        ).split()  # fmt: skip
+        if named and set(named) & set(git("rev-list", *sides).splitlines()):
+            return None
+    changes = set(git("rev-list", "--first-parent", since, "--", package).splitlines())
+    for commit, *parents in mainline:
+        if commit not in changes:
+            continue
+        if len(parents) > 1:
+            return None
+        try:
+            tree = git("rev-parse", "-q", "--verify", f"{commit}:{package}")
+        except subprocess.CalledProcessError:
+            # Removed for a while
+            return None
+        head = write_commit(commit, tree, head)
+        if head is None:
+            return None
+    return head
+
+
+def split_all(packages: Sequence[str]) -> dict[str, tuple[str, str | None]]:
+    """split for each package, several at once, saying so where it takes long."""
+    with ThreadPoolExecutor(max(1, min(8, (os.cpu_count() or 2) // 2))) as pool:
+        heads = dict(zip(packages, pool.map(quick_split, packages), strict=True))
+        if slow := [package_name(package) for package, head in heads.items() if head is None]:
+            print(
+                f"Working out the AUR history of {' '.join(slow)} from the whole repository, "
+                "which can take a minute or more...",
+                file=sys.stderr,
+                flush=True,
+            )
+        return dict(zip(packages, pool.map(lambda p: split(p, heads[p]), packages), strict=True))
+
+
+def split(package: str, head: str | None = None) -> tuple[str, str | None]:
     """The history push pushes, HEAD's subtree of the package, and what the AUR would refuse in it.
 
     The AUR takes no commit without a PKGBUILD and a .SRCINFO. git subtree split takes a commit
     without the package's folder as it is, with the whole repository's history: one side of a merge
     without the package, e.g. of a branch that published it, if no join commit (git-subtree-split:)
-    says where the package's history is.
+    says where the package's history is. head is that history, where it's known already.
     """
-    head = git("subtree", "split", "-q", "-P", package)
+    head = head or git("subtree", "split", "-q", "-P", package)
     commits = git("rev-list", head).splitlines()
     files = (".SRCINFO", "PKGBUILD")
     objects = "".join(f"{commit}:{name}\n" for commit in commits for name in files)
@@ -130,7 +200,7 @@ def run_push(
         )
     if not pushing:
         return 0
-    splits = {package: split(package) for package in pushing}
+    splits = split_all(pushing)
     if problems := [problem for _, problem in splits.values() if problem]:
         print("\n".join(problems), file=sys.stderr)
         return 1

@@ -164,12 +164,12 @@ def test_complete_arguments(checkout: Checkout) -> None:
         "powershell-core",
         "powershell-full",
         "alpha",
-        "local/gamma",
-        "overrides/delta",
+        "gamma",
+        "delta",
     ]
-    assert candidates(checkout, "publish", "") == ["local/gamma"]
+    assert candidates(checkout, "publish", "") == ["gamma"]
     assert candidates(checkout, "overrides", "") == ["check", "add", "pull", "remove"]
-    assert candidates(checkout, "overrides", "pull", "") == ["overrides/delta"]
+    assert candidates(checkout, "overrides", "pull", "") == ["delta"]
     assert candidates(checkout, "completion", "") == ["bash", "zsh", "fish", "pwsh"]
     assert candidates(checkout, "completion", "bash", "") == []
     assert candidates(checkout, "commit-msg", "") == [":files"]

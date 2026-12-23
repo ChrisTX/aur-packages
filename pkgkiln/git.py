@@ -12,6 +12,20 @@ def git(*arguments: str, env: dict[str, str] | None = None, stdin: str | None = 
     ).stdout.strip()
 
 
+def write_commit(source: str, tree: str, parent: str | None) -> str | None:
+    """A copy of a commit with another tree and parent, as git subtree split makes them: its author,
+    committer and message, without its signature. None for one in another encoding than UTF-8."""
+    commit = subprocess.run(["git", "cat-file", "commit", source], capture_output=True, check=True).stdout
+    headers, _, message = commit.partition(b"\n\n")
+    kept = [line for line in headers.split(b"\n") if line.startswith((b"author ", b"committer "))]
+    if b"\nencoding " in headers:
+        return None
+    parents = [f"parent {parent}".encode()] if parent else []
+    copy = b"\n".join([f"tree {tree}".encode(), *parents, *kept, b"", message])
+    command = ["git", "hash-object", "-t", "commit", "-w", "--stdin"]
+    return subprocess.run(command, input=copy, capture_output=True, check=True).stdout.decode().strip()
+
+
 def paths(command: str, *arguments: str) -> list[str]:
     """The paths a git command lists, NUL-separated (-z right after the command, never after a --):
     as they are, without the quoting of unusual characters (core.quotePath) of the line-separated

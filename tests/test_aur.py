@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import aur
+from pkgkiln import aur, cli, completion
 from pkgkiln.repo import Checkout, SelectionError
 
 
@@ -260,3 +260,94 @@ def test_pull(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
     assert aur.run_pull(checkout, ["alpha"], dry_run=False) == 0
     assert "# theirs" in (root / "alpha" / "PKGBUILD").read_text()
     assert git(root, "log", "-1", "--format=%s") == "Merge subtree 'alpha'"
+
+
+def subtree_split(root: Path, folder: str) -> str:
+    return git(root, "subtree", "split", "-q", "-P", folder)
+
+
+def merge_other_history(root: Path, *parents: str) -> None:
+    """A merge that leaves the files as they are, as the join of another package's history."""
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    other = git(root, "commit-tree", *(f"-p{parent}" for parent in parents), "-m", "other", tree_of(root))
+    git(
+        root, "merge", "-q", "--ff-only", git(root, "commit-tree", "-pHEAD", f"-p{other}", "-m", "join", tree)
+    )
+
+
+def tree_of(root: Path) -> str:
+    """A tree without any package."""
+    blob = git(root, "rev-parse", "HEAD:README.md")
+    return subprocess.run(
+        ["git", "-C", str(root), "mktree"],
+        input=f"100644 blob {blob}\tREADME.md\n",
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+
+
+def test_quick_split(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None:
+    root = checkout.root
+    package = root / "alpha" / "PKGBUILD"
+    # Without a join: from the commit that added it, also with another package's history merged
+    package.write_text("pkgname=a\n")
+    commit(root, "alpha: change it\n\nWith a body: ümläut\n\nCo-Authored-By: Them <them@example.org>")
+    merge_other_history(root)
+    package.write_text("pkgname=b\n")
+    commit(root, "alpha: change it again")
+    first = subtree_split(root, "alpha")
+    assert aur.quick_split("alpha") == first
+    # With one: from there
+    message = f"join\n\ngit-subtree-dir: alpha\ngit-subtree-mainline: {git(root, 'rev-parse', 'HEAD')}\ngit-subtree-split: {first}"
+    tree = git(root, "rev-parse", "HEAD^{tree}")
+    git(
+        root,
+        "merge",
+        "-q",
+        "--ff-only",
+        git(root, "commit-tree", "-pHEAD", f"-p{first}", "-m", message, tree),
+    )
+    package.write_text("pkgname=c\n")
+    commit(root, "alpha: change it once more")
+    (root / "README.md").write_text("changed\n")
+    commit(root, "README.md: change it")
+    merge_other_history(root)
+    assert aur.quick_split("alpha") == subtree_split(root, "alpha")
+    assert git(root, "rev-parse", f"{aur.quick_split('alpha')}^") == first
+    aur.split_all(["alpha"])
+    assert capsys.readouterr().err == ""
+    # A side with the commits the join names is git subtree's to work out, and a branch as well
+    before = git(root, "rev-parse", "HEAD")
+    merge_other_history(root, first)
+    assert aur.quick_split("alpha") is None
+    git(root, "reset", "-q", "--hard", before)
+    git(root, "checkout", "-q", "-b", "side", "HEAD~1")
+    package.write_text("pkgname=d\n")
+    commit(root, "alpha: change it on a branch")
+    git(root, "checkout", "-q", "master")
+    git(root, "merge", "-q", "--no-ff", "-m", "merge", "side")
+    assert aur.quick_split("alpha") is None
+    assert aur.split_all(["alpha"]) == {"alpha": (subtree_split(root, "alpha"), None)}
+    assert "Working out the AUR history of alpha" in capsys.readouterr().err
+
+
+def test_completes_names(checkout: Checkout, monkeypatch: pytest.MonkeyPatch) -> None:
+    folders = ["packages/aur/alpha", "packages/aur/alto", "packages/local/beta"]
+    monkeypatch.setattr(Checkout, "package_dirs", lambda self: folders)
+    monkeypatch.setattr(Checkout, "groups", lambda self: {"alps": []})
+    monkeypatch.setattr(cli, "TOOL", cli.DEV)
+
+    def completed(*words: str) -> list[str]:
+        return completion.complete(checkout, words)
+
+    assert completed("push", "al") == ["alpha", "alto"]
+    assert completed("push", "") == ["alpha", "alto"]
+    assert completed("push", "--exclude=alp") == ["--exclude=alpha"]
+    # A folder once one is typed, also its start
+    assert completed("push", "packages/aur/alp") == ["packages/aur/alpha"]
+    assert completed("push", "pack") == ["packages/aur/alpha", "packages/aur/alto"]
+    monkeypatch.setattr(cli, "TOOL", cli.USER)
+    assert completed("dev", "push", "alp") == ["alpha"]
+    monkeypatch.setattr(cli, "TOOL", cli.USER)
+    assert completed("build", "al") == ["alps", "alpha", "alto"]

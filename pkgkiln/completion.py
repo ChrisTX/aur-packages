@@ -9,7 +9,7 @@ from collections.abc import Sequence
 
 from pkgkiln import cli
 from pkgkiln.cli import TABLE, Command, Completer, Option
-from pkgkiln.repo import AUR, LOCAL, OVERRIDES, Checkout, kind
+from pkgkiln.repo import AUR, LOCAL, OVERRIDES, Checkout, kind, package_name
 
 
 def find_option(command: Command, word: str) -> Option | None:
@@ -60,6 +60,17 @@ def values(checkout: Checkout, completer: Completer) -> list[str]:
         case "commands":
             return [c.name for c in visible(cli.TOOL)]
     return []
+
+
+def offered(checkout: Checkout, completer: Completer, typed: str) -> list[str]:
+    """The candidates for what's typed: packages by their name, which every command takes, and by
+    their folder once a folder is being typed."""
+    candidates = values(checkout, completer)
+    if completer not in ("packages", "aur-packages", "local-packages", "overrides", "buildables"):
+        return candidates
+    names = [package_name(candidate) for candidate in candidates]
+    by_name = "/" not in typed and any(name.startswith(typed) for name in names)
+    return names if by_name else candidates
 
 
 def visible(tool: str) -> list[Command]:
@@ -135,15 +146,17 @@ def complete(checkout: Checkout, words: Sequence[str]) -> list[str]:
     target = sub or command
     if value_of is not None:
         option = find_option(target, value_of)
-        return matching(values(checkout, option.complete), current) if option and option.value else []
+        return (
+            matching(offered(checkout, option.complete, current), current) if option and option.value else []
+        )
     if expect is not None:
-        return matching(values(checkout, expect.complete), current)
+        return matching(offered(checkout, expect.complete, current), current)
     if current.startswith("-") and "=" in current:
         option = find_option(target, current)
         if option is None or option.value is None:
             return []
-        name = current.split("=", 1)[0]
-        return matching(values(checkout, option.complete), current, f"{name}=")
+        name, typed = current.split("=", 1)
+        return matching(offered(checkout, option.complete, typed), current, f"{name}=")
     if current.startswith("-") and not ended:
         candidates = [
             f"{name}\t{o.help}"
@@ -156,4 +169,4 @@ def complete(checkout: Checkout, words: Sequence[str]) -> list[str]:
         return matching([f"{s.name}\t{s.summary()}" for s in command.subcommands if not s.hidden], current)
     if isinstance(target.arguments, tuple) and positionals:
         return []
-    return matching(values(checkout, target.arguments), current)
+    return matching(offered(checkout, target.arguments, current), current)
