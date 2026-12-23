@@ -30,7 +30,7 @@ def test_causes() -> None:
     assert str(OPENSSL) == "openssl 3.6.1 → 3.6.2" and not OPENSSL.rebuild()
     rebuilt = Cause("nettle", "1:3-1", "1:3-2")
     assert str(rebuilt) == "nettle 1:3-1 → 1:3-2" and rebuilt.rebuild()
-    assert str(Cause("own", "1-1", "1-1")) == "own 1-1 built again"
+    assert str(Cause("own", "1-1", "1-1")) == "own 1-1 reinstalled"
     assert str(Cause("libgone.so.1")) == "libgone.so.1" and str(Cause("new", "", "1-1")) == "new 1-1"
     log = causes.changes(
         [
@@ -188,7 +188,7 @@ Until you restart the computer, these keep their old files:
 2 services still run on files from before a new version:
   1  cups      openssl 3.6.1 → 3.6.2
   2  keycloak  keycloak 26.8.3 → 26.8.4
-1 service still runs on files from before a rebuild of the same version:
+1 service still runs on files from before a new package release of the same version:
   3  chronyd  nettle 3.10.2-1 → 3.10.2-2
 """
     )

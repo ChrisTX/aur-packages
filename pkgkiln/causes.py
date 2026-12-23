@@ -30,7 +30,7 @@ class Cause:
     new: str = ""
 
     def rebuild(self) -> bool:
-        """Whether it's still the same upstream version, packaged again."""
+        """Whether it's still the same upstream version, packaged again: all the versions tell, as Arch adds patches with a new pkgrel, too."""
         return bool(self.old) and self.old.rpartition("-")[0] == self.new.rpartition("-")[0]
 
     def __str__(self) -> str:
@@ -39,7 +39,7 @@ class Cause:
         if not self.old:
             return f"{self.package} {self.new}"
         if self.old == self.new:
-            return f"{self.package} {self.new} built again"
+            return f"{self.package} {self.new} reinstalled"
         if self.rebuild():
             return f"{self.package} {self.old} → {self.new}"
         old, new = (version.rpartition("-")[0] for version in (self.old, self.new))

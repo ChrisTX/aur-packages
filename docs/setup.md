@@ -84,7 +84,7 @@ One command upgrades the repository and then the system:
 pkgkiln up
 ```
 
-At its end, it says whether the computer needs a restart for a new kernel, and lists the services that still run on files from before the upgrade, to restart those you choose (`1 3-5`, `openssl` for those that package is behind, `^2` for all but the second, `a` for all, nothing for none). Each is listed with the upgrades behind it, those with only a rebuild of the same version last. Services that have failed come first. `pkgkiln up -c` only does that.
+At its end, it says whether the computer needs a restart for a new kernel, and lists the services that still run on files from before the upgrade, to restart those you choose (`1 3-5`, `openssl` for those that package is behind, `^2` for all but the second, `a` for all, nothing for none). Each is listed with the upgrades behind it, those with only a new package release of the same version last. Services that have failed come first. `pkgkiln up -c` only does that.
 
 To add a package, name it: `pkgkiln up devtools` builds it into the repository and installs it with the upgrade. `pkgkiln sync devtools` only does the former, e.g. for other machines that use the repository.
 

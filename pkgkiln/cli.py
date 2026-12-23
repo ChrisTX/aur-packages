@@ -921,7 +921,7 @@ for _command in (
         "Services are restarted only by your choice, and those that would end your session, like the "
         "login screen, aren't offered. It finds those that started before their own package was "
         "upgraded, and those with replaced programs or libraries loaded, and lists them with the "
-        "package upgrades behind each, those with only a rebuild of the same version last. To choose, "
+        "package upgrades behind each, those with only a new package release of the same version last. To choose, "
         "name their numbers, or a package, for all it is behind. If "
         "sync fails, it asks whether to upgrade the system anyway. On a machine without a "
         "repository of its own, it leaves sync out. -c only does the last part, -n shows "

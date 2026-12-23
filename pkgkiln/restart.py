@@ -336,7 +336,7 @@ def run_services(interactive: bool) -> int:
         print(f"{counted(len(upgraded))} on files from before a new version:")
         listed(upgraded, behind, len(failed) + 1)
     if rebuilt:
-        print(f"{counted(len(rebuilt))} on files from before a rebuild of the same version:")
+        print(f"{counted(len(rebuilt))} on files from before a new package release of the same version:")
         listed(rebuilt, behind, len(failed) + len(upgraded) + 1)
     picked = ask(services, behind) if interactive else []
     if not picked:
