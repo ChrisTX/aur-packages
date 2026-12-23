@@ -24,9 +24,28 @@ Building all of that takes a while. Selector packages let you pick prebuilt part
 | `powershell-build-deps` (default) | the libraries of this repository, built from source |
 | `powershell-build-deps-bin` | the libraries from nuget.org |
 
+## pkgkiln
+
+The repository's tooling is a package builder of its own, for its packages and any others of the AUR. pkgkiln keeps them in a local pacman repository, so pacman installs them like Arch Linux's:
+
+- One command, `pkgkiln sync`, upgrades all of them: it shows what changed in each AUR package before anything is built, and signs what it built with your key.
+- Everything is built in clean chroots, by a build user of its own, so an AUR package's code never runs as you or as root on your system.
+- It rebuilds what an update of Arch Linux would break, before you install the update.
+- It can build ahead of time on a timer, show what there is to do in the tray, and serve the repository to your other machines.
+
+```bash
+pkgkiln sync powershell yay
+```
+
+```bash
+pkgkiln sync && pkgkiln reinstall -u
+```
+
+The first adds packages, the second upgrades them and the system. **[Setting up pkgkiln](docs/setup.md)** goes through the installation step by step; [the design](docs/design/library.md) explains how it works.
+
 ## Installing
 
-With an AUR helper, e.g. `paru -S powershell`, or by hand:
+With pkgkiln (see above), an AUR helper, e.g. `paru -S powershell`, or by hand:
 
 ```bash
 git clone https://aur.archlinux.org/powershell.git
