@@ -133,7 +133,13 @@ pkgkiln repo use --name pkgkiln --url https://example.org/pkgkiln \
   --fingerprint FINGERPRINT
 ```
 
-It writes `/etc/pacman.d/pkgkiln-pkgkiln.conf`, for an `Include` line in `/etc/pacman.conf`.
+It writes `/etc/pacman.d/pkgkiln-pkgkiln.conf`. Include that in `/etc/pacman.conf`, above `[core]` and any other repository:
+
+```ini
+Include = /etc/pacman.d/pkgkiln-pkgkiln.conf
+```
+
+The order matters: pacman takes a package from the first repository that has it, whatever the versions. Below `[core]` and `[extra]`, a changed build of one of Arch Linux's packages would never be installed.
 
 ## Your own packages
 

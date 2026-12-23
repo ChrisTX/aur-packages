@@ -28,6 +28,7 @@ from pkgkiln import (
     build,
     commit,
     network,
+    overrides,
     pins,
     rebuild,
     repodb,
@@ -481,6 +482,8 @@ def run_sync(
         problems = build.misplaced(checkout)
     except (OSError, RuntimeError, subprocess.CalledProcessError) as error:
         problems = [f"couldn't compare local/ and overrides/ with what they replace: {error}"]
+    if problem := overrides.order_problem(system.name, overrides.repositories()):
+        problems.append(problem)
     for problem in problems:
         print(f"warning: {problem}", file=sys.stderr)
     if vcs_record:

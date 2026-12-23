@@ -18,7 +18,7 @@ import urllib.request
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import commit, repodb, repokeys, signing, style
+from pkgkiln import commit, overrides, repodb, repokeys, signing, style
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo, as_root, install_as_root, local_repositories
 from pkgkiln.repostate import RepoState
@@ -646,10 +646,14 @@ def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
         as_root(["pacman-key", "--lsign-key", key])
     install_as_root(pacman_section(name, url), include)
     if f"Include = {include}" not in Path("/etc/pacman.conf").read_text():
+        first = next(iter(overrides.repositories()), "")
         print(
-            f"Add this line to /etc/pacman.conf, after [options], then pacman -Syu:\nInclude = {include}",
+            f"Add this line to /etc/pacman.conf, {f'above [{first}]' if first else 'at its end'}, so its "
+            f"packages win over Arch Linux's of the same name, then pacman -Syu:\nInclude = {include}",
             file=sys.stderr,
         )
+    elif problem := overrides.order_problem(name, overrides.repositories()):
+        print(f"{name} is set up, but {problem}", file=sys.stderr)
     else:
         print(f"{name} is set up, pacman -Syu syncs it", file=sys.stderr)
     return 0

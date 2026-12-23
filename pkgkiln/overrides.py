@@ -17,6 +17,26 @@ from pkgkiln.tools import require
 OFFICIAL = re.compile(r"^(core|extra|multilib)(-testing)?$")
 
 
+def repositories() -> list[str]:
+    """The repositories of pacman.conf, in its order."""
+    return subprocess.run(
+        ["pacman-conf", "--repo-list"], capture_output=True, text=True, check=True
+    ).stdout.split()
+
+
+def order_problem(name: str, order: list[str]) -> str:
+    """What's wrong with a repository's place in pacman.conf, empty if nothing is: pacman takes a
+    package from the first repository that has it, whatever the versions, so one after Arch Linux's
+    never replaces a package of theirs."""
+    before = [other for other in order[: order.index(name)] if OFFICIAL.match(other)] if name in order else []
+    if not before:
+        return ""
+    return (
+        f"[{name}] comes after [{before[0]}] in pacman.conf, so Arch Linux's packages win over its own of "
+        f"the same name: move it above [{before[0]}]"
+    )
+
+
 def packaging_url(pkgbase: str) -> str:
     """Arch Linux's packaging repository of a pkgbase, named as devtools names GitLab's projects.
 

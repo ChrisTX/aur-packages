@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import build, repodb, repokeys, repos, signing, style
+from pkgkiln import build, overrides, repodb, repokeys, repos, signing, style
 from pkgkiln import system as system_side
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
@@ -181,3 +181,29 @@ def test_clean_of_a_root_repository_leaves_the_result_to_root(
     monkeypatch.setattr(system_side, "system_repository", lambda name: True)
     assert repos.run_clean() == 0
     assert capsys.readouterr().err == ""
+
+
+def test_order_of_the_repositories() -> None:
+    assert overrides.order_problem("ours", ["ours", "core", "extra"]) == ""
+    # Only Arch Linux's matter, and one pacman.conf doesn't have has no place
+    assert overrides.order_problem("ours", ["other", "ours", "core"]) == ""
+    assert overrides.order_problem("ours", ["core", "extra"]) == ""
+    problem = overrides.order_problem("ours", ["other", "core-testing", "core", "ours", "extra"])
+    assert problem.endswith("move it above [core-testing]")
+
+
+def test_use_says_where_it_belongs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    home = tmp_path / "repo"
+    try:
+        fingerprint = repokeys.generate(home, "repo@example.org")
+        armoured = repokeys.export(home, [fingerprint])
+    finally:
+        subprocess.run(["gpgconf", "--homedir", str(home), "--kill", "gpg-agent"], check=False)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: io.BytesIO(armoured.encode()))
+    monkeypatch.setattr(repos, "as_root", lambda command: None)
+    monkeypatch.setattr(repos, "install_as_root", lambda text, path: None)
+    monkeypatch.setattr(overrides, "repositories", lambda: ["core-testing", "core"])
+    assert repos.run_use("not-there", "https://repo.example.org/x", fingerprint, dry_run=False) == 0
+    assert "above [core-testing]" in capsys.readouterr().err
