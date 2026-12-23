@@ -43,7 +43,8 @@ def replaced_kernel(running: str = "") -> str:
 
 @dataclass
 class Service:
-    """A running service: its unit file, when it started, and whether it may be restarted by hand."""
+    """A running service: its unit file, when it started, and whether it may be restarted by hand; or
+    a failed one, with when it failed."""
 
     name: str
     unit: str
@@ -51,9 +52,10 @@ class Service:
     fixed: bool = False
 
 
-def running_services() -> list[Service]:
+def services_in(state: str, since: str) -> list[Service]:
+    """The services in a state of systemd's, and when they got there by one of their timestamps."""
     listed = subprocess.run(
-        ["systemctl", "list-units", "--type=service", "--state=running", "--plain", "--no-legend", "--full"],
+        ["systemctl", "list-units", "--type=service", f"--state={state}", "--plain", "--no-legend", "--full"],
         capture_output=True,
         text=True,
         check=True,
@@ -61,7 +63,7 @@ def running_services() -> list[Service]:
     names = [line.split()[0] for line in listed.splitlines() if line.strip()]
     if not names:
         return []
-    properties = "--property=Id,FragmentPath,ActiveEnterTimestamp,RefuseManualStop"
+    properties = f"--property=Id,FragmentPath,{since},RefuseManualStop,Type"
     shown = subprocess.run(
         ["systemctl", "show", "--timestamp=unix", properties, "--", *names],
         capture_output=True,
@@ -71,11 +73,24 @@ def running_services() -> list[Service]:
     services = []
     for block in shown.split("\n\n"):
         found = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
-        started = found.get("ActiveEnterTimestamp", "").removeprefix("@")
+        started = found.get(since, "").removeprefix("@")
+        if state == "failed" and found.get("Type") == "oneshot":
+            # A job, such as a backup: for its timer or its caller to run again
+            continue
         if found.get("Id") and started.isdecimal():
             fixed = found.get("RefuseManualStop") == "yes"
             services.append(Service(found["Id"], found.get("FragmentPath", ""), int(started), fixed))
     return services
+
+
+def running_services() -> list[Service]:
+    return services_in("running", "ActiveEnterTimestamp")
+
+
+def failed_services() -> list[Service]:
+    """The services that failed, which an upgrade may have fixed: they don't run, so nothing else
+    here would find them."""
+    return services_in("failed", "StateChangeTimestamp")
 
 
 def installed_since(units: Collection[str], database: Path) -> dict[str, tuple[str, int]]:
@@ -255,6 +270,10 @@ def restart(services: Sequence[str]) -> bool:
                 print(waiting_line(left, time.monotonic() - started), end="", flush=True)
 
 
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}{'s' if count != 1 else ''}"
+
+
 def counted(number: int) -> str:
     return f"{number} service{' still runs' if number == 1 else 's still run'}"
 
@@ -275,7 +294,8 @@ def listed(services: Sequence[str], behind: Mapping[str, Sequence[Cause]], first
             break_long_words=False,
             break_on_hyphens=False,
         )
-        print(f"{start}  {name:<{width}}  " + f"\n{' ' * indent}".join(lines).replace("\0", " "))
+        text = f"\n{' ' * indent}".join(lines).replace("\0", " ")
+        print(f"{start}  {name:<{width}}  {text}".rstrip())
 
 
 def run_services(interactive: bool) -> int:
@@ -293,7 +313,11 @@ def run_services(interactive: bool) -> int:
     session = [service for service in found if service in fixed or ends_session(service, manager)]
     rebuilt = [s for s in found if s not in session and all(cause.rebuild() for cause in behind[s])]
     upgraded = [service for service in found if service not in session and service not in rebuilt]
-    services = [*upgraded, *rebuilt]
+    failing = failed_services()
+    failed = sorted((s.name for s in failing if not s.name.startswith(OWN)), key=str.lower)
+    # The upgrades of their packages since they failed
+    behind |= {service: [] for service in failed} | outdated(failing, {})
+    services = [*failed, *upgraded, *rebuilt]
     if session:
         print("Until you restart the computer, these keep their old files:")
         listed(session, behind)
@@ -301,12 +325,15 @@ def run_services(interactive: bool) -> int:
     if not services:
         print("No other service needs a restart" if session else "No service needs a restart")
         return status
+    if failed:
+        print(f"{plural(len(failed), 'service')} failed, with the upgrades since then:")
+        listed(failed, behind, 1)
     if upgraded:
         print(f"{counted(len(upgraded))} on files from before a new version:")
-        listed(upgraded, behind, 1)
+        listed(upgraded, behind, len(failed) + 1)
     if rebuilt:
         print(f"{counted(len(rebuilt))} on files from before a rebuild of the same version:")
-        listed(rebuilt, behind, len(upgraded) + 1)
+        listed(rebuilt, behind, len(failed) + len(upgraded) + 1)
     picked = ask(services, behind) if interactive else []
     if not picked:
         return status

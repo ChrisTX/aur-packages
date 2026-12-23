@@ -158,6 +158,7 @@ def restarts(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
     monkeypatch.setattr(restart, "restart", restarted)
     monkeypatch.setattr(restart, "running_services", lambda: [restart.Service("auditd.service", "", 0, True)])
+    monkeypatch.setattr(restart, "failed_services", list)
     monkeypatch.setattr(restart, "display_manager", lambda: "gdm.service")
     monkeypatch.setattr(restart, "outdated", lambda services, replaced: BEHIND)
     monkeypatch.setattr(causes, "replaced_files", dict)
@@ -202,6 +203,42 @@ Until you restart the computer, these keep their old files:
     monkeypatch.setattr(causes, "replaced_files", lambda: None)
     assert restart.run_services(interactive=False) == 1
     assert "may be missing here" in capsys.readouterr().err
+
+
+def test_failed_services_are_offered(
+    restarts: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    failed = [
+        restart.Service(f"{name}.service", "", 0) for name in ("thelounge", "other", "pkgkiln-prepare@o")
+    ]
+    fixed = {"thelounge.service": [Cause("thelounge", "4.5.2-1", "4.5.2-1.1")]}
+    monkeypatch.setattr(restart, "failed_services", lambda: failed)
+    monkeypatch.setattr(restart, "outdated", lambda services, replaced: fixed if services == failed else {})
+    monkeypatch.setattr("builtins.input", lambda prompt: "thelounge")
+    assert restart.run_services(interactive=True) == 0
+    assert (
+        capsys.readouterr().out
+        == """\
+2 services failed, with the upgrades since then:
+  1  other
+  2  thelounge  thelounge 4.5.2-1 → 4.5.2-1.1
+"""
+    )
+    assert restarts == ["thelounge.service"]
+
+
+def test_failed_jobs_are_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    shown = "".join(
+        f"Type={kind}\nId={name}.service\nFragmentPath=/u/{name}.service\nStateChangeTimestamp=@5\n\n"
+        for name, kind in (("web", "simple"), ("backup", "oneshot"))
+    )
+
+    def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+        listed = "web.service loaded failed failed Web\nbackup.service loaded failed failed Backup\n"
+        return subprocess.CompletedProcess(command, 0, shown if "show" in command else listed)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert restart.failed_services() == [restart.Service("web.service", "/u/web.service", 5)]
 
 
 def test_long_lists_wrap(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
