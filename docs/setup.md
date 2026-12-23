@@ -109,7 +109,7 @@ To add a package, name it: `pkgkiln up devtools` builds it into the repository a
 sudo systemctl enable --now pkgkiln-prepare@ours.timer
 ```
 
-`ours` is the registry's name in `pkgkiln.toml`.
+`ours` is the registry's name in `pkgkiln.toml`. `journalctl -e -t pkgkiln` shows its output; with `-u`, what the build containers print is missing, as systemd files it under units of their own. A package that fails is tried again after a day, then less often, up to once a week, or at once when there's something new about it; your own `sync` always tries it.
 
 **A tray icon** that shows when there's something to do, in Plasma and other desktops with StatusNotifierItem (needs `python-gobject`):
 

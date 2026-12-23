@@ -392,7 +392,8 @@ used, in the repository's state, and compares it with the remote's during `sync`
   describe's (`….r84.g5b0aa72`) where it matches a git source, else unknown, which rebuilds once;
   `sync --vcs-record` records the remotes' current revisions without building, for a repository
   whose VCS packages are known to be current.
-- `status` and the tray list the VCS packages with new commits, like the outdated ones.
+- `status` and the tray's menu list the VCS packages with new commits; they don't show the icon, as
+  the preparation builds them, and a busy project has some every day.
 
 ### Rebuilds
 
@@ -806,7 +807,7 @@ Each step keeps the tests passing and the current commands working:
     writes its summary; on a terminal it reviews, builds the rest, signs and commits. The timer.
 11. The tray in `pkgkiln`, on `status` (the summary, `reinstall`, the rebuilds due and
     `aur-status`), with the maintainer's update check of `pkgkiln-dev` when its `tray install` ran.
-    The VCS packages with new commits aren't in `status` yet.
+    `status` names the VCS packages with new commits as well.
 12. Moving the hosts: the desktop's and the server's repositories to root, their state from the
     aurutils users to `/var/lib/pkgkiln/repos`, the aurutils users and their checkouts retired.
 13. Build groups and providers: the PKGBUILDs' groups as build groups, `powershell-extra` PSES's

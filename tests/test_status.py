@@ -122,6 +122,25 @@ def test_the_menu_as_a_whole(monkeypatch: pytest.MonkeyPatch) -> None:
     assert menu() == ["Everything up to date", "-", *checks]
 
 
+def test_failures_and_new_commits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(tray_icon, "system_repository", lambda name: True)
+    icon = tray_icon.Tray()
+    icon.repo = {"repository": "ours", "commits": {"tool-git": "abc"}}
+    # New commits alone don't show the icon, but are in the menu
+    assert tray_icon.repository_lines(icon.repo, {}) == []
+    assert labels(icon.repository_items()) == ["1 package with new commits"]
+    icon.prepared = {"failed": True, "failures": {"bad": {"times": 2, "again": "2026-12-03T00:00:00+00:00"}}}
+    assert tray_icon.repository_lines({}, icon.prepared) == ["1 package failed to build"]
+    failed = next(i for i in icon.repository_items() if i.label == "1 package failed to build")
+    assert failed.children[0].label.startswith("bad: failed 2 times, tried again after ")
+    assert failed.children[-1].label == "Copy journalctl -e -t pkgkiln"
+    # Without a package of its own, e.g. as the chroot couldn't be updated
+    assert tray_icon.repository_lines({}, {"failed": True}) == ["The preparation failed"]
+    text = status.lines({**STATUS, "prepared": icon.prepared, "commits": {"tool-git": "abc"}})
+    assert "New commits (pkgkiln sync): tool-git" in text
+    assert any(line.startswith("  bad: failed 2 times") for line in text)
+
+
 def test_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     there = {"kitty", "xterm"}
     monkeypatch.setattr(shutil, "which", lambda name: name if name in there else None)

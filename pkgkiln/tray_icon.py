@@ -36,7 +36,7 @@ from gi.repository import Gio, GLib
 from pkgkiln import syncdb
 from pkgkiln.restart import replaced_kernel
 from pkgkiln.state import update_name
-from pkgkiln.status import plural
+from pkgkiln.status import failing, plural
 from pkgkiln.system import STAGING, summary_file, system_repository
 
 APP_ID = "info.rev_crew.PkgkilnTray"
@@ -197,7 +197,9 @@ def repository_lines(repo: dict[str, Any], prepared: dict[str, Any]) -> list[str
         found.append(f"{plural(len(waiting), 'package')} waiting for your review")
     if prepared.get("ready"):
         found.append("Prepared packages ready to publish")
-    if prepared.get("failed"):
+    if failures := prepared.get("failures"):
+        found.append(f"{plural(len(failures), 'package')} failed to build")
+    elif prepared.get("failed"):
         found.append("The preparation failed")
     if reinstall := repo.get("reinstall"):
         found.append(f"{plural(len(reinstall), 'package')} to reinstall")
@@ -770,10 +772,18 @@ class Tray(Gio.Application):  # type: ignore[misc]
                     "Prepared packages ready to publish", children=[*ready, MenuItem(separator=True), sync]
                 )
             )
-        if self.prepared.get("failed"):
-            log = "journalctl -u 'pkgkiln-prepare@*'"
+        failures = failing(self.prepared)
+        if failures or self.prepared.get("failed"):
+            # Not by the service (-u): the containers' output is in the journal under units of their own
+            log = "journalctl -e -t pkgkiln"
             copy_log = MenuItem(f"Copy {log}", lambda: self.copy_command(log, "the command", self.repo))
-            items.append(MenuItem("The preparation failed", children=[copy_log]))
+            label = f"{plural(len(failures), 'package')} failed to build"
+            listed = [*(MenuItem(shorten(line)) for line in failures), MenuItem(separator=True)]
+            items.append(
+                MenuItem(label, children=[*listed, copy_log])
+                if failures
+                else MenuItem("The preparation failed", children=[copy_log])
+            )
         if reinstall := self.repo.get("reinstall"):
             copy = MenuItem(
                 "Copy pkgkiln reinstall",
@@ -791,6 +801,15 @@ class Tray(Gio.Application):  # type: ignore[misc]
                 MenuItem(
                     f"{plural(len(rebuilds), 'rebuild')} due",
                     children=[*due, MenuItem(separator=True), sync],
+                )
+            )
+        # Not among the lines that show the icon: a project's every commit would, and the preparation
+        # builds them
+        if commits := self.repo.get("commits"):
+            items.append(
+                MenuItem(
+                    f"{plural(len(commits), 'package')} with new commits",
+                    children=[*(MenuItem(base) for base in commits), MenuItem(separator=True), sync],
                 )
             )
         if stuck := self.repo.get("stuck"):

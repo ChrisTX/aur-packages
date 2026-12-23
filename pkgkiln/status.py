@@ -16,13 +16,15 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from pkgkiln import aurstatus, aurweb, rebuild, reinstall, resolve, restart, syncdb
+from pkgkiln import aurstatus, aurweb, lookup, rebuild, reinstall, resolve, restart, review, syncdb, vcs
 from pkgkiln import system as system_side
 from pkgkiln.build import BuildError, SystemRepo
 from pkgkiln.registries import LocalRegistry, Registries
 from pkgkiln.repo import Checkout
+from pkgkiln.repostate import RepoState
+from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.state import state_file
-from pkgkiln.unneeded import read_database
+from pkgkiln.unneeded import Entry, read_database
 
 
 def status_file() -> Path:
@@ -38,6 +40,25 @@ def prepared(repository: str) -> dict[str, Any] | None:
     except OSError, ValueError:
         return None
     return found if isinstance(found, dict) else None
+
+
+def new_commits(checkout: Checkout, repository: str, entries: dict[str, Entry]) -> dict[str, str]:
+    """The VCS packages of the repository whose remote has new commits since their last build, with
+    the commit it's at. The AUR's by their clones as they are: only a review fetches those."""
+    names = {e.base: name for name, e in entries.items() if not e.debug and e.base.endswith(vcs.SUFFIXES)}
+    ours = {c.base: c for c in LocalRegistry("ours", checkout).lookup(list(names.values())).values()}
+    clones = lookup.clones_dir(system_side.system_repository(repository))
+    packages = {}
+    for base in names:
+        if base in ours and (folder := ours[base].folder):
+            packages[base] = Srcinfo.load(folder)
+        elif (clones / base / ".git").is_dir():
+            clone = clones / base
+            packages[base] = Srcinfo.parse(
+                review.git(clone, "show", f"{review.fetched_head(clone)}:.SRCINFO")
+            )
+    moved = vcs.moved(packages, RepoState.load(repository).vcs)
+    return {item.base: item.remote[:12] for item in sorted(moved, key=lambda item: item.base)}
 
 
 def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -77,6 +98,7 @@ def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[s
         # What an upgrade now would stop at, or leave broken
         "first": sorted({entries[n].base for n in entries if n in installed} & set(broken)),
         "stuck": stuck,
+        "commits": new_commits(checkout, system.name, entries),
         "updates": syncdb.updates(databases),
         "replaced_kernel": restart.replaced_kernel(),
         "aur": aur,
@@ -85,6 +107,15 @@ def gather(checkout: Checkout, previous: dict[str, Any] | None = None) -> dict[s
 
 def plural(count: int, noun: str) -> str:
     return f"{count} {noun}{'s' if count != 1 else ''}"
+
+
+def failing(summary: dict[str, Any]) -> list[str]:
+    """The packages the preparation fails to build, with when it tries them again, a line each."""
+    return [
+        f"{base}: failed {plural(failure['times'], 'time')}, tried again after "
+        f"{datetime.datetime.fromisoformat(failure['again']).astimezone():%d %b %H:%M}"
+        for base, failure in (summary.get("failures") or {}).items()
+    ]
 
 
 def lines(status: dict[str, Any]) -> list[str]:
@@ -98,6 +129,7 @@ def lines(status: dict[str, Any]) -> list[str]:
             + " (pkgkiln sync publishes them)"
         )
         found += [f"  waiting: {base}" for base in summary.get("waiting", [])]
+        found += [f"  {failure}" for failure in failing(summary)]
     if status["reinstall"]:
         found.append(f"To reinstall (pkgkiln reinstall): {' '.join(status['reinstall'])}")
     found += [f"Rebuild due: {base}: {reason}" for base, reason in sorted(status["rebuilds"].items())]
@@ -105,6 +137,8 @@ def lines(status: dict[str, Any]) -> list[str]:
         f"Needs a new PKGBUILD: {name} is held at {dependency}, which nothing has any more"
         for name, dependency in sorted(status.get("stuck", {}).items())
     ]
+    if commits := status.get("commits"):
+        found.append(f"New commits (pkgkiln sync): {' '.join(commits)}")
     if updates := status.get("updates"):
         found.append(f"{plural(len(updates), 'package')} to upgrade (pacman -Syu):")
         found += [f"  {update['name']} {update['old']} -> {update['new']}" for update in updates]

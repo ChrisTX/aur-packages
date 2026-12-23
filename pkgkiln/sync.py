@@ -12,6 +12,7 @@ are recorded, also when another package fails.
 """
 
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -27,6 +28,7 @@ from pkgkiln import (
     aurweb,
     build,
     commit,
+    failures,
     network,
     overrides,
     pins,
@@ -189,6 +191,19 @@ def plan(
     return result
 
 
+def build_key(candidate: Candidate, approved: review.Approval | None, reason: str) -> str:
+    """What a build of a package would be of: its commit in the registry, or the approved one of the
+    AUR's with its edit, and why it's built, which has a new version or a VCS's new commit."""
+    if candidate.folder is None:
+        patch = hashlib.sha256((approved.patch or "").encode()).hexdigest() if approved else ""
+        return f"{approved.commit if approved else ''} {patch[:12]} {reason}"
+    folder = candidate.folder
+    tree = subprocess.run(
+        system_side.git(folder, "rev-parse", "HEAD:./"), capture_output=True, text=True, check=True
+    ).stdout.strip()
+    return f"{tree} {reason}"
+
+
 def write_summary(repository: str, result: SyncPlan, waiting: Sequence[str], status: int) -> Path:
     """What the preparation left for a person (the tray shows it): the package files ready in the
     staging folder, the packages waiting for a review, the reasons, and whether the build failed."""
@@ -202,6 +217,12 @@ def write_summary(repository: str, result: SyncPlan, waiting: Sequence[str], sta
         "planned": {base: result.reasons[base] for base in result.order},
         # A lost network isn't a failure: the preparation tries again
         "failed": status not in (0, network.TRY_AGAIN),
+        # Which ones, also while the preparation leaves them for later
+        "failures": {
+            base: {"times": failure.times, "again": failure.again.isoformat(timespec="seconds")}
+            for base, failure in failures.load(repository).items()
+            if base in result.order
+        },
     }
     path = system_side.summary_file(repository)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -521,6 +542,7 @@ def run_sync(
         ):
             print(left, file=sys.stderr)
         if prepare:
+            failures.save(system.name, {})
             write_summary(system.name, result, [], 0)
         return 0
     if settings.dry_run:
@@ -584,7 +606,25 @@ def run_sync(
         print(f"Nothing to build, reviewed without another edit: {' '.join(sorted(same))}", file=sys.stderr)
         result.order = [base for base in result.order if base not in same]
     waiting = [base for base in aur_bases if base not in approved and base not in same]
-    left_out = without(result, set(waiting))
+    # What the preparation failed at and has nothing new since: not again every time
+    keys: dict[str, str] = {}
+    failing: dict[str, failures.Failure] = {}
+    if prepare:
+        known = {base: f for base, f in failures.load(system.name).items() if base in result.order}
+        keys = {
+            base: build_key(result.representative(base), approved.get(base), result.reasons[base])
+            for base in result.order
+            if base not in waiting
+        }
+        failing = failures.waiting(known, keys, failures.now())
+        failures.save(system.name, known)
+        for base, failure in failing.items():
+            print(
+                f"{base}: failed {plural(failure.times, 'time')} as it is, tried again after "
+                f"{failure.again:%Y-%m-%d %H:%M} UTC (pkgkiln sync does now)",
+                file=sys.stderr,
+            )
+    left_out = without(result, {*waiting, *failing})
     queue = [base for base in result.order if base not in left_out]
     for base in result.order:
         mark = "left out" if base in left_out else result.reasons[base]
@@ -618,6 +658,16 @@ def run_sync(
         if status and not network.online(checkout.config().remote):
             print("The network went away during the build", file=sys.stderr)
             status = network.TRY_AGAIN
+        if status != network.TRY_AGAIN:
+            outcome = build.Outcome.load(system_side.staging(system.name)) if status else None
+            if outcome or not status:
+                # By their folders, which the outcome names them by
+                bases = {Path(folder).name: base for folder, base in zip(folders, queue, strict=True)}
+                failed = {bases[name] for name in (outcome.failed if outcome else []) if name in bases}
+                skipped = {bases[name] for name in (outcome.skipped if outcome else {}) if name in bases}
+                tried = {base: keys[base] for base in queue if base not in skipped}
+                now = failures.after(failures.load(system.name), tried, failed, failures.now())
+                failures.save(system.name, now)
         # Published by a person, with the records (sync on a terminal)
         write_summary(system.name, result, waiting, status)
         return status
