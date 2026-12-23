@@ -60,6 +60,65 @@ def test_merge_without_results_keeps_everything() -> None:
     assert state["error"] == "nvchecker failed: x"
 
 
+def test_a_failed_check_is_tried_again_once() -> None:
+    def failures(previous: dict[str, Any], error: str | None = None) -> list[tuple[str, bool]]:
+        current: dict[str, Any] = {
+            "error": error,
+            "failures": [{"package": p, "message": "HTTP 500"} for p in ("a", "b", "untried")],
+        }
+        updates.mark_retries(current, previous, ["a", "b"], 1000)
+        return [(f["package"], "retry" in f) for f in current["failures"]]
+
+    # The first time, but not one this check didn't try
+    assert failures({}) == [("a", True), ("b", True), ("untried", False)]
+    # a failed the last time as well, its second check included
+    assert failures({"failures": [{"package": "a", "retry": "x"}]})[:2] == [("a", False), ("b", True)]
+    # Without a network everything fails: the service tries again, and that failure doesn't count
+    assert not any(retry for _, retry in failures({}, "No package could be checked"))
+    assert failures({"failures": [{"package": "a"}], "error": "No package"})[0] == ("a", True)
+
+
+def test_state_schedules_the_second_check(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """From the first failure to the tray's report, and back once it works."""
+    package(tmp_path, "good", "1", "")
+    package(tmp_path, "bad", "1", "")
+    path, timers = tmp_path / "state" / "updates.json", []
+    broken = {"bad"}
+
+    def check(checkout: Checkout, packages: list[str]) -> dict[str, Any]:
+        failed = [p for p in packages if p in broken]
+        error = "No package could be checked" if len(failed) == len(packages) else None
+        found = [{"package": p, "message": "HTTP 500"} for p in failed]
+        return {"results": True, "failed": failed, "failures": found, "error": error}
+
+    monkeypatch.setattr("pkgkiln.state.state_file", lambda: path)
+    monkeypatch.setattr(updates, "check", check)
+    monkeypatch.setattr(updates, "checked_packages", lambda c, packages: list(packages) or ["bad", "good"])
+    monkeypatch.setattr("pkgkiln.maintainers.notes", lambda packages: [])
+    monkeypatch.setattr(updates, "upstream_notes", lambda *_: [])
+    monkeypatch.setattr(updates, "watch_notes", lambda *_: [])
+    monkeypatch.setattr(Checkout, "package_dirs", lambda self: [])
+    monkeypatch.setattr(subprocess, "run", lambda *_, **__: None)
+    monkeypatch.setattr(updates, "schedule_retry", lambda root, packages, *_: timers.append(packages))
+    checkout = Checkout(tmp_path, tmp_path)
+
+    def failures() -> list[dict[str, Any]]:
+        return list(json.loads(path.read_text())["failures"])
+
+    assert updates.run_state(checkout, [], True) == 0
+    assert timers == [["bad"]] and "retry" in failures()[0]
+    # The second check fails too: reported, not tried a third time, and no failure of the whole check
+    assert updates.run_state(checkout, ["bad"], True) == 0
+    assert timers == [["bad"]] and "retry" not in failures()[0]
+    broken.clear()
+    assert updates.run_state(checkout, ["bad"], True) == 0
+    assert failures() == []
+    # By hand nothing is scheduled
+    broken.add("bad")
+    assert updates.run_state(checkout, [], False) == 0
+    assert timers == [["bad"]] and "retry" not in failures()[0]
+
+
 def test_summary() -> None:
     state = {
         "updates": [{"package": "a", "current": "1", "new": "2"}],

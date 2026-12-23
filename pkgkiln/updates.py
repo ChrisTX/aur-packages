@@ -35,8 +35,11 @@ from pkgkiln.repo import OVERRIDES, Checkout, kind
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import require
 
-# The transient units of the retries after a rate limit, pkgkiln-updates-retry-<time>.timer
+# The transient units of the retries, pkgkiln-updates-retry-<time>.timer after a rate limit and
+# pkgkiln-updates-retry-failed-<time>.timer after a failed check
 RETRY_UNIT = "pkgkiln-updates-retry"
+# Seconds until a check that failed for the first time is tried again
+RETRY_FAILED = 10 * 60
 
 
 def checked_packages(checkout: Checkout, packages: Sequence[str]) -> list[str]:
@@ -388,24 +391,41 @@ def merge(new: dict[str, Any], previous: dict[str, Any], names: list[str], check
     }
 
 
-def schedule_retry(root: Path, packages: list[str], reset: int) -> None:
-    """A transient timer that checks the rate-limited packages again a minute after the reset."""
+def mark_retries(current: dict[str, Any], previous: dict[str, Any], tried: list[str], now: int) -> None:
+    """Give the checks that failed for the first time a second one ("retry", its time): a server's
+    hiccup is over by then, and the tray only reports what fails again. Not after a check that failed
+    as a whole, which the service itself repeats, nor counting that one as the first failure."""
+    if current["error"]:
+        return
+    before = set() if previous.get("error") else {f["package"] for f in previous.get("failures") or []}
+    at = datetime.fromtimestamp(now + RETRY_FAILED).astimezone().isoformat(timespec="seconds")
+    for failure in current["failures"]:
+        if failure["package"] in tried and failure["package"] not in before:
+            failure["retry"] = at
+
+
+def schedule_retry(root: Path, packages: list[str], at: int, unit: str, why: str) -> None:
+    """A transient timer that checks packages again at a time, or now if that has passed."""
     environment = ["--setenv=PATH"] + (
         ["--setenv=XDG_STATE_HOME"] if os.environ.get("XDG_STATE_HOME") else []
     )
     command = [
-        "systemd-run", "--user", "--quiet", "--collect", f"--unit={RETRY_UNIT}-{reset}",
-        f"--on-active={max(reset + 60 - int(time.time()), 1)}", "--timer-property=AccuracySec=1min",
-        "--property=Type=oneshot", "--description=Check the AUR packages that hit GitHub's rate limit",
+        "systemd-run", "--user", "--quiet", "--collect", f"--unit={unit}-{at}",
+        f"--on-active={max(at - int(time.time()), 1)}", "--timer-property=AccuracySec=1min",
+        "--property=Type=oneshot", f"--description=Check the AUR packages {why}",
         *environment, "/usr/bin/python3", str(root / "pkgkiln-dev"), "updates", "--state", "--retry", *packages,
     ]  # fmt: skip
     if subprocess.run(command, check=False).returncode:
-        print("Couldn't schedule checking the rate-limited packages again", file=sys.stderr)
+        print(f"Couldn't schedule checking the packages {why} again", file=sys.stderr)
 
 
 def summary(current: dict[str, Any]) -> list[str]:
     lines = [f"{state.update_name(u)} {u['current']} -> {u['new']}" for u in current["updates"]]
-    lines += [f"{f['package']}: check failed: {f['message']}" for f in current["failures"]]
+    lines += [
+        f"{f['package']}: check failed: {f['message']}"
+        + (f", checked again at {f['retry']}" if f.get("retry") else "")
+        for f in current["failures"]
+    ]
     limited = current["rate_limited"]
     if limited["packages"]:
         lines.append(
@@ -450,8 +470,9 @@ def watch_notes(checkout: Checkout, previous: dict[str, Any]) -> list[dict[str, 
 def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> int:
     """Check like updates, and write the result to the state file the tray shows.
 
-    With schedule (the service of tray install), a transient timer checks the rate-limited packages
-    again once the limit resets; a check by hand neither leaves timers behind nor cancels them. If no
+    With schedule (the service of tray install), transient timers check the rate-limited packages
+    again once the limit resets, and those whose check failed for the first time a few minutes later;
+    a check by hand neither leaves timers behind nor cancels them. If no
     package could be checked, the state says so, and it fails. Written in one step under the lock.
     """
     checked = checked_packages(checkout, packages)
@@ -464,7 +485,10 @@ def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> in
             previous = {}
         previous = previous if isinstance(previous, dict) else {}
         new = check(checkout, checked)
-        current = merge(new, previous, [p.rsplit("/", 1)[-1] for p in checked], checkout.root)
+        if packages and new.get("results"):
+            new["error"] = None  # a few of the packages that all fail don't mean there's no network
+        names = [p.rsplit("/", 1)[-1] for p in checked]
+        current = merge(new, previous, names, checkout.root)
         # The notes on the maintainers on the AUR, of all packages; without the AUR's answer, the old ones
         try:
             current["maintainers"] = maintainers.notes(
@@ -474,8 +498,9 @@ def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> in
             current["maintainers"] = previous.get("maintainers") or []
         current["upstream"] = upstream_notes(checkout, path.parent, previous)
         current["watches"] = watch_notes(checkout, previous)
-        # Only one retry is pending, the one for the packages that wait now
+        # Only one retry of each kind is pending, the one for the packages that wait now
         if schedule:
+            mark_retries(current, previous, names, int(time.time()))
             subprocess.run(
                 ["systemctl", "--user", "stop", f"{RETRY_UNIT}-*.timer"], capture_output=True, check=False
             )
@@ -489,7 +514,12 @@ def run_state(checkout: Checkout, packages: Sequence[str], schedule: bool) -> in
                 datetime.fromtimestamp(reset + 60).astimezone().isoformat(timespec="seconds")
             )
             if schedule:
-                schedule_retry(checkout.root, retry, reset)
+                why = "that hit GitHub's rate limit"
+                schedule_retry(checkout.root, retry, reset + 60, RETRY_UNIT, why)
+        again = {f["package"]: f["retry"] for f in current["failures"] if f.get("retry")}
+        if schedule and again:
+            at = int(max(datetime.fromisoformat(when).timestamp() for when in again.values()))
+            schedule_retry(checkout.root, sorted(again), at, f"{RETRY_UNIT}-failed", "whose check failed")
         state.write(path, current)
     for line in summary(current):
         print(line)

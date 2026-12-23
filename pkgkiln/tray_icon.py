@@ -221,6 +221,11 @@ def rate_limit_line(rate_limited: dict[str, Any]) -> str:
     )
 
 
+def retry_line(failure: dict[str, Any]) -> str:
+    """A package whose check failed once, and when it's checked again."""
+    return f"{failure['package']}: checked again at {datetime.fromisoformat(failure['retry']).astimezone():%H:%M}"
+
+
 def format_time(iso: str | None) -> str:
     """A time of the state file in the local time zone, e.g. Thu 5 Nov 2026, 22:40."""
     try:
@@ -811,6 +816,9 @@ class Tray(Gio.Application):  # type: ignore[misc]
             # Not failures: they're checked again on their own
             waiting = [MenuItem(package) for package in rate_limited["packages"]]
             items.append(MenuItem(rate_limit_line(rate_limited), children=waiting))
+        # Neither are those that failed once
+        items += [MenuItem(retry_line(failure)) for failure in failures if failure.get("retry")]
+        failures = [failure for failure in failures if not failure.get("retry")]
         if failures:
             failed = [
                 MenuItem(shorten(f"{failure['package']}: {failure.get('message') or 'failed'}"))
