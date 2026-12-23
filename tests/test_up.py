@@ -143,15 +143,22 @@ def test_the_steps(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtur
     answers = [""]
     monkeypatch.setattr("builtins.input", lambda prompt: answers[0])
 
-    def run(interactive: bool = True, dry_run: bool = False, check: bool = False) -> tuple[int, list[str]]:
+    monkeypatch.setattr(reinstall, "targets_for", lambda names: [f"ours/{name}" for name in names])
+
+    def run(
+        interactive: bool = True, dry_run: bool = False, check: bool = False, *names: str
+    ) -> tuple[int, list[str]]:
         steps.clear()
-        return up.run_up(lambda: step("sync"), interactive, dry_run, check), list(steps)
+        return up.run_up(lambda: step("sync"), interactive, dry_run, check, names), list(steps)
 
     assert run() == (0, ["sync", "pacman", "check"])
     assert run(check=True) == (0, ["check"])
     capsys.readouterr()
     assert run(dry_run=True) == (0, ["sync"])
     assert "root pacman -Syu ours/tool" in capsys.readouterr().out
+    # Those named are installed as well, once each
+    assert run(True, True, False, "devtools", "tool") == (0, ["sync"])
+    assert "root pacman -Syu ours/tool ours/devtools\n" in capsys.readouterr().out
     # sync failed: only if the person says so, and never after Ctrl-C
     results["sync"] = 1
     assert run() == run(interactive=False) == (1, ["sync"])
@@ -166,6 +173,9 @@ def test_the_steps(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixtur
     repository.clear()
     results["pacman"] = 0
     assert run() == (0, ["pacman", "check"])
+    capsys.readouterr()
+    assert run(True, True, False, "packages/overrides/devtools") == (0, [])
+    assert "root pacman -Syu devtools\n" in capsys.readouterr().out
 
 
 def test_ctrl_c_lets_pacman_finish(tmp_path: Path) -> None:

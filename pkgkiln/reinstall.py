@@ -48,22 +48,31 @@ def upgrade_command(names: list[str]) -> list[str]:
     return ["pacman", "-Syu", *names]
 
 
+def wanting(requested: Collection[str], repo: dict[str, Entry]) -> list[tuple[Entry, Entry | None]]:
+    """The packages asked for that aren't installed as the repository has them, each with the one that
+    is installed. Of a split package asked for by its pkgbase, those installed, or the one named like
+    it; not one that is newer on the system, which pacman would downgrade."""
+    wanted = {package_name(folder.rstrip("/")) for folder in requested}
+    installed = installed_entries()
+    found = []
+    for entry in sorted(repo.values(), key=lambda entry: entry.name):
+        here = installed.get(entry.name)
+        if entry.name not in wanted and not (entry.base in wanted and here):
+            continue
+        if here and (
+            (here.version, here.builddate) == (entry.version, entry.builddate)
+            or newer(here.version, entry.version)
+        ):
+            continue
+        found.append((entry, here))
+    return found
+
+
 def to_install(requested: Collection[str], name: str, repo: dict[str, Entry]) -> str | None:
     """What's left to do for packages asked for that the repository, called name, has already: to
     install them. None if they're installed as it has them."""
-    wanted = {package_name(folder.rstrip("/")) for folder in requested}
-    installed = installed_entries()
     lines, targets = [], []
-    for entry in sorted(repo.values(), key=lambda entry: entry.name):
-        here = installed.get(entry.name)
-        # Of a split package asked for by its pkgbase, those installed, or the one named like it
-        if entry.name not in wanted and not (entry.base in wanted and here):
-            continue
-        if here and (here.version, here.builddate) == (entry.version, entry.builddate):
-            continue
-        # pacman would downgrade it
-        if here and newer(here.version, entry.version):
-            continue
+    for entry, here in wanting(requested, repo):
         if not here:
             state = "not installed on this system"
         elif here.version == entry.version:
@@ -75,6 +84,16 @@ def to_install(requested: Collection[str], name: str, repo: dict[str, Entry]) ->
     if not targets:
         return None
     return "\n".join([*lines, f"To install: sudo {' '.join(upgrade_command(targets))}"])
+
+
+def targets_for(requested: Collection[str]) -> list[str]:
+    """pacman's targets to have the packages asked for on the system: from our repository where it has
+    them, else as they are, for pacman to find in the others."""
+    system = SystemRepo.find()
+    repo = read_database(system.db)
+    known = {name for entry in repo.values() for name in (entry.name, entry.base)}
+    others = [name for folder in requested if (name := package_name(folder.rstrip("/"))) not in known]
+    return [f"{system.name}/{entry.name}" for entry, _ in wanting(requested, repo)] + others
 
 
 def say_rebuilt(names: list[str]) -> None:

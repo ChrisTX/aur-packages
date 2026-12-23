@@ -273,7 +273,7 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
     return alone(run) if args.add and not args.dry_run else run()
 
 
-def run_sync(checkout: Checkout, args: argparse.Namespace) -> int:
+def run_sync(checkout: Checkout, args: argparse.Namespace, installs: bool = False) -> int:
     settings = build.Build(
         dry_run=args.dry_run,
         signing=signing(args),
@@ -292,6 +292,7 @@ def run_sync(checkout: Checkout, args: argparse.Namespace) -> int:
             rebuilds=not args.no_rebuild,
             prepare=args.prepare,
             again=args.review,
+            installs=installs,
         ),
         plan_only=args.dry_run,
         unattended=args.prepare,
@@ -299,17 +300,20 @@ def run_sync(checkout: Checkout, args: argparse.Namespace) -> int:
 
 
 def run_up(checkout: Checkout, args: argparse.Namespace) -> int:
+    if args.check and args.arguments:
+        print(f"{TOOL} up: --check builds and installs nothing, so it takes no packages", file=sys.stderr)
+        return 2
     given = ["--dry-run"] if args.dry_run else []
-    parsed = parser_for(TABLE.commands["sync"]).parse_args(given)
+    parsed = parser_for(TABLE.commands["sync"]).parse_args([*given, "--", *args.arguments])
 
     def synced() -> int:
         try:
-            return run_sync(checkout, parsed)
+            return run_sync(checkout, parsed, installs=True)
         except (MissingTools, build.BuildError, network.Unreachable) as error:
             print(error, file=sys.stderr)
             return 1
 
-    return up.run_up(synced, review.interactive(), args.dry_run, args.check)
+    return up.run_up(synced, review.interactive(), args.dry_run, args.check, args.arguments)
 
 
 SANITISERS = ("undefined", "address", "address,undefined")
@@ -886,11 +890,15 @@ for _command in (
     ),
     Command(
         "up",
-        "[-n] [-c]",
+        "[-n] [-c] [PACKAGE...]",
         "Upgrade everything: build and publish what's due (sync, with its review), upgrade the system "
         "with the packages rebuilt at the same version (reinstall --upgrade), and then name what "
         "still runs from before: the kernel, if the upgrade has replaced it, and the services whose "
         "files it has replaced, which it restarts if you choose them.\n\n"
+        "With packages named, it builds only those, as sync does with them, and installs them with the "
+        "upgrade: pkgkiln up devtools is all it takes to have one of the registries' packages on the "
+        "system. The upgrade is still the whole system's, as pacman has no safe partial one, so it "
+        "says which other packages should be rebuilt before it.\n\n"
         "Services are restarted only by your choice, and those that would end your session, like the "
         "login screen, aren't offered. It finds those that started before their own package was "
         "upgraded, and with checkservices, of archlinux-contrib, those with replaced libraries. If "
@@ -902,6 +910,7 @@ for _command in (
             Option(("-n", "--dry-run"), "only show what would be built and pacman's command"),
             Option(("-c", "--check"), "only look for what needs a restart"),
         ),
+        arguments="packages",
         run=lambda checkout, args: run_up(checkout, args),
     ),
     Command(

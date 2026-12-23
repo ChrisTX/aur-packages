@@ -367,11 +367,13 @@ def run_sync(
     rebuilds: bool = True,
     prepare: bool = False,
     again: bool = False,
+    installs: bool = False,
 ) -> int:
     """Upgrade the system's aurutils repository: plan, fetch and review, build and add, record. With
     prepare, the build user's unattended part: build what needs no review into the staging folder,
     sign and add nothing, and write the summary (docs/design/library.md, Preparing and publishing).
-    With again, review the AUR packages requested once more, and build those whose edit changed."""
+    With again, review the AUR packages requested once more, and build those whose edit changed.
+    With installs, the caller installs the packages after it (up)."""
     if again and (no_review or prepare or vcs_record or upgrade or not review.interactive()):
         print(
             "sync --review asks about the packages named, on a terminal, without --no-review, --prepare, "
@@ -477,6 +479,15 @@ def run_sync(
             )
     for name in result.gone:
         print(f"warning: {name}: in no registry any more (aur-status, repo autoremove)", file=sys.stderr)
+    if requested and (
+        others := {base: why for base, why in (due or {}).items() if base not in result.reasons}
+    ):
+        # An upgrade of the system takes in all of Arch's packages, also with only some of ours named
+        print(
+            "warning: due for a rebuild as well, but not named, so left out (sync or up without names builds "
+            "them): " + ", ".join(f"{base} ({why})" for base, why in sorted(others.items())),
+            file=sys.stderr,
+        )
     # Ours that are there to replace a package but wouldn't, or are in the wrong folder for it
     step("Comparing local/ and overrides/ with what they replace")
     try:
@@ -498,7 +509,11 @@ def run_sync(
         return 1
     if not result.order:
         print(f"{system.name} is up to date", file=sys.stderr)
-        if requested and not prepare and (left := reinstall.to_install(requested, system.name, entries)):
+        if (
+            requested
+            and not (prepare or installs)
+            and (left := reinstall.to_install(requested, system.name, entries))
+        ):
             print(left, file=sys.stderr)
         if prepare:
             write_summary(system.name, result, [], 0)
