@@ -1,10 +1,11 @@
 """The command table, the help, the dispatch and the completions."""
 
+import subprocess
 from pathlib import Path
 
 import pytest
 
-from pkgkiln import cli
+from pkgkiln import build, cli
 from pkgkiln.completion import complete
 from pkgkiln.repo import Checkout
 
@@ -233,3 +234,57 @@ def test_readme_rows_link_the_folder() -> None:
     assert checks.readme_row(srcinfo, "packages/local/gamma") == "| [gamma](packages/local/gamma) | G | "
     assert checks.README_ROW.match("| [gamma](packages/local/gamma) | G |")
     assert checks.README_ROW.match("| [gamma](local/gamma) | G |")
+
+
+def test_build_adds(
+    checkout: Checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built: list[bool] = []
+
+    def run_build(_checkout: Checkout, _names: object, settings: build.Build, _planned: object) -> int:
+        built.append(settings.add)
+        return 0
+
+    system = build.SystemRepo("ours", checkout.root, checkout.root / "ours.db")
+    monkeypatch.setattr(build, "run_build", run_build)
+    monkeypatch.setattr(build.SystemRepo, "find", lambda name=None: system)
+
+    def adds(*options: str, tool: str = cli.USER) -> bool:
+        assert run(checkout, "build", "-n", *options, "alpha", tool=tool) == 0
+        return built.pop()
+
+    assert adds() and adds("--add") and adds("--dependants")
+    assert not adds(tool=cli.DEV) and adds("--add", tool=cli.DEV)
+    for test in (["--local"], ["--keep"], ["--sanitize=address"], ["--target", "i686"], ["--stage"]):
+        assert not adds(*test)
+
+    def none(name: str | None = None) -> None:
+        raise build.BuildError("No local repository")
+
+    # Without a repository, only a test build
+    monkeypatch.setattr(build.SystemRepo, "find", none)
+    capsys.readouterr()
+    assert run(checkout, "build", "alpha", tool=cli.USER) != 0
+    assert "pkgkiln-dev build makes a test build" in capsys.readouterr().err and not built
+    assert not adds(tool=cli.DEV)
+
+
+def test_unpublished(checkout: Checkout, tmp_path_factory: pytest.TempPathFactory) -> None:
+    def git(root: object, *arguments: str) -> None:
+        identity = ["-c", "user.name=Us", "-c", "user.email=us@example.org", "-c", "commit.gpgsign=false"]
+        subprocess.run(["git", "-C", str(root), *identity, *arguments], check=True, capture_output=True)
+
+    git(checkout.root, "init", "-q")
+    git(checkout.root, "add", "-A")
+    git(checkout.root, "commit", "-q", "-m", "init")
+    clone = tmp_path_factory.mktemp("registry")
+    git(checkout.root, "clone", "-q", str(checkout.root), str(clone))
+    assert build.unpublished(checkout, clone, ["alpha", "gamma"]) == []
+    # Changed, committed or not
+    (checkout.root / "alpha" / "PKGBUILD").write_text("pkgname=y\n")
+    assert build.unpublished(checkout, clone, ["alpha", "gamma", "from-the-aur"]) == ["alpha"]
+    git(checkout.root, "commit", "-q", "-a", "-m", "change it")
+    assert build.unpublished(checkout, clone, ["alpha", "gamma"]) == ["alpha"]
+    # The clone at a commit the checkout doesn't have
+    git(clone, "commit", "-q", "--allow-empty", "-m", "elsewhere")
+    assert build.unpublished(checkout, clone, ["alpha"]) == []

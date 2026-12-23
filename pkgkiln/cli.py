@@ -242,16 +242,30 @@ def alone(run: Callable[[], int], plan_only: bool = False, unattended: bool = Fa
         return 0 if unattended else 1
 
 
+def adds(args: argparse.Namespace) -> bool:
+    """Whether build adds to the system's repository: pkgkiln's does, but for the builds that aren't
+    for it; pkgkiln-dev's is a test build unless --add says otherwise."""
+    test = args.local or args.install or args.keep or args.stage or args.sanitize or args.target
+    return bool(args.add or (TOOL == USER and not test))
+
+
 def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
     if args.chroot and args.local:
         print(f"{TOOL}: --chroot and --local contradict each other", file=sys.stderr)
         return 2
+    add = adds(args)
+    if add and not args.add and args.arguments:
+        try:
+            build.SystemRepo.find()
+        except build.BuildError as error:
+            print(f"{error}\npkgkiln-dev build makes a test build, which needs none", file=sys.stderr)
+            return error.code
     settings = build.Build(
         method="local" if args.local else "chroot",
         install=args.install,
         dry_run=args.dry_run,
         keep=args.keep,
-        add=args.add,
+        add=add,
         signing=signing(args),
         remove=args.remove,
         dotnet_bin=args.dotnet_bin,
@@ -270,7 +284,7 @@ def run_build(checkout: Checkout, args: argparse.Namespace) -> int:
     def run() -> int:
         return build.run_build(checkout, args.arguments, settings, args.planned or None)
 
-    return alone(run) if args.add and not args.dry_run else run()
+    return alone(run) if add and not args.dry_run else run()
 
 
 def run_sync(checkout: Checkout, args: argparse.Namespace, installs: bool = False) -> int:
@@ -478,9 +492,12 @@ for _command in (
         "build",
         "",
         "Build packages or a group of the PKGBUILDs (e.g. powershell-extra) and their dependencies "
-        "from this repository in order, in a clean chroot into a private throwaway repo (default), "
-        "or --local with makepkg -fCd (--install installs each result). --dry-run prints the plan, "
-        "--keep keeps the chroot repo, and --repo DIR continues in the repo of an earlier --keep, "
+        "from this repository in order, in a clean chroot (default), or --local with makepkg -fCd "
+        "(--install installs each result). pkgkiln build adds them to the system's repository, as "
+        "sync does, but builds those named also when they're up to date there; pkgkiln-dev build "
+        "makes a test build in a private throwaway repo, unless given --add, and so do --keep, "
+        "--local, --sanitize and --target. --dry-run prints the plan, "
+        "--keep keeps the private repo, and --repo DIR continues in the repo of an earlier --keep, "
         "skipping the packages already built there. --dependants also builds everything of this "
         "repository that depends on them, to run or to build, directly or through others, e.g. after "
         "an upgrade of a library, as its users would get them. Dependencies only the AUR has are built "
@@ -504,12 +521,12 @@ for _command in (
         "too. The chroots are in /var/lib/pkgkiln-chroot ($AUR_BUILD_CHROOT), next to the "
         "Arch Linux ARM root (aarch64) and the Arch Linux 32 root (i686), not in aurutils' "
         "/var/lib/aurbuild.\n\n"
-        "--add adds the packages, their -debug packages and the AUR dependencies built to the "
+        "Adding (--add, pkgkiln build's default) puts the packages, their -debug packages and the AUR dependencies built into the "
         "system's aurutils repository (the file:// repository of pacman.conf, $AUR_REPO's where there "
         "are several) once all have been built, built against the testing repositories if the system "
         "uses them. When a package fails, it carries on with those that don't need it and adds them, "
         "but for what a package not built depends on. Run it as the repository's owner, e.g. the aurutils user, or with sudo rights for "
-        "one that belongs to root, which pkgkiln changes through sudo pkgkiln repo commit. Dependencies the repository has in their current version come from there "
+        "one that belongs to root, which pkgkiln changes through sudo pkgkiln repo commit; that one is built from the registry's remote, so commit and push your changes first, or test them with pkgkiln-dev build. Dependencies the repository has in their current version come from there "
         "(--system-repo, the default with --add); --no-system-repo builds them all again, and the "
         "new files replace the old ones.\n\n"
         "The packages added are signed ($GPGKEY, else gpg's default key, as aur build) if the "
@@ -522,7 +539,7 @@ for _command in (
             Option(("--install",), "install each result of a local build"),
             Option(("-n", "--dry-run"), "print the plan"),
             Option(("--dependants",), "also build what depends on them"),
-            Option(("--keep",), "keep the chroot repo"),
+            Option(("--keep",), "make a test build and keep its repo"),
             Option(
                 ("--stage",), "build into the repository's staging folder, as the build user", hidden=True
             ),
@@ -534,7 +551,9 @@ for _command in (
                 repeat=True,
                 hidden=True,
             ),
-            Option(("--add",), "add the packages to the system's aurutils repository"),
+            Option(
+                ("--add",), "add the packages to the system's aurutils repository (pkgkiln build's default)"
+            ),
             Option(("--sign",), "sign the packages --add adds"),
             Option(("--no-sign",), "don't sign the packages --add adds"),
             Option(("-R", "--remove"), "delete the files of the versions --add replaces (repo-add -R)"),

@@ -1,8 +1,8 @@
 """Building packages with their dependencies from this repository, in clean chroots (devtools, chroot.py).
 
 Builds go into a private throwaway repository, from which each build resolves the packages built
-before it, so they don't touch the system's aurutils repository; build --add adds them to that one at
-the end, and sync does that for what it plans, ours and the AUR's alike.
+before it, so they don't touch the system's aurutils repository; pkgkiln build (build --add) adds them to that
+one at the end, and sync does that for what it plans, ours and the AUR's alike.
 """
 
 import json
@@ -1220,6 +1220,24 @@ def run(command: list[str], cwd: Path | None = None) -> None:
         )
 
 
+def unpublished(checkout: Checkout, registry: Path, names: Sequence[str]) -> list[str]:
+    """The packages named whose files in the checkout differ from the registry's clone, which a
+    repository that belongs to root is built from."""
+    head = subprocess.run(
+        system_side.git(registry, "rev-parse", "HEAD"), capture_output=True, text=True, check=False
+    )
+    if head.returncode:
+        return []
+    differing = []
+    for name in names:
+        if folder := checkout.package_dir(name):
+            command = ["git", "-C", str(checkout.root), "diff", "--quiet", head.stdout.strip(), "--", folder]
+            # 1: they differ; another code, e.g. for a commit the checkout hasn't fetched, says nothing
+            if subprocess.run(command, capture_output=True, check=False).returncode == 1:
+                differing.append(name)
+    return differing
+
+
 def run_build(
     checkout: Checkout, names: Sequence[str], build: Build, planned: Sequence[str] | None = None
 ) -> int:
@@ -1244,6 +1262,12 @@ def run_build(
                     if checkout.root.is_relative_to(system_side.REGISTRY_CLONES)
                     else system_side.registry_clone(config.name, config.remote)
                 )
+                if planned is None and (differing := unpublished(checkout, registry, names)):
+                    print(
+                        f"warning: your checkout's {', '.join(differing)} differs from {config.remote}, which is "
+                        "what gets built: pkgkiln-dev build tests your checkout's",
+                        file=sys.stderr,
+                    )
                 against_testing(build)
                 try:
                     status = build_as_build_user(system, registry, build, names, planned or ())

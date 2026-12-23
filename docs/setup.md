@@ -66,17 +66,13 @@ Don't add the folder to pacman's `CacheDir`: cleaning pacman's cache would delet
 
 ## 4. Add packages
 
-Name them to `sync`, from this checkout or from the AUR. They're reviewed, built with what they need, signed and published, and `sync` keeps them up to date from then on:
+Name them to `up`, from this checkout or from the AUR. They're reviewed, built with what they need, signed, published and installed with an upgrade of the system, and later runs keep them up to date:
 
 ```bash
-pkgkiln sync powershell yay
+pkgkiln up powershell yay
 ```
 
-```bash
-sudo pacman -Syu powershell yay
-```
-
-The first build takes a while longer, as it creates the chroot. `pkgkiln sync -n` only shows what a run would do.
+The first build takes a while longer, as it creates the chroot. `pkgkiln up -n powershell yay` only shows what a run would do.
 
 Coming from another AUR helper, name the packages it installed; `pacman -Qmq` lists those that no repository has.
 
