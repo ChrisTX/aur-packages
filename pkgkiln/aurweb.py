@@ -5,6 +5,7 @@ At $AUR_LOCATION, else https://aur.archlinux.org, as aurutils' aur query. Inform
 by POST, a hundred names a request, so long lists stay within the limits of a URL.
 """
 
+import http.client
 import json
 import os
 import time
@@ -13,6 +14,8 @@ import urllib.parse
 import urllib.request
 from collections.abc import Iterable
 from typing import Any
+
+from pkgkiln import network
 
 # The fields a search can look by (aurweb's by=)
 SEARCH_FIELDS = (
@@ -39,6 +42,10 @@ class AurError(Exception):
     """The AUR couldn't be asked, or answered with an error."""
 
 
+class AurUnreachable(AurError, network.Unreachable):
+    """The AUR couldn't be asked: no network, or it's down for now."""
+
+
 def location() -> str:
     """The AUR's address, as aurutils takes it."""
     return os.environ.get("AUR_LOCATION", "https://aur.archlinux.org").rstrip("/")
@@ -52,7 +59,12 @@ def call(path: str, data: dict[str, Any] | list[tuple[str, str]] | None = None) 
     try:
         with urllib.request.urlopen(request, timeout=60) as response:
             answer = json.load(response)
-    except (OSError, ValueError) as error:
+    except urllib.error.HTTPError as error:
+        kind = AurUnreachable if error.code == 429 or error.code >= 500 else AurError
+        raise kind(f"the AUR didn't answer: {error}") from error
+    except (OSError, http.client.HTTPException) as error:
+        raise AurUnreachable(f"Can't reach the AUR: {getattr(error, 'reason', error)}") from error
+    except ValueError as error:
         raise AurError(f"the AUR didn't answer: {error}") from error
     if not isinstance(answer, dict) or answer.get("type") == "error":
         raise AurError(

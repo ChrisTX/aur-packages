@@ -16,6 +16,8 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from pkgkiln import network
+
 BUILD_USER = "pkgkiln"
 # The system's state of the repositories, root's
 SYSTEM_STATE = Path("/var/lib/pkgkiln/repos")
@@ -100,13 +102,13 @@ def registry_clone(name: str, remote: str) -> Path:
         raise RuntimeError(f"The registry {name} has no remote in pkgkiln.toml ([registry] remote)")
     target = REGISTRY_CLONES / name
     if (target / ".git").is_dir():
-        subprocess.run(as_build_user(git(target, "fetch", "--quiet", "origin")), check=True)
+        network.git(as_build_user(git(target, "fetch", "--quiet", "origin")), remote)
         subprocess.run(
             as_build_user(git(target, "checkout", "--quiet", "--force", "--detach", "origin/HEAD")),
             check=True,
         )
     else:
-        subprocess.run(as_build_user(["git", "clone", "--quiet", remote, str(target)]), check=True)
+        network.git(as_build_user(["git", "clone", "--quiet", remote, str(target)]), remote)
     if not os.access(target, os.R_OK | os.X_OK):
         # Else it would pass for a registry without packages
         raise RuntimeError(f"Can't read {target}, the build user's clone of the registry {name}")

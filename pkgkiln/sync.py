@@ -27,6 +27,7 @@ from pkgkiln import (
     aurweb,
     build,
     commit,
+    network,
     pins,
     rebuild,
     repodb,
@@ -197,7 +198,8 @@ def write_summary(repository: str, result: SyncPlan, waiting: Sequence[str], sta
         else [],
         "waiting": sorted(waiting),
         "planned": {base: result.reasons[base] for base in result.order},
-        "failed": status != 0,
+        # A lost network isn't a failure: the preparation tries again
+        "failed": status not in (0, network.TRY_AGAIN),
     }
     path = system_side.summary_file(repository)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -460,6 +462,8 @@ def run_sync(
             progress=step,
             again=again,
         )
+    except network.Unreachable:
+        raise
     except aurweb.AurError as error:
         print(error, file=sys.stderr)
         return 1
@@ -585,6 +589,9 @@ def run_sync(
             remove_worktree(checkout, worktree.root)
         raise
     if prepare:
+        if status and not network.online(checkout.config().remote):
+            print("The network went away during the build", file=sys.stderr)
+            status = network.TRY_AGAIN
         # Published by a person, with the records (sync on a terminal)
         write_summary(system.name, result, waiting, status)
         return status

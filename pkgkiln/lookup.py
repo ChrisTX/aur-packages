@@ -14,7 +14,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-from pkgkiln import aurweb, resolve, system
+from pkgkiln import aurweb, network, resolve, system
 from pkgkiln.registries import Candidate, Registries
 from pkgkiln.repo import Checkout
 
@@ -128,9 +128,10 @@ def fetch(base: str, mirror: bool, build_user: bool = False) -> Path:
     """The AUR's git repository of a pkgbase in clones_dir(): cloned, or fetched if it's there; as the
     build user, in its folder, for a repository that belongs to root."""
     target = clones_dir(build_user) / base
+    url = MIRROR if mirror else f"{aurweb.location()}/{base}.git"
 
     def run(command: list[str]) -> None:
-        subprocess.run(system.as_build_user(command) if build_user else command, check=True)
+        network.git(system.as_build_user(command) if build_user else command, url)
 
     if (target / ".git").is_dir():
         run(system.git(target, "fetch", "--quiet", "origin"))
@@ -138,9 +139,9 @@ def fetch(base: str, mirror: bool, build_user: bool = False) -> Path:
     if not build_user:
         target.parent.mkdir(parents=True, exist_ok=True)
     if mirror:
-        run(["git", "clone", "--quiet", "--single-branch", "--branch", base, MIRROR, str(target)])
+        run(["git", "clone", "--quiet", "--single-branch", "--branch", base, url, str(target)])
     else:
-        run(["git", "clone", "--quiet", f"{aurweb.location()}/{base}.git", str(target)])
+        run(["git", "clone", "--quiet", url, str(target)])
     return target
 
 

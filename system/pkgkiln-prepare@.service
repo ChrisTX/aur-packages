@@ -13,5 +13,11 @@ Type=oneshot
 User=pkgkiln
 WorkingDirectory=/var/lib/pkgkiln/registries/%i
 ExecStart=/usr/bin/pkgkiln sync --prepare
+# Without a network (pkgkiln/network.py), e.g. after a resume before it's up, it tries again, less often
+# the longer it lasts; a build that failed waits for the timer
+RestartForceExitStatus=75
+RestartSec=2min
+RestartSteps=4
+RestartMaxDelaySec=1h
 # The build user has no business in the homes
 ProtectHome=yes

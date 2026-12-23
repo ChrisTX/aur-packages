@@ -2,6 +2,7 @@
 
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -44,7 +45,12 @@ def test_depends(checkout: Checkout, capsys: pytest.CaptureFixture[str]) -> None
 def test_fetch(checkout: Checkout, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "data"))
     commands: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.delenv("AUR_FETCH_USE_MIRROR", raising=False)
     monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
     monkeypatch.setattr(lookup, "for_build_user", lambda: False)

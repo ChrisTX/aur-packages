@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -179,7 +180,12 @@ def test_registry_clone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(system, "running_as_build_user", lambda: False)
     monkeypatch.setattr(system, "REGISTRY_CLONES", tmp_path)
     commands: list[list[str]] = []
-    monkeypatch.setattr(subprocess, "run", lambda command, **kwargs: commands.append(command))
+
+    def run(command: list[str], **_: Any) -> subprocess.CompletedProcess[str]:
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 0, "", "")
+
+    monkeypatch.setattr(subprocess, "run", run)
     with pytest.raises(RuntimeError, match="no remote"):
         system.registry_clone("ours", "")
     # A clone the person can't read isn't taken for a registry without packages

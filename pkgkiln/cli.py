@@ -28,6 +28,7 @@ from pkgkiln import (
     local,
     locks,
     lookup,
+    network,
     overrides,
     pins,
     rebuild,
@@ -1408,3 +1409,6 @@ def run(root: Path, cwd: Path, argv: Sequence[str], tool: str = USER) -> int:
     except (SelectionError, MissingTools) as error:
         print(error, file=sys.stderr)
         return 1
+    except network.Unreachable as error:
+        print(f"{error}\nTry again once the network is back", file=sys.stderr)
+        return network.TRY_AGAIN
