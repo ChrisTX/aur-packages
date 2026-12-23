@@ -626,21 +626,25 @@ for _command in (
             ),
             Command(
                 "use",
-                "--name NAME --url URL --fingerprint FINGERPRINT [-n]",
+                "--name NAME --url URL --fingerprint FINGERPRINT [--replace] [-n]",
                 "Use a repository served elsewhere on this host: fetches its key (URL/NAME.asc), "
                 "checks it against the full fingerprint given out of band, adds it to pacman's keyring "
                 "and signs it locally, and writes its section (SigLevel = Required) to "
                 "/etc/pacman.d/pkgkiln-NAME.conf, which it includes in pacman.conf before the other "
-                "repositories, so its packages win over theirs, as root. -n "
+                "repositories, so its packages win over theirs, as root. Refuses a name that is in use for "
+                "another address, unless --replace puts this one in its place. -n "
                 "checks the key and shows what it would do. Run it as the user that installs packages.",
                 brief="Use a served repository on this host",
                 options=(
                     Option(("--name",), "the repository's name", "NAME"),
                     Option(("--url",), "the URL it is served at", "URL"),
                     Option(("--fingerprint",), "its signing key's full fingerprint", "FINGERPRINT"),
+                    Option(("--replace",), "take the place of the repository of that name"),
                     DRY_RUN,
                 ),
-                run=lambda c, a: repos.run_use(a.name or "", a.url or "", a.fingerprint or "", a.dry_run),
+                run=lambda c, a: repos.run_use(
+                    a.name or "", a.url or "", a.fingerprint or "", a.dry_run, a.replace
+                ),
             ),
             Command(
                 "clean",

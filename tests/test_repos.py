@@ -170,6 +170,19 @@ def test_use(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Cap
     assert repos.run_use("", "https://x", fingerprint, dry_run=True) == 2
 
 
+def test_publish_points_out_the_default_name(
+    system: build.SystemRepo, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    said = "every repository gets by default"
+    assert repos.run_publish("https://example.org/a", None, None, False) == 0
+    assert said not in capsys.readouterr().err
+    monkeypatch.setattr(repos, "DEFAULT_NAME", system.name)
+    # Once for each address, not whenever it's run again
+    for url, expected in (("https://example.org/b", True), ("https://example.org/b", False)):
+        assert repos.run_publish(url, None, None, False) == 0
+        assert (said in capsys.readouterr().err) == expected
+
+
 def test_client_steps() -> None:
     steps = repos.client_steps("ours", "https://example.org/ours", ["A" * 40, "B" * 40])
     commands = [line.strip() for line in steps.splitlines() if line.startswith("  ")]
@@ -225,8 +238,8 @@ def test_use_includes_it_first(
     monkeypatch.setattr(repos, "install_as_root", lambda text, path: path.write_text(text))
     monkeypatch.setattr(overrides, "repositories", lambda: ["ours", "core"])
 
-    def use(url: str, *, dry_run: bool = False) -> str:
-        assert repos.run_use("ours", url, fingerprint, dry_run) == 0
+    def use(url: str, *, dry_run: bool = False, replace: bool = False, status: int = 0) -> str:
+        assert repos.run_use("ours", url, fingerprint, dry_run, replace) == status
         captured = capsys.readouterr()
         return captured.out + captured.err
 
@@ -235,6 +248,13 @@ def test_use_includes_it_first(
     assert "above [core]" in use("https://example.org/a")
     added = before.replace("[core]", f"Include = {include}\n\n[core]")
     assert conf.read_text() == added
-    # Again, for another address: only our file changes
-    assert "Added" not in use("https://example.org/b")
+    # Again changes nothing
+    section = include.read_text()
+    assert "Added" not in use("https://example.org/a/")
+    assert conf.read_text() == added and include.read_text() == section
+    # Another address may be another person's repository
+    assert "already, from https://example.org/a." in use("https://example.org/b", status=1)
+    assert include.read_text() == section
+    # Replaced on purpose, only our file changes
+    assert "Added" not in use("https://example.org/b", replace=True)
     assert conf.read_text() == added and "Server = https://example.org/b\n" in include.read_text()

@@ -120,6 +120,8 @@ pkgkiln tray install
 
 ## Other machines
 
+If others may use your repository, give it a name of its own first, e.g. `pkgkiln repo migrate --name yourname`: `pkgkiln` is everyone's default, and pacman can't use two repositories of the same name. The examples below keep `pkgkiln`.
+
 A machine that only installs packages doesn't need pkgkiln, which would bring devtools and a build user along. On the one that builds, serve the repository's folder with a web server, and tell pkgkiln its address, which writes the keys and the configuration for the clients next to the database:
 
 ```bash

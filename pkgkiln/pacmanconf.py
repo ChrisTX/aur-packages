@@ -85,6 +85,13 @@ def renamed(text: str, old: str, new: str, folder: Path | None, where: Path) -> 
     return "".join(parts)
 
 
+def included_server(name: str) -> str:
+    """The server of the repository our file includes under a name, empty without one."""
+    path = include_file(name)
+    found = re.search(r"(?m)^[ \t]*Server[ \t]*=[ \t]*(\S+)", path.read_text()) if path.is_file() else None
+    return found[1].rstrip("/") if found else ""
+
+
 def plan_rename(old: str, new: str, folder: Path | None) -> dict[Path, str | None]:
     """The files a repository's new name or folder changes, each with its new text, None for one that
     goes: its included file and the line for it, or the section pacman.conf has itself."""

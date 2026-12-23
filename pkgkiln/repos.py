@@ -575,6 +575,7 @@ def run_publish(url: str, grace: float | None, web: str | None, install: bool) -
         return 2
     url = url.rstrip("/")
     state = RepoState.load(system.name)
+    first_time = state.publish.get("url") != url
     settings = {"url": url, "grace": grace if grace is not None else state.publish.get("grace", 24)}
     # A repository without a key of its own is signed with the person's, as before repo init
     public, own = "", ""
@@ -601,6 +602,13 @@ def run_publish(url: str, grace: float | None, web: str | None, install: bool) -
         + (f" and {system.name}.asc" if signed else ""),
         file=sys.stderr,
     )
+    if first_time and system.name == DEFAULT_NAME:
+        print(
+            f"{DEFAULT_NAME} is the name every repository gets by default, and pacman can't use two of the "
+            "same name: if its clients may use someone else's as well, give it one of its own first "
+            "(repo migrate --name NAME)",
+            file=sys.stderr,
+        )
     if trusted := [state.key, *state.signers] if state.key else [own] if own else []:
         print(f"\n{client_steps(system.name, url, trusted)}", file=sys.stderr)
     if web:
@@ -615,10 +623,11 @@ def run_publish(url: str, grace: float | None, web: str | None, install: bool) -
     return 0
 
 
-def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
+def run_use(name: str, url: str, fingerprint: str, dry_run: bool, replace: bool = False) -> int:
     """Use a served repository on this host: its key, checked against the fingerprint given out of
     band, added to pacman's keyring and locally signed, and its section in /etc/pacman.d, which
-    pacman.conf includes before the other repositories."""
+    pacman.conf includes before the other repositories. One of the same name at another address may be
+    another person's, as pkgkiln is everyone's default: only replace puts this one in its place."""
     if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", name) or not url.startswith(("https://", "http://")):
         print("pkgkiln repo use: expected --name NAME and an HTTP(S) --url", file=sys.stderr)
         return 2
@@ -627,6 +636,14 @@ def run_use(name: str, url: str, fingerprint: str, dry_run: bool) -> int:
     if not re.fullmatch(r"[0-9A-F]{40}", wanted):
         print(f"Not a full fingerprint: {fingerprint}", file=sys.stderr)
         return 2
+    if (used := pacmanconf.included_server(name)) not in ("", url) and not replace:
+        print(
+            f"There is a repository {name} already, from {used}. If it moved to {url}, or this one is to "
+            "take its place: --replace. pacman can't use two of the same name, so to have both, the owner "
+            "of one has to give it another (repo migrate --name).",
+            file=sys.stderr,
+        )
+        return 1
     try:
         with urllib.request.urlopen(f"{url}/{name}.asc", timeout=60) as response:
             armoured = response.read().decode()
