@@ -1,0 +1,49 @@
+version = 1
+
+[[annotations]]
+path = [
+  "PKGBUILD",
+  "README.md",
+  "keys/**",
+  ".SRCINFO",
+  ".gitignore",
+  ".nvchecker.toml",
+  "*.install",
+  "*.sysusers",
+  "*sysusers.conf",
+  "*.tmpfiles",
+  "*tmpfiles.conf",
+  "*.logrotate",
+  "*.pam",
+  "*.service",
+  "*.socket",
+  "*.timer",
+  "*.desktop",
+  "*.hook",
+  ".editorconfig",
+  ".pre-commit-config.yaml",
+  ".typos.toml",
+  "test-retry.cjs",
+]
+SPDX-FileCopyrightText = "Arch Linux contributors"
+SPDX-License-Identifier = "0BSD"
+
+# From the AUR's package
+[[annotations]]
+path = [
+  "PKGBUILD",
+  "*.service",
+  "*.sysusers",
+  "*.tmpfiles",
+]
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "The Lounge",
+  "Arch Linux contributors",
+]
+SPDX-License-Identifier = "MIT"
+
+[[annotations]]
+path = "got-retry-connection-errors.patch"
+SPDX-FileCopyrightText = "Sindre Sorhus and contributors"
+SPDX-License-Identifier = "MIT"

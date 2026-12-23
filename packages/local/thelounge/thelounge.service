@@ -1,0 +1,23 @@
+[Unit]
+Description=The Lounge IRC client
+After=network.target
+# Not for ever, if it can't start at all
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+User=thelounge
+Group=thelounge
+Type=simple
+Environment=THELOUNGE_HOME=/etc/thelounge
+ExecStart=/usr/bin/thelounge start
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ReadWritePaths=/etc/thelounge
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

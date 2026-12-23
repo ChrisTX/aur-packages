@@ -1,0 +1,15 @@
+[Unit]
+Description=The Lounge IRC client
+# Not for ever, if it can't start at all
+StartLimitIntervalSec=10min
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=THELOUNGE_HOME=~/.thelounge
+ExecStart=/usr/bin/thelounge start
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

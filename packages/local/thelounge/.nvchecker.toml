@@ -1,0 +1,3 @@
+[thelounge]
+source = "npm"
+npm = "thelounge"

@@ -1,0 +1,105 @@
+# Maintainer: Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# Maintainer: Reto Brunner <brunnre8 at gmail dot com>
+# Maintainer: Maxime Poulin <maxpoulin64 at gmail dot com>
+# Contributor: Pavel Djundik <xPaw at users dot noreply dot github dot com>
+# Contributor: Jérémie Astori <jeremie at astori dot fr>
+# Contributor: Fred Deschenes <tifred2004 at gmail dot com>
+# Contributor: Robin B <robin at broda dot me>
+# Contributor: Superpiffer <federico dot giuliani86 at gmail dot com>
+# shellcheck disable=SC2034,SC2154
+# shellcheck shell=bash
+
+pkgname=thelounge
+pkgver=4.5.2
+# Below the AUR's next release: its 4.5.2-1 crashes when a request for a retry fails (see the patch)
+pkgrel=1.1
+pkgdesc="Modern self-hosted web IRC client"
+arch=(any)
+url="https://thelounge.chat/"
+license=(MIT)
+depends=('nodejs>=22')
+makedepends=(yarn)
+backup=(etc/thelounge/config.js)
+source=(
+  "https://registry.npmjs.org/$pkgname/-/$pkgname-$pkgver.tgz"
+  "$pkgname-$pkgver-yarn.lock::https://raw.githubusercontent.com/thelounge/thelounge/v$pkgver/yarn.lock"
+  "$pkgname-$pkgver-package.json::https://raw.githubusercontent.com/thelounge/thelounge/v$pkgver/package.json"
+  got-retry-connection-errors.patch
+  test-retry.cjs
+  thelounge.service
+  thelounge-user.service
+  thelounge.sysusers
+  thelounge.tmpfiles
+)
+noextract=("$pkgname-$pkgver.tgz")
+sha512sums=('13156889c54655aab329309c8762987f649c78d2eb8f8becd81bef16ab0f89d9d0c95f1b207ae58b7dc5ff6814cda45575c8fa8c250f2075484f0dd3c05494fc'
+  '7c6aa772a52bd76faf277e24cc719f74238bb2827ca8491c60d52ab9c65dace7b5dff32d8d98076b3c3f8cc9e90d4fb9e07df259425fd82e7806501fb88db6ad'
+  'b94e34679a028f56d89436ff20c40d787b97d78381400eaec13ddf3bf27c9932ae2d61cd04c7d417ea6a25c69e04fa07e62b843e2b9e26a696e9c003bbda7c6e'
+  '2501d58137b9b26032c8b133757e3d17ea7ad55bf7529321af74e6936157fe05731085d55261b89e9ccd9d201088ee7f64c7d0450ff99737499deb0d327a385f'
+  '098b1df0c15198067287e62a7cbb965bddd3087904c7d06fb85cfcfd34408c5b63676a1b671d20dc2cc9bdfd70aa273fdc7a70f4a6623cf4ecf710e2dc2fd3fd'
+  '16b00a218d6ac77d8ee798c61549ab8a94a641b90bad9cabf77f430de46336f5e899a3f3b05184bc25ab01e2edfa838f856afeb5cea2e5dd4af0d2b6b27f15c7'
+  '58d9c495d44a17830dd38bc07871fd7c1de2e9038157b2d557ede2adc08bad66c78a6fcfbd447f82c42562a2d18d3babeacdf3be6130d6b9163489059ce0fccb'
+  '53fff02483a24f784152bf4bbb99e23c453736159c406a6625c5a27221847383bf67f98d3d64fd8ff7d0a6da71d63c4efd22caa6faf835bae8363bf2f18c4225'
+  '81bdb0e0896cbba659ed3840003374aeb5b16dc68315b21d09d0048f8a421edbd959c15d0c5d4ce97291f02318c8e928a48269fbd810e91ceaeff2157e4ae7c2')
+b2sums=('999cb03d5de59bec3be29153768e069ffa21042630c051e27347c8e95188c42bd2b896a19dc72083c3cedec85856cd79c144128faf4ccddfdc1889fbe1b3d302'
+  '705a132fb1c3d92ca517b0db2f0566af6690e59292d2150ec1e628badc366d63c100c99e9b43bae93e99fc6c34407e6459ed7d27cf5e74b239ede11082998125'
+  'b9db1e6ddf8cd0a3b39d5bc91fcd45d5f075a9c5bf61ebbfcf000ca82a1ec64f2ff42b2bbb9076d21792dfa16917441cf1d7ad7b24997b8ffe317c795537a54a'
+  '942509edaaeb2dc6b412652036c6aeb794fa8eaeaacec76295509170d2cac10f6592eb496b6fef9009faec734c6085e3a0642c6bdaf43cd20b96c28ceb7588fb'
+  '5b1a7b453a9756ffc8c3d8deab484857cd2e70866d405d6099b82479010bbd2a6c485da6d444880945b256813cf64c66707847ed4068754735b5a7c67d999270'
+  'c37b75520f8b6f14227bb49a8bc080a34625db8888a515eb2db60645322dcc240ad975d36726e3fe4a33c71adb0a6a4fa5bfeb20d68a28726e7a41962fc0588f'
+  '67344547c1148cd7bbe78e87912ddfa1d84dbeb96841eb2db0ee3db6f47b8b7285baf7c2c3e137e5a60dca5de77d8d30301d83d73d31a353405587b419006d18'
+  '245f5e59828e0c2a0e4a2867455a05f169568e7b2d5d1e8d8102bbcce6c44d157b22355c8e851e2e0daf504430436d69e7ab750e36657427717f4226d1fe6f71'
+  '2dd77e4ff2932b075c1b9036c4bec1929a4a405bffc4d99b45cbc1b26914846f7b6d46b12a3e6979e4a6cb31a7ab4881cbfa0531933be4ec7ff4417b369cdb45')
+
+prepare() {
+  rm -rf dependencies app
+  mkdir dependencies app
+  local folder
+  for folder in dependencies app; do
+    cp "$pkgname-$pkgver-package.json" "$folder/package.json"
+    cp "$pkgname-$pkgver-yarn.lock" "$folder/yarn.lock"
+  done
+
+  # Only for the cache: the packages of upstream's lockfile, which build() installs offline
+  cd dependencies || exit
+  yarn install --prod --frozen-lockfile --non-interactive --ignore-scripts \
+    --cache-folder "$srcdir/yarn-cache"
+}
+
+build() {
+  cd app || exit
+  # Not yarn global add, which runs the packages' scripts in spite of --ignore-scripts
+  # (https://github.com/yarnpkg/yarn/issues/8291)
+  yarn add --no-default-rc --frozen-lockfile --prod --non-interactive --ignore-scripts \
+    --cache-folder "$srcdir/yarn-cache" --offline "file:$srcdir/$pkgname-$pkgver.tgz"
+
+  # Since Node.js 24.20 and 26.7, a connection that fails before got has sent its request ends the
+  # whole program once got retries it: The Lounge's check for updates, when it was busy loading the
+  # logs for too long after a boot. got 11 isn't maintained any more, so this is a backport of the fix
+  # of got 16 by Kiko Beats (https://github.com/Kikobeats/got/commit/ac68c70), for the compiled code.
+  # upstream: backport sindresorhus/got#2470
+  patch -d node_modules/got -Np1 -i "$srcdir/got-retry-connection-errors.patch"
+}
+
+check() {
+  cd app || exit
+  node "$srcdir/test-retry.cjs" "$PWD/node_modules/got"
+}
+
+package() {
+  install -d "$pkgdir/usr/lib/$pkgname" "$pkgdir/usr/bin"
+  cp -R app/node_modules "$pkgdir/usr/lib/$pkgname"
+  # Only yarn's, with the path of the build
+  rm "$pkgdir/usr/lib/$pkgname/node_modules/.yarn-integrity"
+  ln -s "/usr/lib/$pkgname/node_modules/$pkgname/index.js" "$pkgdir/usr/bin/$pkgname"
+
+  local app="$pkgdir/usr/lib/$pkgname/node_modules/$pkgname"
+  echo /etc/thelounge >"$app/.thelounge_home"
+  install -Dm644 "$app/dist/defaults/config.js" -t "$pkgdir/etc/$pkgname"
+  install -Dm644 "$app/LICENSE" -t "$pkgdir/usr/share/licenses/$pkgname"
+
+  install -Dm644 thelounge.service -t "$pkgdir/usr/lib/systemd/system"
+  install -Dm644 thelounge-user.service "$pkgdir/usr/lib/systemd/user/$pkgname.service"
+  install -Dm644 thelounge.sysusers "$pkgdir/usr/lib/sysusers.d/$pkgname.conf"
+  install -Dm644 thelounge.tmpfiles "$pkgdir/usr/lib/tmpfiles.d/$pkgname.conf"
+}
