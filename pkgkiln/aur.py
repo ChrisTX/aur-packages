@@ -387,7 +387,9 @@ def run_publish(checkout: Checkout, packages: Sequence[str], section: str, adopt
                 + (", merging the AUR's history" if head else "")
             )
             continue
-        tip = history_in(old, split, signing)
+        # One imported from the AUR (local import) has the AUR's history in its own: kept as it is,
+        # as the AUR only takes a push on top of its very commits
+        tip = split if joined(folder) else history_in(old, split, signing)
         # The AUR only accepts it on top of its own history of the package
         if head and not (
             ok("cat-file", "-e", f"{head}^{{commit}}") and ok("merge-base", "--is-ancestor", head, tip)

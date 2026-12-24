@@ -138,20 +138,54 @@ def git_folders(srcinfo: Srcinfo) -> list[str]:
     return folders
 
 
-def add_readme_row(readme: Path, base: str, folder: str) -> None:
-    """Insert the row of a new override into README.md's table of overrides, in alphabetical order."""
+def add_readme_row(readme: Path, base: str, folder: str, row: str = "", outside: str = OVERRIDES) -> None:
+    """Insert the row of a new override, or of a package of local/ (outside), into its table in
+    README.md, in alphabetical order."""
+    row = row or f"| [{base}]({folder}) | TODO: what it changes | TODO: until when it's needed |"
     lines = readme.read_text().splitlines()
     rows = [
         i
         for i, line in enumerate(lines)
-        if line.startswith("| [") and re.search(r"\]\(([\w.-]+/)?overrides/", line)
+        if line.startswith("| [") and re.search(rf"\]\(([\w.-]+/)?{outside}/", line)
     ]
     if not rows:
-        raise SelectionError(f"README.md: no table of overrides/ to add {base} to")
+        raise SelectionError(f"README.md: no table of {outside}/ to add {base} to")
     names = {i: lines[i][3:].split("]", 1)[0] for i in rows}
     at = next((i for i in rows if base.encode() <= names[i].encode()), rows[-1] + 1)
-    lines.insert(at, f"| [{base}]({folder}) | TODO: what it changes | TODO: until when it's needed |")
+    lines.insert(at, row)
     readme.write_text("\n".join(lines) + "\n")
+
+
+def raise_pkgrel(package: Path, comment: str) -> None:
+    """A pkgrel between that of the package replaced and its next, so that its next release replaces
+    ours, with a comment saying why."""
+    rel = Srcinfo.load(package).first("pkgrel")
+    pkgbuild = package / "PKGBUILD"
+    line = re.compile(rf"^pkgrel=(['\"]?){re.escape(rel)}\1[ \t]*$", re.MULTILINE)
+    text, count = line.subn(f"# {comment}\npkgrel={rel}.1", pkgbuild.read_text(), count=1)
+    if "." in rel or not count:
+        print(f"pkgrel {rel}: set one between it and the next whole one by hand", file=sys.stderr)
+        return
+    pkgbuild.write_text(text)
+
+
+def regenerate_srcinfo(package: Path) -> None:
+    """The package's .SRCINFO, from its PKGBUILD."""
+    srcinfo = subprocess.run(
+        ["makepkg", "--printsrcinfo"], cwd=package, capture_output=True, text=True, check=True
+    )
+    (package / ".SRCINFO").write_text(srcinfo.stdout)
+
+
+def write_gitignore(package: Path) -> None:
+    """The package's .gitignore: the template, its git sources, and the lines it had besides."""
+    path = package / ".gitignore"
+    before = path.read_text().splitlines() if path.is_file() else []
+    folders = git_folders(Srcinfo.load(package))
+    known = {*GITIGNORE.splitlines(), *(f"{folder}/" for folder in folders)}
+    own = [line for line in before if line.strip() and line not in known]
+    text = GITIGNORE + ("\n# Git sources\n" + "".join(f"{f}/\n" for f in folders) if folders else "")
+    path.write_text(text + ("\n" + "\n".join(own) + "\n" if own else ""))
 
 
 def run_add(checkout: Checkout, name: str, dry_run: bool) -> int:
@@ -184,32 +218,13 @@ def run_add(checkout: Checkout, name: str, dry_run: bool) -> int:
     )
     git("subtree", "add", *sign(), "-q", "-P", folder, "FETCH_HEAD", "-m", message)
 
-    # A pkgrel between Arch's and its next, so that Arch's next release replaces the override
     package = root / folder
     rel = Srcinfo.load(package).first("pkgrel")
-    pkgbuild = package / "PKGBUILD"
-    if "." in rel:
-        print(
-            f"pkgrel {rel} has a fraction already: set one between it and Arch's next by hand",
-            file=sys.stderr,
-        )
-    else:
-        comment = "# Below Arch Linux's next release, which replaces it: TODO, what the override changes"
-        text = re.sub(
-            rf"^pkgrel={re.escape(rel)}$",
-            f"{comment}\npkgrel={rel}.1",
-            pkgbuild.read_text(),
-            count=1,
-            flags=re.MULTILINE,
-        )
-        pkgbuild.write_text(text)
-        srcinfo = subprocess.run(
-            ["makepkg", "--printsrcinfo"], cwd=package, capture_output=True, text=True, check=True
-        )
-        (package / ".SRCINFO").write_text(srcinfo.stdout)
-    folders = git_folders(Srcinfo.load(package))
-    ignore = GITIGNORE + ("\n# Git sources\n" + "".join(f"{f}/\n" for f in folders) if folders else "")
-    (package / ".gitignore").write_text(ignore)
+    raise_pkgrel(
+        package, "Below Arch Linux's next release, which replaces it: TODO, what the override changes"
+    )
+    regenerate_srcinfo(package)
+    write_gitignore(package)
     reuse = package / "REUSE.toml"
     if (
         reuse.exists()

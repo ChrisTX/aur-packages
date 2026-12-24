@@ -248,6 +248,25 @@ def adopt(directory: str, aur_pkgbuild: str) -> int:
     return 0
 
 
+def credit_us(directory: str, orphaned: bool) -> None:
+    """Our # Maintainer: line above those a package has from the AUR, with their addresses obscured;
+    those of an orphaned package had it before, so they become # Contributor: lines."""
+    us = config()["us"]
+    path = Path(directory, "PKGBUILD")
+    # A comment or a blank line before the lines, e.g. an editor's modeline, stays below them
+    lines = path.read_text().split("\n")
+    start = next((i for i, line in enumerate(lines) if not line.startswith("#") and line.strip()), 0)
+    theirs = [match for line in lines[:start] if (match := LINE.fullmatch(line))]
+    rest = [line for i, line in enumerate(lines) if i >= start or not LINE.fullmatch(line)]
+    credits = [Credit("Maintainer", us["name"], us["address"])]
+    for match in theirs:
+        role = "Contributor" if orphaned else match[1]
+        if key(match[2]) not in {key(credit.name) for credit in credits}:
+            credits.append(Credit(role, match[2], obscure(match[3]) if match[3] else None))
+    credits.sort(key=lambda credit: credit.role != "Maintainer")
+    path.write_text("\n".join([credit.line() for credit in credits] + rest))
+
+
 def main(arguments: list[str]) -> int:
     command, *arguments = arguments or ["help"]
     if command == "check":

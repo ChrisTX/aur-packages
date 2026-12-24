@@ -1193,9 +1193,27 @@ for _command in (
     Command(
         "local",
         "",
-        "Compare or remove the packages of local/",
-        brief="Compare or remove the packages of local/",
+        "Import, compare or remove the packages of local/",
+        brief="Import, compare or remove the packages of local/",
         subcommands=(
+            Command(
+                "import",
+                "[--no-review] PACKAGE",
+                "Import a package of the AUR as local/<pkgbase>, a subtree with the AUR's history, after "
+                "the review of its files, and prepare the first commit of the changes: a pkgrel above the "
+                "AUR's and below its next release, our Maintainer line, the files every package has and "
+                "the README.md row. For an abandoned package, say, until it can be adopted; publish then "
+                "keeps the AUR's history",
+                options=(Option(("--no-review",), "import it without the review"), DRY_RUN),
+                arguments="arch-package",
+                brief="Import a package of the AUR into local/",
+                run=lambda checkout, args: with_arguments(
+                    args,
+                    1,
+                    1,
+                    lambda given: local.run_import(checkout, given[0], args.no_review, args.dry_run),
+                ),
+            ),
             Command(
                 "check",
                 "[PACKAGE...]",

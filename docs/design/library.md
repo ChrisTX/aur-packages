@@ -709,7 +709,8 @@ package of Arch Linux's repositories, a package of `local/` one that isn't there
 drops a package, ours has to move, which `status`, the tray and `sync` report, and the dev tool does,
 keeping the package's history either way:
 
-- **Arch drops it: `pkgkiln-dev local import NAME`** for a package we don't have yet. It imports
+- **Arch drops it: `pkgkiln-dev local import NAME`** for a package we don't have yet (done for the
+  AUR's packages, not yet for Arch's packaging). It imports
   Arch's packaging repository of the pkgbase at its last commit as a subtree in `local/NAME`, as
   `overrides add` does in `overrides/`, adds the files of the registry's template, the README row and
   a pkgrel below the next release of what it replaces (the AUR's package, if there is one, else
