@@ -1,0 +1,43 @@
+pkgbase = apparmor.d
+	pkgdesc = Full set of AppArmor profiles
+	pkgver = 0.4918.0
+	pkgrel = 1.1
+	url = https://apparmor.pujol.io
+	arch = x86_64
+	arch = armv7h
+	arch = aarch64
+	license = GPL-2.0-only
+	checkdepends = torbrowser-launcher
+	makedepends = apparmor>=5.0.0
+	makedepends = apparmor<6.0.0
+	makedepends = git
+	makedepends = go
+	makedepends = just
+	source = https://github.com/roddhjav/apparmor.d/releases/download/v0.4918.0/apparmor.d-0.4918.0.tar.gz
+	source = https://github.com/roddhjav/apparmor.d/releases/download/v0.4918.0/apparmor.d-0.4918.0.tar.gz.asc
+	source = torbrowser-launcher.conf
+	validpgpkeys = 06A26D531D56C42D66805049C5469996F0DF68EC
+	sha512sums = aa64e65b742a8d313e41b39d978929795f11fb77b9960de5b695258080f3cbece99fe30c06f18757282ae95a7091db913087c71dd839d878acfcff8854162663
+	sha512sums = SKIP
+	sha512sums = f5d2ef8bf66cf30cd7133d82d08690d7957996c254ff5e0194a5cc2ae60e63200ba8c4d1176e25722703656fdfc06cdcc6bbb7fef5de3149f7d201684d35d64e
+	b2sums = d7949dd343afc036d6cdd686f905fc9596babe743c3e69ca09637d5b558523eb1876df9668c5577090b6e693d4422e9a6fe4d8e7b35ccc04a88bf159cf60c366
+	b2sums = SKIP
+	b2sums = 94a1ed15d485aca4617c0ccc4c9321bfa5d0dcc02571f264b6883cf01fdd466f53372af440aa799f6a1e5fb0ea58b466bf1f4b020797a7f02d60ed2b2d7a8a3d
+
+pkgname = apparmor.d
+	arch = any
+	depends = apparmor>=5.0.0
+	depends = apparmor<6.0.0
+	depends = apparmor.d-base=0.4918.0-1.1
+	depends = apparmor.d-tools=0.4918.0-1.1
+
+pkgname = apparmor.d-base
+	pkgdesc = Full set of AppArmor profiles (abstractions, tunables and booleans)
+	arch = any
+	depends = apparmor>=5.0.0
+	depends = apparmor<6.0.0
+
+pkgname = apparmor.d-tools
+	pkgdesc = Full set of AppArmor profiles (aa-install, aa-log and aa-mode)
+	depends = apparmor>=5.0.0
+	depends = glibc

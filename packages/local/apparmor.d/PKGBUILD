@@ -1,0 +1,131 @@
+# Maintainer: Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# Contributor: Alexandre Pujol <alexandre at pujol dot io>
+# shellcheck disable=SC2034,SC2154
+# shellcheck shell=bash
+
+pkgbase=apparmor.d
+pkgname=(apparmor.d apparmor.d-base apparmor.d-tools)
+pkgver=0.4918.0
+# Below the AUR's next release, which replaces it: compiles together with AppArmor's own profiles and
+# torbrowser-launcher's, which its check() makes sure of
+pkgrel=1.1
+pkgdesc="Full set of AppArmor profiles"
+arch=(x86_64 armv7h aarch64)
+url="https://apparmor.pujol.io"
+_url="https://github.com/roddhjav/apparmor.d"
+license=(GPL-2.0-only)
+makedepends=(
+  'apparmor>=5.0.0'
+  'apparmor<6.0.0'
+  git
+  go
+  just
+)
+# For its profiles, in /etc/apparmor.d
+checkdepends=(torbrowser-launcher)
+source=(
+  "$_url/releases/download/v$pkgver/$pkgbase-$pkgver.tar.gz"{,.asc}
+  torbrowser-launcher.conf
+)
+sha512sums=('aa64e65b742a8d313e41b39d978929795f11fb77b9960de5b695258080f3cbece99fe30c06f18757282ae95a7091db913087c71dd839d878acfcff8854162663'
+  'SKIP'
+  'f5d2ef8bf66cf30cd7133d82d08690d7957996c254ff5e0194a5cc2ae60e63200ba8c4d1176e25722703656fdfc06cdcc6bbb7fef5de3149f7d201684d35d64e')
+b2sums=('d7949dd343afc036d6cdd686f905fc9596babe743c3e69ca09637d5b558523eb1876df9668c5577090b6e693d4422e9a6fe4d8e7b35ccc04a88bf159cf60c366'
+  'SKIP'
+  '94a1ed15d485aca4617c0ccc4c9321bfa5d0dcc02571f264b6883cf01fdd466f53372af440aa799f6a1e5fb0ea58b466bf1f4b020797a7f02d60ed2b2d7a8a3d')
+# Alexandre Pujol, from https://pujol.io/keys
+validpgpkeys=(06A26D531D56C42D66805049C5469996F0DF68EC)
+
+_go_env() {
+  export GOPATH="$srcdir/gopath"
+  export CGO_CPPFLAGS="$CPPFLAGS"
+  export CGO_CFLAGS="$CFLAGS"
+  export CGO_CXXFLAGS="$CXXFLAGS"
+  export CGO_LDFLAGS="$LDFLAGS"
+  export GOFLAGS="-buildmode=pie -trimpath -ldflags=-linkmode=external -mod=readonly -modcacherw"
+}
+
+prepare() {
+  cd "$pkgbase-$pkgver" || exit
+  _go_env
+  go mod download
+}
+
+build() {
+  cd "$pkgbase-$pkgver" || exit
+  _go_env
+  DISTRIBUTION=arch just prebuild
+
+  # The build turns every Px into px, which doesn't scrub the environment. A profile that includes
+  # this rule and that of AppArmor's own abstractions/glycin, which has Px, then doesn't compile
+  # upstream: none, not proposed yet
+  grep -rlE ' px -> :glycin:bwrap,' .build/apparmor.d |
+    xargs sed -i 's/ px -> :glycin:bwrap,/ Px -> :glycin:bwrap,/'
+
+  install -Dm644 "$srcdir/torbrowser-launcher.conf" .build/share/apparmor/ignore.d/20-torbrowser-launcher.conf
+}
+
+check() {
+  cd "$pkgbase-$pkgver" || exit
+  _go_env
+  # In a copy, as the tests of the build write into .build as well
+  rm -rf "$srcdir/tests"
+  cp -R . "$srcdir/tests"
+  # Some look for the root of a git repository
+  git init -q "$srcdir/tests"
+  # Not pkg/paths, whose test data upstream doesn't ship; its CI leaves it out as well
+  (cd "$srcdir/tests" && go list ./... | grep -v /pkg/paths | xargs go test)
+
+  # All the profiles as aa-install would install them, next to AppArmor's: apparmor_parser compiles
+  # each one, without loading it
+  local root="$srcdir/root" failed
+  rm -rf "$root"
+  mkdir -p "$root"
+  cp -R /etc/apparmor.d "$root/"
+  cp -R .build/apparmor.d/{abstractions,tunables} "$root/apparmor.d/"
+  just destdir="$root/pkg" install-profiles
+  cp -R .build/share/apparmor "$root/config"
+  sed -i 's/^include .*/include all/' "$root/config/modes"
+  .build/aa-install --install --no-reload --config "$root/config" --magic "$root/apparmor.d" \
+    --src "$root/pkg/usr/share/apparmor.d"
+
+  cd "$root/apparmor.d" || exit
+  failed=$(
+    find . -maxdepth 1 -type f -printf '%f\n' | while read -r profile; do
+      [[ -e disable/$profile ]] || echo "$profile"
+    done | xargs -P "$(nproc)" -I{} sh -c \
+      'apparmor_parser -Q -K -T -b "$PWD" -I "$PWD" "$1" 2>&1 >/dev/null || echo "FAILED: $1"' sh {}
+  )
+  echo "$failed"
+  [[ $failed != *FAILED:* ]]
+}
+
+package_apparmor.d() {
+  arch=(any)
+  depends=(
+    'apparmor>=5.0.0'
+    'apparmor<6.0.0'
+    "apparmor.d-base=$pkgver-$pkgrel"
+    "apparmor.d-tools=$pkgver-$pkgrel"
+  )
+
+  cd "$pkgbase-$pkgver" || exit
+  just destdir="$pkgdir" install-profiles
+}
+
+package_apparmor.d-base() {
+  pkgdesc+=" (abstractions, tunables and booleans)"
+  arch=(any)
+  depends=('apparmor>=5.0.0' 'apparmor<6.0.0')
+
+  cd "$pkgbase-$pkgver" || exit
+  just destdir="$pkgdir" install-base
+}
+
+package_apparmor.d-tools() {
+  pkgdesc+=" (aa-install, aa-log and aa-mode)"
+  depends=('apparmor>=5.0.0' glibc)
+
+  cd "$pkgbase-$pkgver" || exit
+  just destdir="$pkgdir" install-tools
+}
