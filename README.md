@@ -208,6 +208,7 @@ Packages built here for our own use, with `pkgkiln build`, and never published t
 
 | Package | Changes | Until |
 | --- | --- | --- |
+| [apparmor](packages/overrides/apparmor) | Fixes for the profiles of 5.0, most of them for sockets in mount namespaces, and a pacman hook that loads the profiles again when a package changes them | AppArmor has the fixes ([apparmor#652](https://gitlab.com/apparmor/apparmor/-/issues/652), [apparmor#664](https://gitlab.com/apparmor/apparmor/-/issues/664), [apparmor#727](https://gitlab.com/apparmor/apparmor/-/issues/727), the others not proposed yet), and Arch Linux the hook |
 | [devtools](packages/overrides/devtools) | `pkgctl version check` with a single nvchecker run for all packages, and no notice of systemd-nspawn about address families at each start of a container | [devtools!354](https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/354) and [devtools!357](https://gitlab.archlinux.org/archlinux/devtools/-/merge_requests/357) are released, and Arch Linux has that release |
 | [dracut](packages/overrides/dracut) | systemd-pcrextend.socket in the initrd, which systemd 262's systemd-cryptsetup needs; without it, the system doesn't boot | [dracut#2776](https://github.com/dracut-ng/dracut/pull/2776) (merged) is in a release Arch Linux has |
 | [fwupd](packages/overrides/fwupd) | Swap files on an encrypted btrfs detected as encrypted, which fwupdmgr security reports as unencrypted | [fwupd#11415](https://github.com/fwupd/fwupd/pull/11415) is released, and Arch Linux has that release |

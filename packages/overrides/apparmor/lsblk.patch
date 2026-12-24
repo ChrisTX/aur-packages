@@ -1,0 +1,17 @@
+lsblk: allow root to read what only its owner may
+
+As root, lsblk reads block devices of other owners.
+
+diff --git a/profiles/apparmor.d/lsblk b/profiles/apparmor.d/lsblk
+index a0fef19e..a87ac557 100644
+--- a/profiles/apparmor.d/lsblk
++++ b/profiles/apparmor.d/lsblk
+@@ -55,5 +55,8 @@ profile lsblk /usr/bin/lsblk {
+   @{PROC}/cmdline r,
+   owner @{PROC}/@{pid}/mountinfo r,
+ 
++  # Disks and udev's data that only their owner reads
++  capability dac_read_search,
++
+   include if exists <local/lsblk>
+ }

@@ -1,0 +1,28 @@
+fusermount3: allow the documents portal and buildah's mounts
+
+libfuse binds the parent folder of a mount over / to see whether it's mounted, which the profile
+denied, so the documents portal wasn't mounted (#652). buildah mounts its contexts and caches with
+fuse-overlayfs below /var/tmp.
+
+diff --git a/profiles/apparmor.d/fusermount3 b/profiles/apparmor.d/fusermount3
+index 2f5352a1..93eb44ad 100644
+--- a/profiles/apparmor.d/fusermount3
++++ b/profiles/apparmor.d/fusermount3
+@@ -63,6 +63,17 @@ profile fusermount3 /usr/bin/fusermount3 {
+ 
+   @{exec_path} mr,
+ 
++  # libfuse's check whether something is mounted (check_is_mount), before an automatic unmount: in a
++  # mount namespace of its own, it binds the parent folder of the mount over /
++  mount options=(rw, rprivate) -> /,
++  mount options=(rw, rbind) @{run}/user/@{uid}/ -> /,
++  # The documents portal of xdg-desktop-portal
++  owner @{run}/user/@{uid}/doc/ r,
++
++  # buildah's build contexts and caches
++  mount fstype=@{fuse_types} options=(nosuid,nodev,rw) -> /var/tmp/buildah-{context,cache}-*/**/,
++  umount /var/tmp/buildah-{context,cache}-*/**/,
++
+   include if exists <local/fusermount3>
+ }
+ 

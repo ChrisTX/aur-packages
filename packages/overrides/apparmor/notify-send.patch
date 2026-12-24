@@ -1,0 +1,28 @@
+notify-send: allow sandboxes
+
+GLib reads /.flatpak-info, and the journal's socket is a disconnected path in a mount namespace.
+
+diff --git a/profiles/apparmor.d/notify-send b/profiles/apparmor.d/notify-send
+index 11c98c02..d305021b 100644
+--- a/profiles/apparmor.d/notify-send
++++ b/profiles/apparmor.d/notify-send
+@@ -2,7 +2,7 @@ abi <abi/5.0>,
+ 
+ include <tunables/global>
+ 
+-profile notify-send /usr/bin/notify-send {
++profile notify-send /usr/bin/notify-send flags=(attach_disconnected) {
+     include <abstractions/base>
+     include <abstractions/dbus-session-strict>
+ 
+@@ -17,5 +17,10 @@ profile notify-send /usr/bin/notify-send {
+         interface=org.freedesktop.Notifications
+         member={GetServerInformation,Notify},
+ 
++    # In a Flatpak sandbox
++    owner /.flatpak-info r,
++    # disconnected path
++    /systemd/journal/socket w,
++
+     include if exists <local/notify-send>
+ }

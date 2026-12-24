@@ -1,0 +1,19 @@
+systemd-detect-virt: allow journal namespaces and containers
+
+diff --git a/profiles/apparmor.d/systemd-detect-virt b/profiles/apparmor.d/systemd-detect-virt
+index 59f54448..20e6ad0d 100644
+--- a/profiles/apparmor.d/systemd-detect-virt
++++ b/profiles/apparmor.d/systemd-detect-virt
+@@ -99,5 +99,12 @@ profile systemd-detect-virt /usr/bin/systemd-detect-virt flags=(attach_disconnec
+   # (translated to /att/systemd-detect-virt/ via attach_disconnected.path)
+   /att/systemd-detect-virt/ r,
+ 
++  # Services with a journal namespace of their own (LogNamespace=)
++  /att/systemd-detect-virt/{run/,}systemd/journal.*/socket w,
++  # In a container, whose manager gives it a socket for sd_notify()
++  /att/systemd-detect-virt/{run/,}host/notify w,
++  # A container of crun's
++  ptrace read peer=crun,
++
+   include if exists <local/systemd-detect-virt>
+ }

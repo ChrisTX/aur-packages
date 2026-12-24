@@ -1,0 +1,93 @@
+dovecot: allow the indexer, connection limits and log files
+
+diff --git a/profiles/apparmor.d/abstractions/dovecot-common b/profiles/apparmor.d/abstractions/dovecot-common
+index b9b6c42c..7533b7a4 100644
+--- a/profiles/apparmor.d/abstractions/dovecot-common
++++ b/profiles/apparmor.d/abstractions/dovecot-common
+@@ -20,6 +20,8 @@
+ 
+   owner @{run}/dovecot/config rw,
+   @{run}/dovecot/stats-writer rw,
++  # The connections of each user and address are counted by anvil
++  @{run}/dovecot/anvil-connect-limit rw,
+   owner @{run}/dovecot/dovecot.conf.binary r,
+   owner @{run}/dovecot/dovecot.conf.binary.* r,
+   owner /tmp/doveconf.* r,
+diff --git a/profiles/apparmor.d/usr.lib.dovecot.auth b/profiles/apparmor.d/usr.lib.dovecot.auth
+index ad1614af..dee6c8f1 100644
+--- a/profiles/apparmor.d/usr.lib.dovecot.auth
++++ b/profiles/apparmor.d/usr.lib.dovecot.auth
+@@ -53,6 +53,8 @@ profile dovecot-auth /usr/lib*/dovecot/auth {
+ 
+   /var/spool/postfix/private/auth rw,
+ 
++  @{run}/dovecot/auth-client rw,
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/usr.lib.dovecot.auth>
+ }
+diff --git a/profiles/apparmor.d/usr.lib.dovecot.imap b/profiles/apparmor.d/usr.lib.dovecot.imap
+index cb177e48..fff94de1 100644
+--- a/profiles/apparmor.d/usr.lib.dovecot.imap
++++ b/profiles/apparmor.d/usr.lib.dovecot.imap
+@@ -44,6 +44,9 @@ profile dovecot-imap /usr/lib*/dovecot/imap {
+   @{run}/dovecot/auth-master rw,
+   @{run}/dovecot/mounts r,
+ 
++  @{PROC}/@{pid}/io r,
++  @{run}/dovecot/indexer rw,
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/usr.lib.dovecot.imap>
+ }
+diff --git a/profiles/apparmor.d/usr.lib.dovecot.lmtp b/profiles/apparmor.d/usr.lib.dovecot.lmtp
+index d95ab441..9684bf36 100644
+--- a/profiles/apparmor.d/usr.lib.dovecot.lmtp
++++ b/profiles/apparmor.d/usr.lib.dovecot.lmtp
+@@ -39,6 +39,9 @@ profile dovecot-lmtp /usr/lib*/dovecot/lmtp {
+   @{run}/dovecot/mounts r,
+   /var/spool/postfix/private/dovecot-lmtp rw,
+ 
++  /etc/dovecot/** r,
++  @{run}/dovecot/indexer rw,
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/usr.lib.dovecot.lmtp>
+ }
+diff --git a/profiles/apparmor.d/usr.lib.dovecot.log b/profiles/apparmor.d/usr.lib.dovecot.log
+index e8a28be8..34de7d79 100644
+--- a/profiles/apparmor.d/usr.lib.dovecot.log
++++ b/profiles/apparmor.d/usr.lib.dovecot.log
+@@ -19,6 +19,11 @@ profile dovecot-log /usr/lib*/dovecot/log flags=(attach_disconnected) {
+ 
+   @{exec_path} mr,
+ 
++  capability dac_override,
++
++  /var/log/dovecot*.log rw,
++  /systemd/journal/dev-log w, # disconnected path
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/usr.lib.dovecot.log>
+ }
+diff --git a/profiles/apparmor.d/usr.sbin.dovecot b/profiles/apparmor.d/usr.sbin.dovecot
+index 12f441a9..bbe9b20c 100644
+--- a/profiles/apparmor.d/usr.sbin.dovecot
++++ b/profiles/apparmor.d/usr.sbin.dovecot
+@@ -81,6 +81,16 @@ profile dovecot /usr/{bin,sbin}/dovecot flags=(attach_disconnected) {
+   link @{run}/dovecot/** -> /var/lib/dovecot/**,
+   owner /tmp/doveconf.* rw,
+ 
++  # The indexer has no profile yet
++  /usr/lib*/dovecot/indexer mrPUx,
++  /usr/lib*/dovecot/indexer-worker mrPUx,
++  signal send peer=unconfined,
++
++  /var/log/dovecot*.log rw,
++  # disconnected paths
++  /systemd/notify w,
++  /systemd/journal/dev-log w,
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/usr.sbin.dovecot>
+ }

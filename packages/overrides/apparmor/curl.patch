@@ -1,0 +1,31 @@
+curl: allow known_hosts, the public suffix list and disconnected sockets
+
+curl opens ~/.ssh/known_hosts, which SFTP and SCP need, and the public suffix list for cookies.
+In a mount namespace of a service or a container, its NSS sockets are disconnected paths.
+
+diff --git a/profiles/apparmor.d/curl b/profiles/apparmor.d/curl
+index 89c6beeb..7eb6290a 100644
+--- a/profiles/apparmor.d/curl
++++ b/profiles/apparmor.d/curl
+@@ -11,7 +11,7 @@ abi <abi/5.0>,
+ 
+ include <tunables/global>
+ 
+-profile curl /usr/bin/curl {
++profile curl /usr/bin/curl flags=(attach_disconnected) {
+   include <abstractions/base>
+   include <abstractions/consoles>
+   include <abstractions/nameservice>
+@@ -47,6 +47,12 @@ profile curl /usr/bin/curl {
+   # rpmdev-spectool runs curl with its own curlrc
+   /etc/rpmdevtools/curlrc r,
+ 
++  # SFTP and SCP verify the server with it; abstractions/private-files-strict denies ~/.ssh
++  priority=1 owner file r @{HOME}/.ssh/known_hosts,
++
++  # libpsl, for the domains of cookies
++  file r /usr/share/publicsuffix/**,
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/curl>
+ }

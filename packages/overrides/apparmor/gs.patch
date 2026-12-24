@@ -1,0 +1,21 @@
+gs: allow print jobs, udisks' mounts and user names
+
+CUPS's filters run gs on the jobs in its spool folder. udisks mounts below /run/media.
+
+diff --git a/profiles/apparmor.d/gs b/profiles/apparmor.d/gs
+index 38898a6c..eda0eaf4 100644
+--- a/profiles/apparmor.d/gs
++++ b/profiles/apparmor.d/gs
+@@ -41,5 +41,12 @@ profile gs /usr/bin/gs {
+ 
+   file mr @{exec_path},
+ 
++  include <abstractions/nameservice-strict>
++
++  # Print jobs, for the filters of CUPS
++  file r /var/spool/cups/**,
++  # Where udisks mounts
++  owner file rw /run/media/*/*/**.@{gs_file_ext},
++
+   include if exists <local/gs>
+ }

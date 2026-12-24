@@ -1,0 +1,66 @@
+abstractions: name resolution through systemd, libvirt and GSSAPI
+
+nameservice-strict: allow systemd-resolved's varlink socket (nss-resolve), and move libvirt's
+NSS modules there, as they resolve hosts for everything that does; libvirt_guest reads *.macs too.
+nss-systemd: allow systemd-nsresourced's socket.
+kerberosclient: allow reading the GSSAPI mechanisms.
+
+diff --git a/profiles/apparmor.d/abstractions/kerberosclient b/profiles/apparmor.d/abstractions/kerberosclient
+index 1323b93a..27a70b89 100644
+--- a/profiles/apparmor.d/abstractions/kerberosclient
++++ b/profiles/apparmor.d/abstractions/kerberosclient
+@@ -45,4 +45,8 @@
+   /tmp/krb5cc* r,
+ 
+   # Include additions to the abstraction
++  # GSSAPI mechanisms, which libgssapi reads when it's initialised
++  @{etc_ro}/gss/mech.d/ r,
++  @{etc_ro}/gss/mech.d/* r,
++
+   include if exists <abstractions/kerberosclient.d>
+diff --git a/profiles/apparmor.d/abstractions/nameservice b/profiles/apparmor.d/abstractions/nameservice
+index 2a4d8be5..4df98376 100644
+--- a/profiles/apparmor.d/abstractions/nameservice
++++ b/profiles/apparmor.d/abstractions/nameservice
+@@ -39,10 +39,6 @@
+   # have open
+   @{run}/nscd/db*  mix,
+ 
+-  # make libnss-libvirt name resolution work.
+-  /var/lib/libvirt/dnsmasq/  r,
+-  /var/lib/libvirt/dnsmasq/*.status  r,
+-
+   # The nss libraries are sometimes used in addition to PAM; make sure
+   # they are available
+   /{usr/,}lib{,32,64}/libnss_*.so*      mr,
+diff --git a/profiles/apparmor.d/abstractions/nameservice-strict b/profiles/apparmor.d/abstractions/nameservice-strict
+index 2595fdfe..589a700d 100644
+--- a/profiles/apparmor.d/abstractions/nameservice-strict
++++ b/profiles/apparmor.d/abstractions/nameservice-strict
+@@ -37,6 +37,14 @@
+   @{run}/systemd/resolve/resolv.conf r,
+   @{run}/systemd/resolve/stub-resolv.conf r,
+ 
++  # nss-resolve queries systemd-resolved through its varlink socket
++  @{run}/systemd/resolve/io.systemd.Resolve rw,
++
++  # make libnss-libvirt name resolution work: libvirt reads the leases of its networks
++  # (*.status), libvirt_guest the guests' MAC addresses as well (*.macs)
++  /var/lib/libvirt/dnsmasq/  r,
++  /var/lib/libvirt/dnsmasq/*.{status,macs}  r,
++
+   include if exists <abstractions/nameservice-strict.d>
+ 
+ # vim:ft=apparmor
+diff --git a/profiles/apparmor.d/abstractions/nss-systemd b/profiles/apparmor.d/abstractions/nss-systemd
+index e3162911..b5cede92 100644
+--- a/profiles/apparmor.d/abstractions/nss-systemd
++++ b/profiles/apparmor.d/abstractions/nss-systemd
+@@ -30,4 +30,7 @@
+   @{PROC}/sys/kernel/random/boot_id r,
+   @{PROC}/sys/net/ipv6/conf/all/disable_ipv6 r,
+ 
++  # systemd-nsresourced, asked for the users of user namespaces
++  @{run}/systemd/io.systemd.NamespaceResource rw,
++
+   include if exists <abstractions/nss-systemd.d>

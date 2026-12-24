@@ -1,0 +1,11 @@
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = etc/apparmor.d/*
+
+[Action]
+Description = Reloading AppArmor profiles...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/systemd-hook reload apparmor.service

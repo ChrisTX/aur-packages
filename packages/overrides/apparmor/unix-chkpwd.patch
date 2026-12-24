@@ -1,0 +1,18 @@
+unix-chkpwd: allow the console and another disconnected path
+
+The journal's socket is without /run where that's a mount of its own.
+
+diff --git a/profiles/apparmor.d/unix-chkpwd b/profiles/apparmor.d/unix-chkpwd
+index 05ae7bb8..644f1773 100644
+--- a/profiles/apparmor.d/unix-chkpwd
++++ b/profiles/apparmor.d/unix-chkpwd
+@@ -44,5 +44,9 @@ profile unix-chkpwd /{,usr/}{,s}bin/unix_chkpwd flags=(attach_disconnected.path=
+   /att/unix-chkpwd/run/systemd/userdb/io.systemd.DynamicUser rw,
+   /att/unix-chkpwd/run/systemd/userdb/org.gnome.DisplayManager rw,
+ 
++  /att/unix-chkpwd/systemd/journal/dev-log w,
++  # Inherited from a service with the console as its output
++  /dev/console w,
++
+   include if exists <local/unix-chkpwd>
+ }

@@ -1,0 +1,25 @@
+tar: allow device files, setgid folders and disconnected sockets
+
+Extracting device files needs mknod, keeping the setgid bit of another user's files fsetid. In a
+mount namespace of a service or a container, its NSS sockets are disconnected paths.
+
+diff --git a/profiles/apparmor.d/tar b/profiles/apparmor.d/tar
+index d2654ee4..bb225f4b 100644
+--- a/profiles/apparmor.d/tar
++++ b/profiles/apparmor.d/tar
+@@ -11,12 +11,14 @@ abi <abi/5.0>,
+ 
+ include <tunables/global>
+ 
+-profile tar /usr/bin/tar {
++profile tar /usr/bin/tar flags=(attach_disconnected) {
+   include <abstractions/base>
+ 
+   # used to extract user files as root
+   capability chown,
+   capability fowner,
++  capability fsetid,
++  capability mknod,
+ 
+   # used to compress user files as root
+   capability dac_override,

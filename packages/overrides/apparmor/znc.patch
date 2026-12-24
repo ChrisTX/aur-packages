@@ -1,0 +1,65 @@
+znc: allow a system service's folder
+
+Run as a service of the system, ZNC keeps its data in /var/lib/znc.
+
+diff --git a/profiles/apparmor.d/znc b/profiles/apparmor.d/znc
+index 804e26d8..b19706f9 100644
+--- a/profiles/apparmor.d/znc
++++ b/profiles/apparmor.d/znc
+@@ -2,7 +2,10 @@ abi <abi/5.0>,
+ 
+ include <tunables/global>
+ 
+-profile znc /usr/bin/znc {
++# Its own folder of each user, and that of a service of the system
++@{znc_dir} = @{HOME}/.znc /var/lib/znc
++
++profile znc /usr/bin/znc flags=(attach_disconnected) {
+   include <abstractions/base>
+   include <abstractions/nameservice>
+   include <abstractions/ssl_certs>
+@@ -17,28 +20,31 @@ profile znc /usr/bin/znc {
+ 
+   @{system_share_dirs}/znc/** r,
+ 
+-  owner @{HOME}/.znc/ rw,
+-  owner @{HOME}/.znc/** r,
++  owner @{znc_dir}/ rw,
++  owner @{znc_dir}/** r,
+ 
+-  owner @{HOME}/.znc/znc.pid rw,
++  owner @{znc_dir}/znc.pid rw,
+ 
+-  owner @{HOME}/.znc/configs/ rw,
+-  owner @{HOME}/.znc/configs/znc.conf rwk,
++  owner @{znc_dir}/configs/ rw,
++  owner @{znc_dir}/configs/znc.conf rwk,
+   # Tilde version is used when the config is updated by ZNC
+-  owner @{HOME}/.znc/configs/znc.conf~ rwk,
+-  owner @{HOME}/.znc/modules/ rw,
+-  owner @{HOME}/.znc/modules/* mrw,
+-  owner @{HOME}/.znc/moddata/ rw,
+-  owner @{HOME}/.znc/moddata/** rw,
+-  owner @{HOME}/.znc/users/ rw,
+-  owner @{HOME}/.znc/users/** rw,
++  owner @{znc_dir}/configs/znc.conf~ rwk,
++  owner @{znc_dir}/modules/ rw,
++  owner @{znc_dir}/modules/* mrw,
++  owner @{znc_dir}/moddata/ rw,
++  owner @{znc_dir}/moddata/** rw,
++  owner @{znc_dir}/users/ rw,
++  owner @{znc_dir}/users/** rw,
+ 
+   # Write perms on znc.pem only needed with --makeconf
+-  owner @{HOME}/.znc/znc.pem rw,
++  owner @{znc_dir}/znc.pem rw,
+ 
+   # Python extensions will need to be run through a Python interpreter
+   # The Perl interpreter is already included in the abstractions file
+   /{usr/,}bin/python{3,3.[0-9],3.[1-9][0-9]} rix,
+ 
++  # disconnected path
++  /systemd/journal/dev-log w,
++
+   include if exists <local/znc>
+ }
