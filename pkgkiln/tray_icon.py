@@ -2,8 +2,8 @@
 
 What pkgkiln status --state says (pkgkiln-status.service, every few hours and after each of pacman's
 transactions, which the icon watches for): the system's updates, the rebuilds to do before them, what
-the preparation has ready and what waits for a review. The menu upgrades in a terminal, sync first, and
-has the build user prepare the rebuilds; the icon itself never builds or installs anything. For
+the preparation has ready and what waits for a review. The menu runs what each needs in a terminal or
+copies it, and has the build user prepare the rebuilds; the icon itself never builds or installs anything. For
 pkgkiln-dev, the update check of the AUR packages as well:
 
 Shows the state file of `pkgkiln-dev updates --state`, which the user unit pkgkiln-updates.service
@@ -280,10 +280,13 @@ def terminal() -> list[str] | None:
     return None
 
 
-def in_terminal(prefix: list[str], checkout: str, command: str) -> list[str]:
+def in_terminal(prefix: list[str], checkout: str, command: str, confirm: bool = False) -> list[str]:
     """A shell command run in a checkout in a terminal, which stays open to read its output. In a
     scope of its own: the icon's service takes its processes with it when it ends, and pacman must
-    not be among them."""
+    not be among them. With confirm, it shows the command first and waits for Enter."""
+    if confirm:
+        question = f"Runs in {checkout}:\n\n  {command}\n\nPress Enter to run it, Ctrl-C to leave it. "
+        command = f"printf %s {shlex.quote(question)} && read -r _ && {command}"
     script = (
         f"if cd {shlex.quote(checkout)} && {command}; then end=Finished; else end='Stopped, see above'; fi; "
         "printf '\\n\\033[1m─── %s. Press Enter to close this window ───\\033[0m\\n' \"$end\"; read -r _"
@@ -735,15 +738,13 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.build_menu(summary, updates, self.state.get("failures", []), error)
 
     def repository_items(self) -> list[MenuItem]:
-        """The menu's part of the system and its repository: what there is, each with copying the
-        command that does it, and then what does all of it."""
+        """The menu's part of the system and its repository: what there is, each with what does it
+        in a terminal, and then what does all of it."""
         items = [MenuItem(RESTART)] if self.restart else []
         if not self.repo:
             return items
         name = self.repo.get("repository", "")
-        sync = MenuItem(
-            "Copy pkgkiln sync", lambda: self.copy_command("pkgkiln sync", "the sync command", self.repo)
-        )
+        sync = self.command_items("pkgkiln sync", self.repo)
         pending, first = self.repo.get("updates") or [], self.repo.get("first") or []
         if pending:
             listed = [MenuItem(f"{u['name']}  {u['old']} → {u['new']}") for u in pending[:LISTED]]
@@ -762,37 +763,33 @@ class Tray(Gio.Application):  # type: ignore[misc]
             items.append(
                 MenuItem(
                     f"{plural(len(waiting), 'package')} waiting for your review",
-                    children=[*(MenuItem(base) for base in waiting), MenuItem(separator=True), sync],
+                    children=[*(MenuItem(base) for base in waiting), MenuItem(separator=True), *sync],
                 )
             )
         if self.prepared.get("ready"):
             ready = [MenuItem(Path(file).name) for file in self.prepared["ready"]]
             items.append(
                 MenuItem(
-                    "Prepared packages ready to publish", children=[*ready, MenuItem(separator=True), sync]
+                    "Prepared packages ready to publish", children=[*ready, MenuItem(separator=True), *sync]
                 )
             )
         failures = failing(self.prepared)
         if failures or self.prepared.get("failed"):
             # Not by the service (-u): the containers' output is in the journal under units of their own
-            log = "journalctl -e -t pkgkiln"
-            copy_log = MenuItem(f"Copy {log}", lambda: self.copy_command(log, "the command", self.repo))
+            show_log = self.command_items("journalctl -e -t pkgkiln", self.repo)
             label = f"{plural(len(failures), 'package')} failed to build"
             listed = [*(MenuItem(shorten(line)) for line in failures), MenuItem(separator=True)]
             items.append(
-                MenuItem(label, children=[*listed, copy_log])
+                MenuItem(label, children=[*listed, *show_log])
                 if failures
-                else MenuItem("The preparation failed", children=[copy_log])
+                else MenuItem("The preparation failed", children=show_log)
             )
         if reinstall := self.repo.get("reinstall"):
-            copy = MenuItem(
-                "Copy pkgkiln reinstall",
-                lambda: self.copy_command("pkgkiln reinstall", "the reinstall command", self.repo),
-            )
+            run = self.command_items("pkgkiln reinstall", self.repo)
             items.append(
                 MenuItem(
                     f"{plural(len(reinstall), 'package')} to reinstall",
-                    children=[*(MenuItem(package) for package in reinstall), MenuItem(separator=True), copy],
+                    children=[*(MenuItem(package) for package in reinstall), MenuItem(separator=True), *run],
                 )
             )
         if rebuilds := self.repo.get("rebuilds"):
@@ -800,7 +797,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             items.append(
                 MenuItem(
                     f"{plural(len(rebuilds), 'rebuild')} due",
-                    children=[*due, MenuItem(separator=True), sync],
+                    children=[*due, MenuItem(separator=True), *sync],
                 )
             )
         # Not among the lines that show the icon: a project's every commit would, and the preparation
@@ -809,7 +806,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             items.append(
                 MenuItem(
                     f"{plural(len(commits), 'package')} with new commits",
-                    children=[*(MenuItem(base) for base in commits), MenuItem(separator=True), sync],
+                    children=[*(MenuItem(base) for base in commits), MenuItem(separator=True), *sync],
                 )
             )
         if stuck := self.repo.get("stuck"):
@@ -822,7 +819,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
         # pkgkiln up, which reinstalls as well
         reinstall = self.repo.get("reinstall")
         if pending or first or reinstall or self.prepared.get("waiting") or self.prepared.get("ready"):
-            items.append(MenuItem("Build and upgrade in a terminal", self.on_upgrade))
+            items.append(MenuItem("Build and upgrade", children=self.command_items(UPGRADE, self.repo)))
         if self.repo.get("rebuilds") and system_repository(name):
             items.append(MenuItem("Prepare the rebuilds", self.on_prepare))
         return items
@@ -834,7 +831,11 @@ class Tray(Gio.Application):  # type: ignore[misc]
         system and its repository, the notes and problems, and the checks, with a line between them."""
         outdated = [MenuItem(f"{update_name(u)}  {u['current']} → {u['new']}") for u in updates]
         if updates:
-            outdated = [MenuItem(summary), *outdated, MenuItem("Copy pkgkiln-dev upgrade", self.on_copy)]
+            outdated = [
+                MenuItem(summary),
+                *outdated,
+                self.upgrade_packages_item(updates),
+            ]
         repository = self.repository_items()
         items: list[MenuItem] = []
         if error:
@@ -925,16 +926,15 @@ class Tray(Gio.Application):  # type: ignore[misc]
         self.emit(MENU_PATH, MENU, "LayoutUpdated", GLib.Variant("(ui)", (self.revision, 0)))
 
     def maintainers_item(self, note: dict[str, Any]) -> MenuItem:
-        """A note on the AUR's maintainers, with copying the command that does what it asks."""
+        """A note on the AUR's maintainers, with the command that does what it asks,
+        which can publish to the AUR: the terminal shows it and asks before running it."""
         label = shorten(f"{note['folder']}: {note['message']}")
         command = str(note.get("command") or "")
         if not command:
             return MenuItem(label, enabled=False)
         return MenuItem(
             label,
-            children=[
-                MenuItem(f"Copy {shorten(command, 60)}", lambda: self.copy_command(command, "the command"))
-            ],
+            children=self.command_items(command, self.state, confirm=True),
         )
 
     def upstream_item(self, note: dict[str, Any], page: str = "") -> MenuItem:
@@ -949,15 +949,31 @@ class Tray(Gio.Application):  # type: ignore[misc]
             ],
         )
 
-    def on_upgrade(self) -> None:
-        """Sync and upgrade in a terminal, where the review, the signature and pacman ask."""
+    def upgrade_packages_item(self, updates: list[dict[str, Any]]) -> MenuItem:
+        """Upgrading the checkout's outdated packages, which changes their files and commits nothing."""
+        packages = list(dict.fromkeys(update["package"] for update in updates))
+        command = f"./pkgkiln-dev upgrade {shlex.join(packages)}"
+        return MenuItem("Upgrade the PKGBUILDs", children=self.command_items(command, self.state))
+
+    def command_items(self, command: str, source: dict[str, Any], confirm: bool = False) -> list[MenuItem]:
+        """What the menu offers for a command: running it in a terminal, and copying it."""
+        name = shorten(command, 60)
+        return [
+            MenuItem(f"Run {name} in a terminal", lambda: self.run_in_terminal(command, source, confirm)),
+            MenuItem(f"Copy {name}", lambda: self.copy_command(command, source)),
+        ]
+
+    def run_in_terminal(self, command: str, source: dict[str, Any], confirm: bool = False) -> None:
+        """Run a command in a terminal, in the checkout of the check it's from (source); without a
+        terminal, copy it instead."""
+        checkout = source.get("checkout") or "."
         prefix = terminal()
         if prefix is None:
-            self.copy_command(UPGRADE, "the upgrade command", self.repo)
-            self.say("No terminal found", "The command is in the clipboard instead")
+            if self.copy_command(command, source):
+                self.say("No terminal found", "The command is in the clipboard instead")
             return
         subprocess.Popen(
-            in_terminal(prefix, self.repo.get("checkout") or ".", UPGRADE),
+            in_terminal(prefix, checkout, command, confirm),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -1010,16 +1026,12 @@ class Tray(Gio.Application):  # type: ignore[misc]
             self.state["error"] = "; ".join(problems)
         self.update()
 
-    def on_copy(self) -> None:
-        packages = list(dict.fromkeys(u["package"] for u in self.state.get("updates", [])))
-        self.copy_command(f"./pkgkiln-dev upgrade {shlex.join(packages)}", "the upgrade command")
-
-    def copy_command(self, command: str, what: str, source: dict[str, Any] | None = None) -> None:
-        """Copy a command, run in the checkout the check ran in (that of source, else updates.json's)."""
-        checkout = (source if source is not None else self.state).get("checkout") or "."
-        problem = copy_to_clipboard(f"cd {shlex.quote(checkout)} && {command}")
+    def copy_command(self, command: str, source: dict[str, Any]) -> bool:
+        """Copy a command, run in the checkout of the check it's from (source); whether it worked."""
+        problem = copy_to_clipboard(f"cd {shlex.quote(source.get('checkout') or '.')} && {command}")
         if problem:
-            self.say(f"Couldn't copy {what}", problem)
+            self.say("Couldn't copy the command", problem)
+        return problem is None
 
 
 def run() -> int:
