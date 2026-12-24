@@ -3,10 +3,10 @@ zgrep: allow root to read files of others
 The helpers have these capabilities already, but the script itself tests the files as well.
 
 diff --git a/profiles/apparmor.d/zgrep b/profiles/apparmor.d/zgrep
-index ce465ef5..cb9c5e76 100644
+index b7e891e5..18379cfa 100644
 --- a/profiles/apparmor.d/zgrep
 +++ b/profiles/apparmor.d/zgrep
-@@ -34,6 +34,10 @@ profile zgrep /usr/bin/{x,}zgrep {
+@@ -35,6 +35,10 @@ profile zgrep /usr/bin/{x,}zgrep {
    /usr/bin/xz Cx -> helper,
    /usr/bin/zgrep Cx -> helper,
    /usr/bin/zstd Cx -> helper,
