@@ -11,41 +11,62 @@
 
 pkgname=strongswan
 pkgver=6.2.0
-pkgrel=1
+# Below Arch Linux's next release, which replaces it: the plugins of our merge request, the licence,
+# and no stroke interface
+pkgrel=1.1
 pkgdesc='Open source IPsec implementation'
 url='https://www.strongswan.org'
-license=('GPL-2.0-only')
+# LICENSE: "either version 2 of the License, or (at your option) any later version".
+# To go into our merge request as well
+# upstream: pending https://gitlab.archlinux.org/archlinux/packaging/packages/strongswan/-/merge_requests/7
+license=('GPL-2.0-or-later')
 arch=('x86_64')
-makedepends=('libnm' 'systemd' 'ruby' 'ruby-rdoc' 'mariadb' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel')
+makedepends=('libnm' 'systemd' 'ruby' 'ruby-rdoc' 'mariadb' 'python-build' 'python-installer' 'python-setuptools' 'python-wheel'
+             'botan' 'ldns' 'tpm2-tss' 'unbound')
 depends=('curl' 'gmp' 'iproute2' 'openssl' 'sqlite' 'libcap' 'systemd-libs' 'pam')
 optdepends=(
   'libnm: for networkmanager support'
   'mariadb: MySQL support'
   'ruby: Ruby support'
   'python: Python support'
-  'resolvconf: Resolveplugin'
+  'resolvconf: Resolve plugin'
   'openldap: LDAP support'
-)
-# TODO: move to package() and use find
-backup=(
-  etc/ipsec.conf
-  etc/ipsec.secrets
-  etc/swanctl/swanctl.conf
-  etc/strongswan.conf
-  etc/strongswan.d/{charon-logging.conf,charon-nm.conf,charon-systemd.conf,charon.conf,pki.conf,pool.conf,starter.conf,swanctl.conf}
-  etc/strongswan.d/charon/{aesni.conf,agent.conf,attr-sql.conf,attr.conf,bypass-lan.conf,chapoly.conf,cmac.conf,connmark.conf,constraints.conf,counters.conf,curl.conf,dhcp.conf,dnscert.conf,dnskey.conf,drbg.conf,eap-aka-3gpp2.conf,eap-aka.conf,eap-dynamic.conf,eap-gtc.conf,eap-identity.conf,eap-md5.conf,eap-mschapv2.conf,eap-peap.conf,eap-radius.conf,eap-sim-file.conf,eap-sim.conf,eap-simaka-pseudonym.conf,eap-simaka-reauth.conf,eap-tls.conf,eap-ttls.conf,ext-auth.conf,farp.conf,fips-prf.conf,forecast.conf,gmp.conf,ha.conf,kdf.conf,kernel-netlink.conf,ldap.conf,mgf1.conf,ml.conf,mysql.conf,nonce.conf,openssl.conf,pem.conf,pgp.conf,pkcs1.conf,pkcs11.conf,pkcs7.conf,pkcs8.conf,pubkey.conf,radattr.conf,random.conf,resolve.conf,revocation.conf,sha3.conf,socket-default.conf,sql.conf,sqlite.conf,sshkey.conf,stroke.conf,unity.conf,updown.conf,vici.conf,x509.conf,xauth-eap.conf,xauth-noauth.conf,xauth-pam.conf,xcbc.conf}
+  'botan: Botan cryptography plugin'
+  'ldns: DNSSEC resolver plugin (unbound)'
+  'tpm2-tss: TPM 2.0 plugin'
+  'unbound: DNSSEC resolver plugin (unbound)'
 )
 source=("https://download.strongswan.org/strongswan-${pkgver}.tar.bz2"{,.sig})
 validpgpkeys=("948F158A4E76A27BF3D07532DF42C170B34DBA77")
 sha512sums=('9715b011404ce1c66b1404a4a971748de78d291d0ae1e60ef06347d8d447612b641f9bab466a93e34009a0f3bed1ca42c564218f6b32522a1b3f07538572a6c1'
             'SKIP')
 
+# Plugins Arch Linux's package doesn't have, installed but not loaded unless enabled in
+# /etc/strongswan.d/charon/<plugin>.conf. Not wolfSSL's: Arch Linux's wolfssl has no key generation
+# (WOLFSSL_KEY_GEN), which the plugin needs
+# upstream: pending https://gitlab.archlinux.org/archlinux/packaging/packages/strongswan/-/merge_requests/7
+_optional_plugins=(
+  acert botan ccm certexpire coupling ctr eap-simaka-sql
+  error-notify gcm ipseckey lookip p-cscf pkcs12 rc2
+  test-vectors tpm unbound whitelist
+)
+
 prepare() {
   cd ${pkgname}-${pkgver}
   sed -i 's/$(PYTHON) -m build/$(PYTHON) -m build --wheel --no-isolation/' src/libcharon/plugins/vici/python/Makefile.am
+  # pki and swanctl have no such settings, they load the plugins of a list built in: the optional ones
+  # are left out of it, as of those of charon-cmd and charon-nm. pki { load = … } in strongswan.conf still
+  # loads them
+  local _plugin
+  for _plugin in "${_optional_plugins[@]}"; do
+    sed -i -E "s/^(ADD_PLUGIN\(\[$_plugin\], *\[[a-z] charon)[^]]*\]/\1]/" configure.ac
+    grep -qE "^ADD_PLUGIN\(\[$_plugin\], *\[[a-z] charon\]\)" configure.ac
+  done
   autoreconf -fiv
 }
 
+# Without --enable-stroke, the old interface (ipsec, ipsec.conf, starter), off by default upstream
+# upstream: workaround https://gitlab.archlinux.org/archlinux/packaging/packages/strongswan/-/issues/5
 build() {
   local _confflags=(
     --libexecdir=/usr/lib
@@ -55,12 +76,20 @@ build() {
     --with-capabilities=libcap
     --with-ipsecdir=/usr/lib/strongswan
     --with-nm-ca-dir=/etc/ssl/certs
+    --enable-acert
     --enable-agent
     --enable-attr-sql
+    --enable-botan
     --enable-bypass-lan
+    --enable-ccm
+    --enable-cert-enroll
+    --enable-cert-enroll-timer
+    --enable-certexpire
     --enable-chapoly
     --enable-cmd
     --enable-connmark
+    --enable-coupling
+    --enable-ctr
     --enable-curl
     --enable-dhcp
     --enable-dnscert
@@ -74,23 +103,31 @@ build() {
     --enable-eap-peap
     --enable-eap-radius
     --enable-eap-sim
+    --enable-eap-sim-file
     --enable-eap-simaka-pseudonym
     --enable-eap-simaka-reauth
-    --enable-eap-sim-file
+    --enable-eap-simaka-sql
     --enable-eap-tls
     --enable-eap-ttls
+    --enable-error-notify
     --enable-ext-auth
     --enable-farp
     --enable-forecast
+    --enable-gcm
     --enable-ha
     --enable-integrity-test
+    --enable-ipseckey
     --enable-ldap
+    --enable-lookip
+    --enable-mediation
     --enable-mgf1
     --enable-ml
     --enable-mysql
     --enable-nm
     --enable-openssl
+    --enable-p-cscf
     --enable-pkcs11
+    --enable-pkcs12
     --enable-python-wheels
     --enable-radattr
     --enable-ruby-gems
@@ -98,11 +135,14 @@ build() {
     --enable-sha3
     --enable-sql
     --enable-sqlite
-    --enable-stroke
     --enable-swanctl
     --enable-systemd
+    --enable-test-vectors
+    --enable-tpm
+    --enable-unbound
     --enable-unity
     --enable-vici
+    --enable-whitelist
     --enable-xauth-eap
     --enable-xauth-noauth
     --enable-xauth-pam
@@ -122,8 +162,17 @@ package() {
   cd ${pkgname}-${pkgver}
   make DESTDIR="${pkgdir}" install
 
+  local _plugin
+  for _plugin in "${_optional_plugins[@]}"; do
+    sed -i 's/load = yes/load = no/' "$pkgdir/etc/strongswan.d/charon/$_plugin.conf"
+    grep -q 'load = no' "$pkgdir/etc/strongswan.d/charon/$_plugin.conf"
+  done
+
   python -m installer --destdir="$pkgdir" src/libcharon/plugins/vici/python/dist/*.whl
 
   # remove unrepreducible files
   rm -r "${pkgdir}"/${_gemdir}/cache/
+
+  # All of the configuration, that of charon-cmd and charon-nm as well
+  mapfile -t backup < <(cd "$pkgdir" && find etc -type f | sort)
 }
