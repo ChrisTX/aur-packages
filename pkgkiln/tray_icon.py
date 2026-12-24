@@ -65,6 +65,8 @@ SETTLED = 5
 LISTED = 40
 # What upgrades the system: sync's builds first, then the reinstalls with the upgrade, in one transaction
 UPGRADE = "pkgkiln up"
+# What upgrades the outdated packages of the checkout: it checks them itself, and commits nothing
+UPGRADE_PACKAGES = "./pkgkiln-dev upgrade"
 # Said once an upgrade has replaced the running kernel
 RESTART = "Restart the computer for the new kernel"
 # Terminals to look for, and what comes before the command they run
@@ -834,7 +836,7 @@ class Tray(Gio.Application):  # type: ignore[misc]
             outdated = [
                 MenuItem(summary),
                 *outdated,
-                self.upgrade_packages_item(updates),
+                MenuItem("Upgrade the PKGBUILDs", children=self.command_items(UPGRADE_PACKAGES, self.state)),
             ]
         repository = self.repository_items()
         items: list[MenuItem] = []
@@ -948,12 +950,6 @@ class Tray(Gio.Application):  # type: ignore[misc]
                 MenuItem("Dismiss", lambda: self.dismiss(note)),
             ],
         )
-
-    def upgrade_packages_item(self, updates: list[dict[str, Any]]) -> MenuItem:
-        """Upgrading the checkout's outdated packages, which changes their files and commits nothing."""
-        packages = list(dict.fromkeys(update["package"] for update in updates))
-        command = f"./pkgkiln-dev upgrade {shlex.join(packages)}"
-        return MenuItem("Upgrade the PKGBUILDs", children=self.command_items(command, self.state))
 
     def command_items(self, command: str, source: dict[str, Any], confirm: bool = False) -> list[MenuItem]:
         """What the menu offers for a command: running it in a terminal, and copying it."""

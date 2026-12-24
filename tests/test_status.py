@@ -177,12 +177,11 @@ def test_commands_run_in_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(tray_icon, "copy_to_clipboard", lambda text: copied.append(text))
     icon = tray_icon.Tray()
     monkeypatch.setattr(icon, "say", lambda title, body: said.append(title))
-    update = {"package": "tool", "pkgbase": "tool", "current": "1", "new": "2"}
-    icon.state = {"checkout": "/a b", "updates": [update, update]}
-    run, copy = icon.upgrade_packages_item(icon.state["updates"]).children
+    icon.state = {"checkout": "/a b"}
+    run, copy = icon.command_items(tray_icon.UPGRADE_PACKAGES, icon.state)
     assert run.command and copy.command
     run.command()
-    assert "cd '/a b' && ./pkgkiln-dev upgrade tool;" in ran[0][-1] and not copied
+    assert "cd '/a b' && ./pkgkiln-dev upgrade;" in ran[0][-1] and not copied
     # What can publish to the AUR is shown and asked about first
     note = {"folder": "tool", "message": "push it", "command": "./pkgkiln-dev push tool"}
     push = icon.maintainers_item(note).children[0].command
@@ -190,13 +189,11 @@ def test_commands_run_in_a_terminal(monkeypatch: pytest.MonkeyPatch) -> None:
     push()
     assert "read -r _ && ./pkgkiln-dev push tool;" in ran[1][-1]
     copy.command()
-    assert copied.pop() == "cd '/a b' && ./pkgkiln-dev upgrade tool"
+    assert copied.pop() == "cd '/a b' && ./pkgkiln-dev upgrade"
     # Without a terminal, the command is copied
     monkeypatch.setattr(tray_icon, "terminal", lambda: None)
     run.command()
-    assert (copied, said) == (["cd '/a b' && ./pkgkiln-dev upgrade tool"], ["No terminal found"]) and len(
-        ran
-    ) == 2
+    assert (copied, said) == (["cd '/a b' && ./pkgkiln-dev upgrade"], ["No terminal found"]) and len(ran) == 2
 
 
 def test_the_terminal_asks_first(tmp_path: Path) -> None:
