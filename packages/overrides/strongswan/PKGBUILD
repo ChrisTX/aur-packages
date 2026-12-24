@@ -13,7 +13,7 @@ pkgname=strongswan
 pkgver=6.2.0
 # Below Arch Linux's next release, which replaces it: the plugins of our merge request, the licence,
 # and no stroke interface
-pkgrel=1.1
+pkgrel=1.2
 pkgdesc='Open source IPsec implementation'
 url='https://www.strongswan.org'
 # LICENSE: "either version 2 of the License, or (at your option) any later version".
@@ -42,7 +42,8 @@ sha512sums=('9715b011404ce1c66b1404a4a971748de78d291d0ae1e60ef06347d8d447612b641
             'SKIP')
 
 # Plugins Arch Linux's package doesn't have, installed but not loaded unless enabled in
-# /etc/strongswan.d/charon/<plugin>.conf. Not wolfSSL's: Arch Linux's wolfssl has no key generation
+# /etc/strongswan.d/charon/<plugin>.conf. Each is a file of its own: not --enable-mediation, which
+# changes the daemon itself. Not wolfSSL's: Arch Linux's wolfssl has no key generation
 # (WOLFSSL_KEY_GEN), which the plugin needs
 # upstream: pending https://gitlab.archlinux.org/archlinux/packaging/packages/strongswan/-/merge_requests/7
 _optional_plugins=(
@@ -119,7 +120,6 @@ build() {
     --enable-ipseckey
     --enable-ldap
     --enable-lookip
-    --enable-mediation
     --enable-mgf1
     --enable-ml
     --enable-mysql
