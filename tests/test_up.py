@@ -27,11 +27,12 @@ BEHIND = {
 
 
 def test_causes() -> None:
-    assert str(OPENSSL) == "openssl 3.6.1 → 3.6.2" and not OPENSSL.rebuild()
+    assert not OPENSSL.rebuild()
     rebuilt = Cause("nettle", "1:3-1", "1:3-2")
-    assert str(rebuilt) == "nettle 1:3-1 → 1:3-2" and rebuilt.rebuild()
-    assert str(Cause("own", "1-1", "1-1")) == "own 1-1 reinstalled"
-    assert str(Cause("libgone.so.1")) == "libgone.so.1" and str(Cause("new", "", "1-1")) == "new 1-1"
+    assert rebuilt.versions() == ("1:3-1", "1:3-2") and rebuilt.rebuild()
+    assert OPENSSL.versions() == ("3.6.1", "3.6.2")
+    assert Cause("own", "1-1", "1-1").versions() == ("1-1", "reinstalled")
+    assert Cause("libgone.so.1").versions() == ("", "") and Cause("new", "", "1-1").versions() == ("", "1-1")
     log = causes.changes(
         [
             "[2026-12-01T10:00:00+0100] [ALPM] upgraded openssl (3.6.0-1 -> 3.6.1-1)\n",
@@ -181,15 +182,32 @@ def test_only_chosen_services_restart(
         capsys.readouterr().out
         == """\
 Until you restart the computer, these keep their old files:
-  auditd      systemd-libs 262.3 → 263
-  gdm         openssl 3.6.1 → 3.6.2
-  getty@tty1  openssl 3.6.1 → 3.6.2
+┌────────────┬──────────────┬───────┬───────┐
+│ Service    │ Package      │ Old   │ New   │
+├────────────┼──────────────┼───────┼───────┤
+│ auditd     │ systemd-libs │ 262.3 │ 263   │
+├────────────┼──────────────┼───────┼───────┤
+│ gdm        │ openssl      │ 3.6.1 │ 3.6.2 │
+├────────────┼──────────────┼───────┼───────┤
+│ getty@tty1 │ openssl      │ 3.6.1 │ 3.6.2 │
+└────────────┴──────────────┴───────┴───────┘
 
 2 services still run on files from before a new version:
-  1  cups      openssl 3.6.1 → 3.6.2
-  2  keycloak  keycloak 26.8.3 → 26.8.4
+┌───┬──────────┬──────────┬────────┬────────┐
+│ # │ Service  │ Package  │ Old    │ New    │
+├───┼──────────┼──────────┼────────┼────────┤
+│ 1 │ cups     │ openssl  │ 3.6.1  │ 3.6.2  │
+├───┼──────────┼──────────┼────────┼────────┤
+│ 2 │ keycloak │ keycloak │ 26.8.3 │ 26.8.4 │
+└───┴──────────┴──────────┴────────┴────────┘
+
 1 service still runs on files from before a new package release of the same version:
-  3  chronyd  nettle 3.10.2-1 → 3.10.2-2
+┌───┬─────────┬─────────┬──────────┬──────────┐
+│ # │ Service │ Package │ Old      │ New      │
+├───┼─────────┼─────────┼──────────┼──────────┤
+│ 3 │ chronyd │ nettle  │ 3.10.2-1 │ 3.10.2-2 │
+└───┴─────────┴─────────┴──────────┴──────────┘
+
 """
     )
     assert restarted("9", "2") == ["keycloak.service"]
@@ -235,8 +253,14 @@ def test_failed_services_are_offered(
         capsys.readouterr().out
         == """\
 2 services failed, with the upgrades since then:
-  1  other
-  2  thelounge  thelounge 4.5.2-1 → 4.5.2-1.1
+┌───┬───────────┬───────────┬─────────┬───────────┐
+│ # │ Service   │ Package   │ Old     │ New       │
+├───┼───────────┼───────────┼─────────┼───────────┤
+│ 1 │ other     │           │         │           │
+├───┼───────────┼───────────┼─────────┼───────────┤
+│ 2 │ thelounge │ thelounge │ 4.5.2-1 │ 4.5.2-1.1 │
+└───┴───────────┴───────────┴─────────┴───────────┘
+
 """
     )
     assert restarts == ["thelounge.service"]
@@ -244,8 +268,12 @@ def test_failed_services_are_offered(
 
 def test_failed_jobs_are_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
     shown = "".join(
-        f"Type={kind}\nId={name}.service\nFragmentPath=/u/{name}.service\nStateChangeTimestamp=@5\n\n"
-        for name, kind in (("web", "simple"), ("backup", "oneshot"))
+        f"Type={kind}\nRemainAfterExit={remains}\nId={name}.service\nFragmentPath=/u/{name}.service\nStateChangeTimestamp=@5\n\n"
+        for name, kind, remains in (
+            ("web", "simple", "no"),
+            ("backup", "oneshot", "no"),
+            ("apparmor", "oneshot", "yes"),
+        )
     )
 
     def run(command: list[str], **_: object) -> subprocess.CompletedProcess[str]:
@@ -253,17 +281,23 @@ def test_failed_jobs_are_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
         return subprocess.CompletedProcess(command, 0, shown if "show" in command else listed)
 
     monkeypatch.setattr(subprocess, "run", run)
-    assert restart.failed_services() == [restart.Service("web.service", "/u/web.service", 5)]
+    assert restart.failed_services() == [
+        restart.Service(f"{name}.service", f"/u/{name}.service", 5) for name in ("web", "apparmor")
+    ]
 
 
-def test_long_lists_wrap(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_narrow_terminal_wraps_the_table(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("COLUMNS", "60")
-    many = [Cause(f"library{n}", "1.0-1", "1.1-1") for n in range(4)]
-    restart.listed(["a.service"], {"a.service": many}, 1)
+    many = [Cause("a-package-with-a-rather-long-name", "1.0-1", "1.1-1"), Cause("short", "1-1", "1-2")]
+    restart.listed(["a-service.service"], {"a-service.service": many}, 1)
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].startswith("  1  a  library0 1.0 → 1.1, ") and len(lines) == 2
-    assert lines[1].startswith("        library") and lines[1].endswith("library3 1.0 → 1.1")
-    assert all(len(line) <= 60 for line in lines)
+    # One service: a line for each package, the long name over two, and none between them
+    assert len(lines) == 7 and {len(line) for line in lines} == {60}
+    assert lines[3].startswith("│ 1 │ a-service │ a-package-with-a-") and lines[5].startswith(
+        "│   │           │ short "
+    )
 
 
 def test_restart_says_which_are_through(

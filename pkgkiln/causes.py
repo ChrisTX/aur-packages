@@ -33,17 +33,14 @@ class Cause:
         """Whether it's still the same upstream version, packaged again: all the versions tell, as Arch adds patches with a new pkgrel, too."""
         return bool(self.old) and self.old.rpartition("-")[0] == self.new.rpartition("-")[0]
 
-    def __str__(self) -> str:
-        if not self.new:
-            return self.package
-        if not self.old:
-            return f"{self.package} {self.new}"
-        if self.old == self.new:
-            return f"{self.package} {self.new} reinstalled"
-        if self.rebuild():
-            return f"{self.package} {self.old} → {self.new}"
+    def versions(self) -> tuple[str, str]:
+        """What to show as the old and the new version: without the pkgrel, unless only that changed."""
+        if self.old and self.old == self.new:
+            return self.old, "reinstalled"
+        if not self.old or self.rebuild():
+            return self.old, self.new
         old, new = (version.rpartition("-")[0] for version in (self.old, self.new))
-        return f"{self.package} {old} → {new}"
+        return old, new
 
 
 def service_of(cgroup: str) -> str | None:

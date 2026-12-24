@@ -2,7 +2,10 @@
 understand the text, and left out where it goes elsewhere or NO_COLOR is set."""
 
 import os
+import shutil
 import sys
+import textwrap
+from collections.abc import Sequence
 from typing import TextIO
 
 BOLD = "1"
@@ -29,3 +32,36 @@ def question(subject: str, choices: dict[str, str], note: str = "") -> str:
     asked = paint(subject, BOLD) + (f" {paint(f'({note})', WARNING)}" if note else "")
     keys = paint(" · ", DIM).join(f"{paint(key, KEY)} {what}" for key, what in choices.items())
     return f"{asked}: {keys} ? "
+
+
+def table(header: Sequence[str], groups: Sequence[Sequence[Sequence[str]]], codes: Sequence[str] = ()) -> str:
+    """A table with grid lines: groups of rows with a line between them, their columns in the styles
+    of codes. Where it's wider than the terminal, the widest column is wrapped."""
+    rows = [header, *(row for group in groups for row in group)]
+    widths = [max(map(len, column)) for column in zip(*rows, strict=True)]
+    room = shutil.get_terminal_size().columns - 3 * len(widths) - 1
+    if (over := sum(widths) - room) > 0:
+        widest = widths.index(max(widths))
+        widths[widest] = max(widths[widest] - over, 12)
+
+    def border(left: str, middle: str, right: str) -> str:
+        return paint(left + middle.join("─" * (width + 2) for width in widths) + right, DIM)
+
+    def lines(row: Sequence[str], styles: Sequence[str]) -> list[str]:
+        cells = [textwrap.wrap(cell, width) or [""] for cell, width in zip(row, widths, strict=True)]
+        found = []
+        for number in range(max(map(len, cells))):
+            texts = [cell[number] if number < len(cell) else "" for cell in cells]
+            padded = [f"{text:<{width}}" for text, width in zip(texts, widths, strict=True)]
+            styled = [paint(text, code) if code else text for text, code in zip(padded, styles, strict=True)]
+            wall = paint("│", DIM)
+            found.append(f"{wall} {f' {wall} '.join(styled)} {wall}")
+        return found
+
+    plain = [*codes, *[""] * (len(widths) - len(codes))]
+    found = [border("┌", "┬", "┐"), *lines(header, [BOLD] * len(widths))]
+    for group in groups:
+        found.append(border("├", "┼", "┤"))
+        for row in group:
+            found += lines(row, plain)
+    return "\n".join([*found, border("└", "┴", "┘")])

@@ -224,7 +224,7 @@ def run_add(checkout: Checkout, name: str, dry_run: bool) -> int:
         f"- {folder}/PKGBUILD: pkgrel {rel}.1, below Arch's next release; fill in its comment\n"
         f"- {folder}/.gitignore and its REUSE annotation\n"
         "- README.md: the row in the table of overrides; fill in what it changes and until when\n"
-        "Then add your changes (patches with a comment linking their upstream issue or PR, and their REUSE\n"
+        "Then add your changes (patches with an # upstream: directive in the comment, and their REUSE\n"
         "annotations), update the checksums and .SRCINFO, and commit them as "
         f"upgpkg: {base} {version.rsplit('-', 1)[0]}-{rel}.1"
     )

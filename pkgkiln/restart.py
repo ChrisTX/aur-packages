@@ -9,7 +9,6 @@ import re
 import shutil
 import subprocess
 import sys
-import textwrap
 import time
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
@@ -63,7 +62,7 @@ def services_in(state: str, since: str) -> list[Service]:
     names = [line.split()[0] for line in listed.splitlines() if line.strip()]
     if not names:
         return []
-    properties = f"--property=Id,FragmentPath,{since},RefuseManualStop,Type"
+    properties = f"--property=Id,FragmentPath,{since},RefuseManualStop,Type,RemainAfterExit"
     shown = subprocess.run(
         ["systemctl", "show", "--timestamp=unix", properties, "--", *names],
         capture_output=True,
@@ -74,8 +73,9 @@ def services_in(state: str, since: str) -> list[Service]:
     for block in shown.split("\n\n"):
         found = dict(line.split("=", 1) for line in block.splitlines() if "=" in line)
         started = found.get(since, "").removeprefix("@")
-        if state == "failed" and found.get("Type") == "oneshot":
-            # A job, such as a backup: for its timer or its caller to run again
+        if state == "failed" and found.get("Type") == "oneshot" and found.get("RemainAfterExit") != "yes":
+            # A job, such as a backup: for its timer or its caller to run again. One that remains, like
+            # apparmor.service, is a state of the system that's missing
             continue
         if found.get("Id") and started.isdecimal():
             fixed = found.get("RefuseManualStop") == "yes"
@@ -283,23 +283,20 @@ def counted(number: int) -> str:
 
 
 def listed(services: Sequence[str], behind: Mapping[str, Sequence[Cause]], first: int | None = None) -> None:
-    """The services with the upgrades behind them, numbered from first, if it's given."""
-    names = [service.removesuffix(".service") for service in services]
-    width = max(map(len, names))
-    digits = len(str(first + len(services) - 1)) if first else 0
-    indent = (4 + digits if first else 2) + width + 2
-    room = shutil.get_terminal_size().columns
-    for number, (service, name) in enumerate(zip(services, names, strict=True), first or 0):
-        start = f"  {style.paint(f'{number:>{digits}}', style.KEY)}" if first else ""
-        # All of them, over several lines if need be: the one left out could be the one that matters
-        lines = textwrap.wrap(
-            ", ".join(str(cause).replace(" ", "\0") for cause in behind[service]),
-            max(room - indent, 40),
-            break_long_words=False,
-            break_on_hyphens=False,
+    """The services with the upgrades behind them, a row for each, numbered from first, if it's given."""
+    groups = []
+    for number, service in enumerate(services, first or 0):
+        rows = [[cause.package, *cause.versions()] for cause in behind[service]] or [["", "", ""]]
+        names = [service.removesuffix(".service"), *[""] * (len(rows) - 1)]
+        numbers = [str(number), *[""] * (len(rows) - 1)]
+        groups.append(
+            [
+                [*([shown] if first else []), name, *row]
+                for shown, name, row in zip(numbers, names, rows, strict=True)
+            ]
         )
-        text = f"\n{' ' * indent}".join(lines).replace("\0", " ")
-        print(f"{start}  {name:<{width}}  {text}".rstrip())
+    header = [*(["#"] if first else []), "Service", "Package", "Old", "New"]
+    print(style.table(header, groups, [style.KEY] if first else []))
 
 
 def run_services(interactive: bool) -> int:
@@ -325,19 +322,21 @@ def run_services(interactive: bool) -> int:
     if session:
         print("Until you restart the computer, these keep their old files:")
         listed(session, behind)
-        print()
     if not services:
-        print("No other service needs a restart" if session else "No service needs a restart")
+        print("\nNo other service needs a restart" if session else "No service needs a restart")
         return status
-    if failed:
-        print(f"{plural(len(failed), 'service')} failed, with the upgrades since then:")
-        listed(failed, behind, 1)
-    if upgraded:
-        print(f"{counted(len(upgraded))} on files from before a new version:")
-        listed(upgraded, behind, len(failed) + 1)
-    if rebuilt:
-        print(f"{counted(len(rebuilt))} on files from before a new package release of the same version:")
-        listed(rebuilt, behind, len(failed) + len(upgraded) + 1)
+    sections = (
+        (failed, f"{plural(len(failed), 'service')} failed, with the upgrades since then:"),
+        (upgraded, f"{counted(len(upgraded))} on files from before a new version:"),
+        (rebuilt, f"{counted(len(rebuilt))} on files from before a new package release of the same version:"),
+    )
+    number, before = 1, bool(session)
+    for names, title in sections:
+        if names:
+            print(f"\n{title}" if before else title)
+            listed(names, behind, number)
+            number, before = number + len(names), True
+    print()
     picked = ask(services, behind) if interactive else []
     if not picked:
         return status
@@ -351,5 +350,5 @@ def run_check(interactive: bool) -> int:
     """What is left to do after an upgrade."""
     if kernel := replaced_kernel():
         warning = "Restart the computer when it suits you"
-        print(f"{style.paint(warning, style.WARNING)}: the running kernel, {kernel}, has been replaced")
+        print(f"{style.paint(warning, style.WARNING)}: the running kernel, {kernel}, has been replaced\n")
     return run_services(interactive)
