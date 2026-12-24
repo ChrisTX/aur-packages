@@ -7,7 +7,8 @@
 
 pkgname=valkey
 pkgver=9.2.2
-pkgrel=1
+# Below Arch Linux's next release, which replaces it: backports the fix for a hang after suspend
+pkgrel=1.1
 pkgdesc='An in-memory database that persists on disk'
 arch=('x86_64')
 url='https://valkey.io/'
@@ -64,6 +65,11 @@ prepare() {
   sed -n '22,31p' $pkgname/COPYING > BSD-2-Clause.txt
 
   cd $pkgname
+  # After suspend, the processor's clock starts from zero again, and Valkey's timers wait until it has
+  # caught up: no snapshots or expiry until then, and a stop runs into systemd's timeout
+  # upstream: backport valkey-io/valkey#5203
+  git cherry-pick -n c436cab4af62d73be3b8ff4ddf8e13ca08a65788
+
   # disable defrag test since defrag is currently disabled as long as the bundled jmalloc is not used
   sed -i '/defragtest.so/d' tests/modules/Makefile
   rm tests/unit/memefficiency.tcl

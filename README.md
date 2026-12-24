@@ -215,6 +215,7 @@ Packages built here for our own use, with `pkgkiln build`, and never published t
 | [fwupd](packages/overrides/fwupd) | Swap files on an encrypted btrfs detected as encrypted, which fwupdmgr security reports as unencrypted | [fwupd#11415](https://github.com/fwupd/fwupd/pull/11415) is released, and Arch Linux has that release |
 | [ghidra](packages/overrides/ghidra) | 12.2, and fixes of the no-return analysis that truncates functions in 32-bit GCC binaries | [ghidra#9770](https://github.com/NationalSecurityAgency/ghidra/pull/9770) and [ghidra#10173](https://github.com/NationalSecurityAgency/ghidra/issues/10173) are released, and Arch Linux has 12.2 |
 | [torbrowser-launcher](packages/overrides/torbrowser-launcher) | AppArmor profiles that let Tor Browser 16 run without denials: upstream's changes after 0.3.9, and its command line, thread names and memory pressure on top | A release of torbrowser-launcher has upstream's changes, and ours are upstream as well |
+| [valkey](packages/overrides/valkey) | Keeps working after suspend, instead of hanging when it's stopped | [valkey#5203](https://github.com/valkey-io/valkey/pull/5203) in a release |
 
 ## Repository layout
 
