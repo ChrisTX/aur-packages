@@ -23,11 +23,13 @@ UPGRADE = re.compile(r"\[([^]]+)\] \[ALPM\] (upgraded|downgraded|reinstalled|ins
 @dataclass(frozen=True)
 class Cause:
     """A package that changed under a service, from the version it started with to the present one;
-    without versions, a file that no package has any more."""
+    without versions, a file that no package has any more. One that's unchanged is the package of a
+    failed service, with its installed version."""
 
     package: str
     old: str = ""
     new: str = ""
+    unchanged: bool = False
 
     def rebuild(self) -> bool:
         """Whether it's still the same upstream version, packaged again: all the versions tell, as Arch adds patches with a new pkgrel, too."""
@@ -35,6 +37,8 @@ class Cause:
 
     def versions(self) -> tuple[str, str]:
         """What to show as the old and the new version: without the pkgrel, unless only that changed."""
+        if self.unchanged:
+            return self.old, "unchanged"
         if self.old and self.old == self.new:
             return self.old, "reinstalled"
         if not self.old or self.rebuild():

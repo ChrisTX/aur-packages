@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from pkgkiln import causes, reinstall, restart, up
+from pkgkiln import causes, reinstall, restart, style, up
 
 Cause = causes.Cause
 OPENSSL = Cause("openssl", "3.6.1-1", "3.6.2-1")
@@ -241,29 +241,47 @@ def test_a_library_its_package_dropped() -> None:
 def test_failed_services_are_offered(
     restarts: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    failed = [
-        restart.Service(f"{name}.service", "", 0) for name in ("thelounge", "other", "pkgkiln-prepare@o")
-    ]
+    names = ("thelounge", "own", "apparmor", "pkgkiln-prepare@o")
+    failed = [restart.Service(f"{name}.service", f"/{name}", 0) for name in names]
     fixed = {"thelounge.service": [Cause("thelounge", "4.5.2-1", "4.5.2-1.1")]}
     monkeypatch.setattr(restart, "failed_services", lambda: failed)
     monkeypatch.setattr(restart, "outdated", lambda services, replaced: fixed if services == failed else {})
+    monkeypatch.setattr(
+        restart, "installed_since", lambda units, database: {"/apparmor": ("apparmor", "5-2", 0)}
+    )
     monkeypatch.setattr("builtins.input", lambda prompt: "thelounge")
     assert restart.run_services(interactive=True) == 0
     assert (
         capsys.readouterr().out
         == """\
-2 services failed, with the upgrades since then:
-┌───┬───────────┬───────────┬─────────┬───────────┐
-│ # │ Service   │ Package   │ Old     │ New       │
-├───┼───────────┼───────────┼─────────┼───────────┤
-│ 1 │ other     │           │         │           │
-├───┼───────────┼───────────┼─────────┼───────────┤
-│ 2 │ thelounge │ thelounge │ 4.5.2-1 │ 4.5.2-1.1 │
-└───┴───────────┴───────────┴─────────┴───────────┘
+3 services failed, with what became of the packages since:
+┌───┬───────────┬──────────────┬─────────┬───────────┐
+│ # │ Service   │ Package      │ Old     │ New       │
+├───┼───────────┼──────────────┼─────────┼───────────┤
+│ 1 │ apparmor  │ apparmor     │ 5-2     │ unchanged │
+├───┼───────────┼──────────────┼─────────┼───────────┤
+│ 2 │ own       │ no package's │         │           │
+├───┼───────────┼──────────────┼─────────┼───────────┤
+│ 3 │ thelounge │ thelounge    │ 4.5.2-1 │ 4.5.2-1.1 │
+└───┴───────────┴──────────────┴─────────┴───────────┘
 
 """
     )
     assert restarts == ["thelounge.service"]
+
+
+def test_new_versions_stand_out(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(
+        style, "paint", lambda text, code, stream=None: f"<{text}>" if code == style.GOOD else text
+    )
+    behind = [
+        Cause("wpa", "2:2.12-1", "2:2.12.2-1"),
+        Cause("libb2", "0.98-3", "0.98-4"),
+        Cause("zlib", "1-1", "1-1"),
+    ]
+    restart.listed(["a.service"], {"a.service": behind})
+    shown = capsys.readouterr().out
+    assert "<2:2.12.2   >" in shown and shown.count("<") == 1
 
 
 def test_failed_jobs_are_left_out(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -6,7 +6,7 @@ import shutil
 import sys
 import textwrap
 from collections.abc import Sequence
-from typing import TextIO
+from typing import Self, TextIO
 
 BOLD = "1"
 DIM = "2"
@@ -34,6 +34,17 @@ def question(subject: str, choices: dict[str, str], note: str = "") -> str:
     return f"{asked}: {keys} ? "
 
 
+class Styled(str):
+    """A cell of a table in a style of its own, rather than its column's."""
+
+    code: str
+
+    def __new__(cls, text: str, code: str) -> Self:
+        styled = super().__new__(cls, text)
+        styled.code = code
+        return styled
+
+
 def table(header: Sequence[str], groups: Sequence[Sequence[Sequence[str]]], codes: Sequence[str] = ()) -> str:
     """A table with grid lines: groups of rows with a line between them, their columns in the styles
     of codes. Where it's wider than the terminal, the widest column is wrapped."""
@@ -47,7 +58,10 @@ def table(header: Sequence[str], groups: Sequence[Sequence[Sequence[str]]], code
     def border(left: str, middle: str, right: str) -> str:
         return paint(left + middle.join("─" * (width + 2) for width in widths) + right, DIM)
 
-    def lines(row: Sequence[str], styles: Sequence[str]) -> list[str]:
+    def lines(row: Sequence[str], columns: Sequence[str]) -> list[str]:
+        styles = [
+            cell.code if isinstance(cell, Styled) else code for cell, code in zip(row, columns, strict=True)
+        ]
         cells = [textwrap.wrap(cell, width) or [""] for cell, width in zip(row, widths, strict=True)]
         found = []
         for number in range(max(map(len, cells))):

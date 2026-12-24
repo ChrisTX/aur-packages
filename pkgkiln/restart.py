@@ -93,16 +93,16 @@ def failed_services() -> list[Service]:
     return services_in("failed", "StateChangeTimestamp")
 
 
-def installed_since(units: Collection[str], database: Path) -> dict[str, tuple[str, int]]:
-    """The package of each unit file and when it was installed or last upgraded, from pacman's local
+def installed_since(units: Collection[str], database: Path) -> dict[str, tuple[str, str, int]]:
+    """The package of each unit file, its version and when it was installed or last upgraded, from pacman's local
     database; a unit no package has is left out."""
     wanted = {unit.lstrip("/"): unit for unit in units if unit}
     since = {}
     for files in database.glob("local/*/files"):
         owned = wanted.keys() & set(files.read_text().splitlines())
         if owned and (date := re.search(r"%INSTALLDATE%\n(\d+)", (files.parent / "desc").read_text())):
-            package = files.parent.name.rsplit("-", 2)[0]
-            since.update({wanted[path]: (package, int(date[1])) for path in owned})
+            package, *version = files.parent.name.rsplit("-", 2)
+            since.update({wanted[path]: (package, "-".join(version), int(date[1])) for path in owned})
     return since
 
 
@@ -126,7 +126,7 @@ def outdated(services: Sequence[Service], replaced: Mapping[str, Collection[str]
     for name in {*known, *replaced}:
         service = known.get(name)
         started = service.started if service else None
-        own, upgraded = packages.get(service.unit if service else "", ("", 0))
+        own, _, upgraded = packages.get(service.unit if service else "", ("", "", 0))
         behind = {causes.cause(own, started, log)} if started is not None and started < upgraded else set()
         paths = replaced.get(name, ())
         behind |= {causes.cause(owners[path], started, log) for path in paths if path in owners}
@@ -138,6 +138,21 @@ def outdated(services: Sequence[Service], replaced: Mapping[str, Collection[str]
         if behind:
             found[name] = causes.order(behind, own)
     return found
+
+
+def since_failure(services: Sequence[Service]) -> dict[str, list[Cause]]:
+    """What became of the packages of failed services since: their upgrades, or that there were none.
+    Nothing for a service whose unit file no package has."""
+    changed = outdated(services, {})
+    packages = installed_since({service.unit for service in services}, pacman_path("DBPath"))
+    unchanged = {
+        service.name: [Cause(package, version, version, unchanged=True)]
+        for service in services
+        if service.name not in changed
+        for package, version, _ in [packages.get(service.unit, ("", "", 0))]
+        if package
+    }
+    return {service.name: [] for service in services} | unchanged | changed
 
 
 def ends_session(service: str, display_manager: str) -> bool:
@@ -189,7 +204,12 @@ def chosen(
 def ask(services: Sequence[str], behind: Mapping[str, Sequence[Cause]]) -> list[str]:
     """Which of the services to restart: none, unless the person says so."""
     # As an example of a package to answer with, the one behind most of them
-    packages = Counter(cause.package for service in services for cause in behind[service] if cause.new)
+    packages = Counter(
+        cause.package
+        for service in services
+        for cause in behind[service]
+        if cause.new and not cause.unchanged
+    )
     example = {packages.most_common(1)[0][0]: "those behind it"} if packages else {}
     prompt = style.question(
         "Restart",
@@ -283,16 +303,26 @@ def counted(number: int) -> str:
 
 
 def listed(services: Sequence[str], behind: Mapping[str, Sequence[Cause]], first: int | None = None) -> None:
-    """The services with the upgrades behind them, a row for each, numbered from first, if it's given."""
+    """The services with the upgrades behind them, a row for each, numbered from first, if it's given.
+    A new version stands out from a new package release of the same one."""
+
+    def row(cause: Cause) -> list[str]:
+        old, new = cause.versions()
+        return [
+            cause.package,
+            old,
+            style.Styled(new, style.GOOD) if cause.old and not cause.rebuild() else new,
+        ]
+
     groups = []
     for number, service in enumerate(services, first or 0):
-        rows = [[cause.package, *cause.versions()] for cause in behind[service]] or [["", "", ""]]
+        rows = [row(cause) for cause in behind[service]] or [["no package's", "", ""]]
         names = [service.removesuffix(".service"), *[""] * (len(rows) - 1)]
         numbers = [str(number), *[""] * (len(rows) - 1)]
         groups.append(
             [
-                [*([shown] if first else []), name, *row]
-                for shown, name, row in zip(numbers, names, rows, strict=True)
+                [*([shown] if first else []), name, *cells]
+                for shown, name, cells in zip(numbers, names, rows, strict=True)
             ]
         )
     header = [*(["#"] if first else []), "Service", "Package", "Old", "New"]
@@ -316,8 +346,7 @@ def run_services(interactive: bool) -> int:
     upgraded = [service for service in found if service not in session and service not in rebuilt]
     failing = failed_services()
     failed = sorted((s.name for s in failing if not s.name.startswith(OWN)), key=str.lower)
-    # The upgrades of their packages since they failed
-    behind |= {service: [] for service in failed} | outdated(failing, {})
+    behind |= since_failure(failing)
     services = [*failed, *upgraded, *rebuilt]
     if session:
         print("Until you restart the computer, these keep their old files:")
@@ -326,7 +355,7 @@ def run_services(interactive: bool) -> int:
         print("\nNo other service needs a restart" if session else "No service needs a restart")
         return status
     sections = (
-        (failed, f"{plural(len(failed), 'service')} failed, with the upgrades since then:"),
+        (failed, f"{plural(len(failed), 'service')} failed, with what became of the packages since:"),
         (upgraded, f"{counted(len(upgraded))} on files from before a new version:"),
         (rebuilt, f"{counted(len(rebuilt))} on files from before a new package release of the same version:"),
     )
