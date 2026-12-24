@@ -4,7 +4,7 @@ pkgname=torbrowser-launcher
 pkgver=0.3.9
 # Below Arch Linux's next release, which replaces it: AppArmor profiles that let Tor Browser 16 run
 # without denials, from upstream's main and our own additions
-pkgrel=1.1
+pkgrel=1.2
 pkgdesc="Securely and easily download, verify, install, and launch Tor Browser in Linux"
 url="https://github.com/torproject/torbrowser-launcher"
 depends=(
@@ -28,10 +28,6 @@ makedepends=(
 optdepends=('apparmor: support for apparmor profiles')
 arch=('any')
 license=('MIT')
-backup=(
-  'etc/apparmor.d/local/torbrowser.Browser.firefox'
-  'etc/apparmor.d/local/torbrowser.Tor.tor'
-)
 source=("${pkgname}-${pkgver}.tar.gz::https://github.com/torproject/torbrowser-launcher/archive/v${pkgver}.tar.gz"
         27cb52b5cc5840a1a13d8d37910d99882f9f4738.patch
         pyproject.toml
@@ -55,10 +51,16 @@ prepare() {
   # AppArmor changes of upstream's main after 0.3.9: tor reading geoip and torrc-defaults, glycin's
   # loaders, cpu.max of any cgroup, the portals and --allow-remote over D-Bus
   # https://github.com/torproject/torbrowser-launcher/compare/v0.3.9...49876d899a
+  # upstream: backport torproject/torbrowser-launcher@49876d899a
   patch -Np1 -i ../apparmor-backport.patch
   # What Tor Browser 16 still needs on top (its command line, thread names, memory pressure), and
   # denials without logging for NVIDIA, CUDA and fontconfig; not proposed upstream yet
+  # upstream: none, not proposed yet
   patch -Np1 -i ../apparmor-firefox-denials.patch
+  # The site's own rules are optional, as in AppArmor's own profiles: without the file, the profile
+  # didn't load at all
+  # upstream: none, not proposed yet
+  sed -i -E 's|^( *)#include <local/|\1include if exists <local/|' apparmor/torbrowser.*
 
   [ ! -e pyproject.toml ] # remove our pyproject.toml if upstream already has one
   cp ../pyproject.toml .
@@ -85,6 +87,8 @@ package() {
   install -d "${pkgdir}/etc/apparmor.d"
   cp -a apparmor/* "${pkgdir}/etc/apparmor.d"
   rm "${pkgdir}/etc/apparmor.d/license.txt"
+  # Empty, and optional now
+  rm -r "${pkgdir}/etc/apparmor.d/local"
 
   install -Dm644 LICENSE -t "${pkgdir}/usr/share/licenses/${pkgname}"
   install -Dm644 apparmor/license.txt "${pkgdir}/usr/share/licenses/${pkgname}/license.apparmor.txt"
