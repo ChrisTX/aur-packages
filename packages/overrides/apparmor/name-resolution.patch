@@ -2,7 +2,8 @@ abstractions: name resolution through systemd, libvirt and GSSAPI
 
 nameservice-strict: allow systemd-resolved's varlink socket (nss-resolve), and move libvirt's
 NSS modules there, as they resolve hosts for everything that does; libvirt_guest reads *.macs too.
-nss-systemd: allow systemd-nsresourced's socket.
+nss-systemd: allow systemd-nsresourced's socket, and the sockets as disconnected paths, as services
+with a mount namespace of their own see them.
 kerberosclient: allow reading the GSSAPI mechanisms.
 
 diff --git a/profiles/apparmor.d/abstractions/kerberosclient b/profiles/apparmor.d/abstractions/kerberosclient
@@ -53,14 +54,19 @@ index 2595fdfe..589a700d 100644
  
  # vim:ft=apparmor
 diff --git a/profiles/apparmor.d/abstractions/nss-systemd b/profiles/apparmor.d/abstractions/nss-systemd
-index e3162911..b5cede92 100644
+index e3162911..9a294fc2 100644
 --- a/profiles/apparmor.d/abstractions/nss-systemd
 +++ b/profiles/apparmor.d/abstractions/nss-systemd
-@@ -30,4 +30,7 @@
+@@ -30,4 +30,12 @@
    @{PROC}/sys/kernel/random/boot_id r,
    @{PROC}/sys/net/ipv6/conf/all/disable_ipv6 r,
  
 +  # systemd-nsresourced, asked for the users of user namespaces
 +  @{run}/systemd/io.systemd.NamespaceResource rw,
++
++  # The same sockets as disconnected paths, for a service or container with a mount namespace of its
++  # own (in profiles with attach_disconnected)
++  /systemd/userdb/io.systemd.{Multiplexer,DynamicUser,Home,NameServiceSwitch,Machine} rw,
++  /systemd/io.systemd.NamespaceResource rw,
 +
    include if exists <abstractions/nss-systemd.d>

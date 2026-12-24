@@ -1,20 +1,18 @@
-avahi-daemon, dnsmasq, php-fpm: allow the sockets of systemd
+dnsmasq, php-fpm: allow the journal's socket, and Imagick
 
-In a service with a mount namespace of its own, the journal's and nss-systemd's sockets are
-disconnected paths. php-fpm: allow Imagick's configuration as well.
+In a service with a mount namespace of its own, the journal's socket is a disconnected path.
+php-fpm: allow Imagick's configuration as well.
 
 diff --git a/profiles/apparmor.d/php-fpm b/profiles/apparmor.d/php-fpm
-index d3ebd94a..d7a73f76 100644
+index d3ebd94a..df28bf62 100644
 --- a/profiles/apparmor.d/php-fpm
 +++ b/profiles/apparmor.d/php-fpm
-@@ -56,6 +56,15 @@ profile php-fpm /usr/{bin,sbin}/php-fpm* flags=(attach_disconnected) {
+@@ -56,6 +56,13 @@ profile php-fpm /usr/{bin,sbin}/php-fpm* flags=(attach_disconnected) {
    # store your configurations per pool in this dir
    include if exists <php-fpm.d>
  
 +  # disconnected paths
 +  /systemd/journal/dev-log w,
-+  /systemd/userdb/io.systemd.DynamicUser rw,
-+  /systemd/io.systemd.NamespaceResource rw,
 +
 +  # Imagick
 +  /etc/ImageMagick-*/{,**} r,
@@ -23,33 +21,16 @@ index d3ebd94a..d7a73f76 100644
    # Site-specific additions and overrides. See local/README for details.
    include if exists <local/php-fpm>
  }
-diff --git a/profiles/apparmor.d/usr.sbin.avahi-daemon b/profiles/apparmor.d/usr.sbin.avahi-daemon
-index 66b4e12c..617c380e 100644
---- a/profiles/apparmor.d/usr.sbin.avahi-daemon
-+++ b/profiles/apparmor.d/usr.sbin.avahi-daemon
-@@ -36,6 +36,10 @@ profile avahi-daemon /usr/{bin,sbin}/avahi-daemon flags=(attach_disconnected) {
-   /systemd/journal/dev-log w, # disconnected path
-   /systemd/notify w, # disconnected path
- 
-+  # disconnected paths, of nss-systemd
-+  /systemd/userdb/io.systemd.DynamicUser rw,
-+  /systemd/io.systemd.NamespaceResource rw,
-+
-   # Site-specific additions and overrides. See local/README for details.
-   include if exists <local/usr.sbin.avahi-daemon>
- }
 diff --git a/profiles/apparmor.d/usr.sbin.dnsmasq b/profiles/apparmor.d/usr.sbin.dnsmasq
-index dc7b3079..3fbe3ee5 100644
+index dc7b3079..8316b26a 100644
 --- a/profiles/apparmor.d/usr.sbin.dnsmasq
 +++ b/profiles/apparmor.d/usr.sbin.dnsmasq
-@@ -138,6 +138,11 @@ profile dnsmasq /usr/{bin,sbin}/dnsmasq flags=(attach_disconnected) {
+@@ -138,6 +138,9 @@ profile dnsmasq /usr/{bin,sbin}/dnsmasq flags=(attach_disconnected) {
      @{run}/leaseshelper.pid rwk,
    }
  
 +  # disconnected paths
 +  /systemd/journal/dev-log w,
-+  /systemd/userdb/io.systemd.DynamicUser rw,
-+  /systemd/io.systemd.NamespaceResource rw,
 +
    # Site-specific additions and overrides. See local/README for details.
    include if exists <local/usr.sbin.dnsmasq>
