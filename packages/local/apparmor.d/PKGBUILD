@@ -62,6 +62,14 @@ build() {
   grep -rlE ' px -> :glycin:bwrap,' .build/apparmor.d |
     xargs sed -i 's/ px -> :glycin:bwrap,/ Px -> :glycin:bwrap,/'
 
+  # Start D-Bus without its profile where that isn't loaded, rather than not at all: without D-Bus,
+  # there's no login
+  # upstream: none, not proposed yet
+  sed -i 's/^AppArmorProfile=\([^-]\)/AppArmorProfile=-\1/' .build/systemd/{system,user}/*.service
+  if grep -rn '^AppArmorProfile=[^-]' .build/systemd; then
+    return 1
+  fi
+
   install -Dm644 "$srcdir/torbrowser-launcher.conf" .build/share/apparmor/ignore.d/20-torbrowser-launcher.conf
 }
 
