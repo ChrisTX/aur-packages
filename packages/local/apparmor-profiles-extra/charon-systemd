@@ -1,0 +1,119 @@
+# strongSwan's IKE daemon, as strongswan.service starts it
+# Copyright (C) 2026 Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# SPDX-License-Identifier: GPL-2.0-only
+
+abi <abi/5.0>,
+
+include <tunables/global>
+
+profile charon-systemd /usr/{bin,sbin}/charon-systemd flags=(attach_disconnected, complain) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/openssl>
+  include <abstractions/ssl_certs>
+
+  # The owner and group of its socket, and the user it changes to
+  capability chown,
+  capability setgid,
+  capability setuid,
+  # Files of the administrator that aren't root's
+  capability dac_override,
+  # Security associations, policies, routes and virtual addresses
+  capability net_admin,
+  # IKE's ports, and the DHCP plugin's
+  capability net_bind_service,
+  # The dhcp, farp and forecast plugins
+  capability net_raw,
+  # The xauth-pam plugin
+  capability audit_write,
+
+  network inet  dgram,
+  network inet6 dgram,
+  network inet  raw,
+  network inet6 raw,
+  # Certificate revocation lists, OCSP, RADIUS
+  network inet  stream,
+  network inet6 stream,
+  # XFRM and the routes
+  network netlink dgram,
+  network netlink raw,
+  # The dhcp and farp plugins
+  network packet dgram,
+  network packet raw,
+
+  @{exec_path} mr,
+
+  /{,usr/}lib/{ipsec,strongswan}/{,**} mr,
+  # OpenSSL's legacy provider
+  /{,usr/}lib/{,@{multiarch}/}ossl-modules/*.so mr,
+
+  /etc/strongswan.conf r,
+  /etc/strongswan.d/{,**} r,
+
+  # swanctl sends it most of these; it reads those that "file" names itself
+  /etc/swanctl/{x509,x509ca,x509aa,x509ac,x509ocsp,x509crl,pubkey}/{,*} r,
+  # The revocation lists it keeps, with charon.cache_crls
+  /etc/swanctl/x509crl/* w,
+
+  @{run}/systemd/notify w,
+
+  @{run}/charon.{vici,pid,ctl} rw,
+  @{run}/charon.*.{vici,pid,ctl} rw,
+
+  # The file logger
+  owner /var/log/{charon,strongswan}*.log w,
+  owner /var/log/{charon,strongswan}/{,**} w,
+
+  # How long an acquired security association may take
+  @{PROC}/sys/net/core/xfrm_acq_expires rw,
+  owner @{PROC}/@{pid}/fd/ r,
+  owner @{PROC}/@{pid}/net/route r,
+
+  # Keys in a TPM, or on a smart card
+  /dev/tpmrm[0-9]* rw,
+  @{run}/pcscd/pcscd.comm rw,
+
+  # The updown plugin runs its script with a shell. Other scripts than strongSwan's own: see
+  # local/charon-systemd-updown
+  /{,usr/}bin/{sh,bash,dash} Cx -> updown,
+
+  profile updown flags=(attach_disconnected, complain) {
+    include <abstractions/base>
+    include <abstractions/consoles>
+    # The shell looks up its user
+    include <abstractions/nameservice>
+
+    capability net_admin,
+    capability net_raw,
+
+    network inet  raw,
+    network inet6 raw,
+    network inet  dgram,
+    network inet6 dgram,
+    network netlink raw,
+
+    signal (receive) peer=charon-systemd,
+
+    /{,usr/}bin/{sh,bash,dash} mrix,
+    /{,usr/}lib/{ipsec,strongswan}/_updown rix,
+
+    /{,usr/}{bin,sbin}/ip mrix,
+    /{,usr/}{bin,sbin}/ip{,6}tables{,-nft,-legacy} mrix,
+    /{,usr/}{bin,sbin}/xtables-{nft,legacy}-multi mrix,
+    /{,usr/}bin/logger mrix,
+
+    /etc/iproute2/{,**} r,
+    /usr/share/iproute2/{,**} r,
+    /{,usr/}lib/{,@{multiarch}/}xtables/{,*.so} mr,
+    /etc/protocols r,
+
+    # iptables-legacy's
+    @{run}/xtables.lock rwk,
+    owner @{PROC}/@{pid}/net/ip{,6}_tables_names r,
+
+    include if exists <local/charon-systemd-updown>
+  }
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/charon-systemd>
+}

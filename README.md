@@ -182,6 +182,7 @@ Packages built here for our own use, with `pkgkiln build`, and never published t
 
 | Package | Description | Why |
 | --- | --- | --- |
+| [apparmor-profiles-extra](packages/local/apparmor-profiles-extra) | AppArmor profiles for strongSwan and Unbound, which neither AppArmor nor apparmor.d has | Ours, for our servers: charon-systemd with its updown script, swanctl and unbound, in complain mode until they've proven themselves there; then a candidate for apparmor.d |
 | [apparmor.d](packages/local/apparmor.d) | Full set of AppArmor profiles | The [AUR package](https://aur.archlinux.org/packages/apparmor.d) at the same release, built to compile together with AppArmor's own profiles and torbrowser-launcher's, which its check makes sure of |
 | [arch-manwarn](packages/local/arch-manwarn) | Rust-based pacman hook that blocks updates if unread Arch News posts require manual intervention | A fix of the [AUR package](https://aur.archlinux.org/packages/arch-manwarn), whose 1.4.1 fails to build against OpenSSL 4: upstream's 1.4.2, which supports it |
 | [lfortran](packages/local/lfortran) | Modern interactive LLVM-based Fortran compiler | A fix of the [AUR package](https://aur.archlinux.org/packages/lfortran), which fails to link against Arch Linux's llvm since 23.1.7-2: built with clang, with runtime stack traces, tested with upstream's tests |

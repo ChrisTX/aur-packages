@@ -1,0 +1,38 @@
+# strongSwan's swanctl, which loads the connections and credentials into the daemon
+# Copyright (C) 2026 Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# SPDX-License-Identifier: GPL-2.0-only
+
+abi <abi/5.0>,
+
+include <tunables/global>
+
+profile swanctl /usr/{bin,sbin}/swanctl flags=(attach_disconnected, complain) {
+  include <abstractions/base>
+  include <abstractions/consoles>
+  include <abstractions/nameservice>
+  include <abstractions/openssl>
+  include <abstractions/ssl_certs>
+
+  # Files of the administrator that aren't root's
+  capability dac_override,
+
+  # The daemon's address, if vici doesn't use a socket
+  network inet  stream,
+  network inet6 stream,
+
+  @{exec_path} mr,
+
+  /{,usr/}lib/{ipsec,strongswan}/{,**} mr,
+  /{,usr/}lib/{,@{multiarch}/}ossl-modules/*.so mr,
+
+  /etc/strongswan.conf r,
+  /etc/strongswan.d/{,**} r,
+  # With the private keys
+  /etc/swanctl/{,**} r,
+
+  @{run}/charon.vici rw,
+  @{run}/charon.*.vici rw,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/swanctl>
+}

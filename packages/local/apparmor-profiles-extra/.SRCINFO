@@ -1,0 +1,23 @@
+pkgbase = apparmor-profiles-extra
+	pkgdesc = AppArmor profiles for strongSwan and Unbound, which neither AppArmor nor apparmor.d has
+	pkgver = 2026.12.25
+	pkgrel = 1
+	url = https://github.com/ChrisTX/aur-packages/tree/master/packages/local/apparmor-profiles-extra
+	arch = any
+	license = GPL-2.0-only
+	depends = apparmor>=5.0.0
+	depends = apparmor<6.0.0
+	backup = etc/apparmor.d/charon-systemd
+	backup = etc/apparmor.d/swanctl
+	backup = etc/apparmor.d/unbound
+	source = charon-systemd
+	source = swanctl
+	source = unbound
+	sha512sums = 80829a29932a267ab8dbeb87b2d22abfff39831477812663a39f0da9b2acf767b46299867ae711ba3872c469f5e6dc63a169aa0837565543a1be3e869a7cf13f
+	sha512sums = 520480da404f9c557dfed0126d1ae765188e1c306c1b77fcee477a32da51a1ff96e4683e69983b2c07fe7b37faf085b449e6b32339e53bcfb7ced5a24dc9a56d
+	sha512sums = ad1871b3ba65fa55fbe1c18c96bd9963134b71cefd1a661defb53771820f7999347dd2c7be3cabccfacc205bc782c5f77593376fd0b844bdbdccaaa65486d082
+	b2sums = 0211a6b75e591b99b55c0897693895fb9f0dca2757a74d0b1feed9ad4fef80d01c19519e926b161aee246b771ce9fbc48b8fc74d6c5cfbd7b3fa781516b7d0df
+	b2sums = 99450c70147b0cccf79c0744d5395d3f55134353bcb809cdc694ff50673d4f2a6a155a15c662d135ec2c77bec25c581b82ca14713e7b8ec61d7e9166f2a06e77
+	b2sums = 14437210fe7c50c2f680b665e5060fe0dff85818845bbf4f347c16e97f3fec7e809ed32a9e965c49a80bf50241bbb3b6c490c3e25bba744a06ad78443fe6d30a
+
+pkgname = apparmor-profiles-extra

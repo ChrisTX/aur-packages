@@ -1,0 +1,60 @@
+# Unbound, with or without its chroot in /etc/unbound
+# Copyright (C) 2026 Christian Pfeiffer <cpfeiffer at rev-crew dot info>
+# SPDX-License-Identifier: GPL-2.0-only
+
+abi <abi/5.0>,
+
+include <tunables/global>
+
+profile unbound /usr/{bin,sbin}/unbound flags=(attach_disconnected, complain) {
+  include <abstractions/base>
+  include <abstractions/nameservice>
+  include <abstractions/openssl>
+  include <abstractions/ssl_certs>
+  # The keys of DNS over TLS, HTTPS and QUIC
+  include <abstractions/ssl_keys>
+
+  capability net_bind_service,
+  # ip-transparent, and buffers above the system's limit
+  capability net_admin,
+  # It changes to its own user, and into the chroot
+  capability setgid,
+  capability setuid,
+  capability sys_chroot,
+  # The number of open files
+  capability sys_resource,
+
+  network inet  dgram,
+  network inet6 dgram,
+  network inet  stream,
+  network inet6 stream,
+  network netlink raw,
+
+  @{exec_path} mr,
+
+  @{run}/systemd/notify w,
+
+  # The chroot has a dev/ and run/ of its own
+  /etc/unbound/{,**} r,
+  /etc/unbound/dev/log w,
+  /etc/unbound/dev/{,u}random r,
+  /etc/unbound/run/systemd/notify w,
+  /etc/unbound/{,run/}unbound.pid rw,
+
+  # The keys of the root zone, which it updates (auto-trust-anchor-file) through a temporary file
+  /etc/trusted-key.key r,
+  owner /etc/unbound/*.key{,.[0-9]*} rw,
+  owner /var/lib/unbound/{,**} rw,
+
+  @{run}/unbound.{pid,ctl} rw,
+  @{run}/unbound/{,**} rw,
+
+  owner /var/log/unbound.log rw,
+  owner /var/log/unbound/{,**} rw,
+
+  # cachedb
+  @{run}/{valkey,redis}/*.sock rw,
+
+  # Site-specific additions and overrides. See local/README for details.
+  include if exists <local/unbound>
+}
