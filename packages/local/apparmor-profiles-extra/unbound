@@ -32,7 +32,10 @@ profile unbound /usr/{bin,sbin}/unbound flags=(attach_disconnected, complain) {
 
   @{exec_path} mr,
 
+  # systemd creates these in the initramfs, on a mount of /run that's gone after it: without /run then
   @{run}/systemd/notify w,
+  /systemd/notify w,
+  /systemd/journal/dev-log w,
 
   # The chroot has a dev/ and run/ of its own
   /etc/unbound/{,**} r,

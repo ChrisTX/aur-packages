@@ -26,6 +26,10 @@ profile charon-systemd /usr/{bin,sbin}/charon-systemd flags=(attach_disconnected
   capability net_raw,
   # The xauth-pam plugin
   capability audit_write,
+  # The kernel asks whether to leave the plugins' packet filters unhardened (net.core.bpf_jit_harden);
+  # they work without
+  deny capability bpf,
+  deny capability sys_admin,
 
   network inet  dgram,
   network inet6 dgram,
@@ -55,7 +59,11 @@ profile charon-systemd /usr/{bin,sbin}/charon-systemd flags=(attach_disconnected
   # The revocation lists it keeps, with charon.cache_crls
   /etc/swanctl/x509crl/* w,
 
+  # systemd creates these in the initramfs, on a mount of /run that's gone after it: without /run then
   @{run}/systemd/notify w,
+  /systemd/notify w,
+  @{run}/systemd/journal/socket w,
+  /systemd/journal/socket w,
 
   @{run}/charon.{vici,pid,ctl} rw,
   @{run}/charon.*.{vici,pid,ctl} rw,
@@ -101,6 +109,8 @@ profile charon-systemd /usr/{bin,sbin}/charon-systemd flags=(attach_disconnected
     /{,usr/}{bin,sbin}/ip{,6}tables{,-nft,-legacy} mrix,
     /{,usr/}{bin,sbin}/xtables-{nft,legacy}-multi mrix,
     /{,usr/}bin/logger mrix,
+    # As above
+    /systemd/journal/dev-log w,
 
     /etc/iproute2/{,**} r,
     /usr/share/iproute2/{,**} r,
