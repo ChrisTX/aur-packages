@@ -258,6 +258,9 @@ def restart(services: Sequence[str]) -> bool:
     started = time.monotonic()
     began = False
     width = max(len(service.removesuffix(".service")) for service in services)
+    # sudo sets the terminal to raw mode while its command runs, where a new line alone doesn't
+    # return to the first column
+    newline = "\r\n" if terminal else "\n"
 
     def through(service: str, now: dict[str, str], restarted: bool) -> None:
         if not restarted and now.get("ActiveState") == "active":
@@ -267,7 +270,7 @@ def restart(services: Sequence[str]) -> bool:
             word = style.paint("restarted", style.GOOD)
         else:
             word = style.paint("didn't start again", style.WARNING)
-        print(f"  {service.removesuffix('.service'):<{width}}  {word}", flush=True)
+        print(f"  {service.removesuffix('.service'):<{width}}  {word}", end=newline, flush=True)
         left.remove(service)
 
     with subprocess.Popen([*auth(), "systemctl", "restart", "--", *services]) as process:

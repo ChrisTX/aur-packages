@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
 
@@ -437,3 +438,22 @@ def test_ctrl_c_lets_pacman_finish(tmp_path: Path) -> None:
             os.killpg(process.pid, signal.SIGKILL)
             raise
     assert done.exists()
+
+
+def test_restart_in_raw_mode(monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str]) -> None:
+    """sudo's raw mode doesn't return to the first column at a new line: the lines do it themselves."""
+    runs = iter(
+        [{"a.service": "1", "b.service": "1"}, {"a.service": "2", "b.service": "1"}, {"b.service": "2"}]
+    )
+
+    def progress(_services: Sequence[str]) -> dict[str, dict[str, str]]:
+        return {name: {"ActiveState": "active", "InvocationID": run} for name, run in next(runs).items()}
+
+    monkeypatch.setattr(restart, "progress", progress)
+    monkeypatch.setattr(restart, "auth", lambda: ["sh", "-c", "sleep 0.45", "sh"])
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: True, raising=False)
+    assert restart.restart(["a.service", "b.service"])
+    out = capfd.readouterr().out
+    assert out.count("restarted") == 2
+    assert "waiting for b" in out
+    assert "\n" not in out.replace("\r\n", "")
