@@ -1,0 +1,37 @@
+Xorg: attach to /usr/lib/Xorg as well
+
+Arch Linux has Xorg and Xorg.wrap in /usr/lib, only the modules are in
+/usr/lib/xorg, so the profiles attached to nothing.
+
+diff --git a/profiles/apparmor.d/Xorg b/profiles/apparmor.d/Xorg
+index ec244355..225d4fb0 100644
+--- a/profiles/apparmor.d/Xorg
++++ b/profiles/apparmor.d/Xorg
+@@ -9,7 +9,7 @@ abi <abi/5.0>,
+ 
+ include <tunables/global>
+ 
+-profile Xorg_wrap /usr/lib/xorg/Xorg.wrap flags=(complain) {
++profile Xorg_wrap /usr/lib/{,xorg/}Xorg.wrap flags=(complain) {
+   include <abstractions/base>
+   # Broad directory rules here cover the Xorg wrapper config file too
+   # Included abstractions/dri-common includes dri device files
+@@ -24,15 +24,15 @@ profile Xorg_wrap /usr/lib/xorg/Xorg.wrap flags=(complain) {
+ 
+   /etc/X11/Xwrapper.config r,
+ 
+-  /usr/lib/xorg/Xorg.wrap mr,
+-  /usr/lib/xorg/Xorg px,
++  /usr/lib/{,xorg/}Xorg.wrap mr,
++  /usr/lib/{,xorg/}Xorg px,
+ 
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/Xorg_wrap>
+ }
+ 
+ # Note: attach_disconnected appears necessary in rootless mode
+-profile Xorg /usr/lib/xorg/Xorg flags=(attach_disconnected, complain) {
++profile Xorg /usr/lib/{,xorg/}Xorg flags=(attach_disconnected, complain) {
+   include <abstractions/base>
+   include <abstractions/dbus-strict>
+   include <abstractions/fonts>

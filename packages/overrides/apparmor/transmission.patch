@@ -1,0 +1,40 @@
+transmission: allow the lock files, and the translations
+
+Transmission 4.1 locks its configuration folder, and does not start without
+the locks: lock.startup while it starts, then lock. The GTK version reads its
+own command line, the Qt version its translations.
+
+diff --git a/profiles/apparmor.d/abstractions/transmission-common b/profiles/apparmor.d/abstractions/transmission-common
+index 5b46043b..f8c863d3 100644
+--- a/profiles/apparmor.d/abstractions/transmission-common
++++ b/profiles/apparmor.d/abstractions/transmission-common
+@@ -167,6 +167,7 @@ abi <abi/5.0>,
+   owner @{HOME}/.cache/transmission/**  rw,
+   owner @{HOME}/.config/transmission/   w,
+   owner @{HOME}/.config/transmission/** rw,
++  owner @{HOME}/.config/transmission/lock{,.startup} rwk,
+ 
+   owner @{HOME}/.config/lxqt/lxqt.conf  r,
+ 
+diff --git a/profiles/apparmor.d/transmission b/profiles/apparmor.d/transmission
+index 6a1634c3..a4753e13 100644
+--- a/profiles/apparmor.d/transmission
++++ b/profiles/apparmor.d/transmission
+@@ -67,6 +67,8 @@ profile transmission-gtk /usr/bin/transmission-gtk flags=(attach_disconnected) {
+ 
+   @{exec_path} mr,
+ 
++  owner @{PROC}/@{pid}/cmdline r,
++
+   owner @{run}/user/*/dconf/user w,
+ 
+   # "Inhibit hibernation when torrents are active"
+@@ -97,6 +99,8 @@ profile transmission-qt /usr/bin/transmission-qt {
+ 
+   @{exec_path} mr,
+ 
++  /usr/share/transmission/translations/*.qm r,
++
+   # Site-specific additions and overrides. See local/README for details.
+   include if exists <local/transmission>
+   include if exists <local/transmission-qt>

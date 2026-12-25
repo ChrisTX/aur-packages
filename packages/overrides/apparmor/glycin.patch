@@ -1,0 +1,64 @@
+glycin: bubblewrap 0.12, and the loaders in /usr/lib
+
+Since 0.12, bubblewrap mounts /proc in its temporary root while it sets up the
+sandbox. The rules for it are those of the abstractions/bwrap of apparmor.d,
+which the block in glycin.bwrap is taken from. Arch Linux has the loaders in
+/usr/lib/glycin-loaders. glycin lists / in the program that uses it, for the
+symlinks of the library folders its sandbox needs.
+
+diff --git a/profiles/apparmor.d/abstractions/glycin b/profiles/apparmor.d/abstractions/glycin
+index e6a5c6af..4569e9d1 100644
+--- a/profiles/apparmor.d/abstractions/glycin
++++ b/profiles/apparmor.d/abstractions/glycin
+@@ -14,6 +14,9 @@
+ 
+   priority=-10 /{,usr/}bin/bwrap  Px -> :glycin:bwrap,
+ 
++  # glycin looks for the symlinks of the library folders, like /lib64
++  / r,
++
+   /usr/share/glycin-loaders/{,**} r,
+ 
+   owner @{HOME}/.cache/glycin/ w,
+diff --git a/profiles/apparmor.d/glycin.bwrap b/profiles/apparmor.d/glycin.bwrap
+index 13075468..b8f3b2de 100644
+--- a/profiles/apparmor.d/glycin.bwrap
++++ b/profiles/apparmor.d/glycin.bwrap
+@@ -25,6 +25,7 @@ profile :glycin:bwrap flags=(attach_disconnected,attach_disconnected.path=@{att}
+   capability sys_ptrace,
+   network netlink raw,
+   mount               options=(rw rbind)                              -> /newroot/{,**},
++  mount               options=(rw rbind)                /oldroot/proc/ -> @{PROC}/,
+   mount               options=(rw rbind)                /tmp/newroot/ -> /tmp/newroot/,
+   mount fstype=devpts options=(rw nosuid noexec)               devpts -> /newroot/dev/pts/,
+   mount fstype=proc   options=(rw nosuid nodev noexec)           proc -> /newroot/@{PROC}/,
+@@ -48,6 +49,7 @@ profile :glycin:bwrap flags=(attach_disconnected,attach_disconnected.path=@{att}
+         @{PROC}/sys/kernel/overflowuid r,
+         @{PROC}/sys/user/max_user_namespaces r,
+         @{PROC}/sys/kernel/seccomp/actions_avail r,
++  owner @{PROC}/ w,
+   owner @{PROC}/@{pid}/fd/ r,
+         @{att}@{PROC}/sys/user/max_user_namespaces rw,
+   owner @{att}@{PROC}/@{pid}/cgroup r,
+@@ -72,7 +74,7 @@ profile :glycin:bwrap flags=(attach_disconnected,attach_disconnected.path=@{att}
+   # See; https://gitlab.gnome.org/GNOME/glycin/-/blob/main/glycin/src/sandbox.rs#L676
+   /{,usr/}bin/{,gnu}true ix,
+ 
+-  /usr/libexec/glycin-loaders/@{d}+/glycin-* Px -> bwrap//&loaders,
++  /usr/lib{,exec}/glycin-loaders/@{d}+/glycin-* Px -> bwrap//&loaders,
+ 
+   /usr/share/glycin-loaders/{,**} r,
+ 
+diff --git a/profiles/apparmor.d/glycin.loaders b/profiles/apparmor.d/glycin.loaders
+index 65afba74..8253b36f 100644
+--- a/profiles/apparmor.d/glycin.loaders
++++ b/profiles/apparmor.d/glycin.loaders
+@@ -15,7 +15,7 @@ profile :glycin:loaders flags=(attach_disconnected,attach_disconnected.path=@{at
+ 
+   unix (send receive) type=stream,
+ 
+-  /usr/libexec/glycin-loaders/@{d}+/glycin-* mr,
++  /usr/lib{,exec}/glycin-loaders/@{d}+/glycin-* mr,
+ 
+   @{att}/usr/share/glycin-loaders/{,**} r,
+ 
