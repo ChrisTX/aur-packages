@@ -1,0 +1,5 @@
+# LemMinX's releases, tagged with their version
+[lemminx]
+source = "git"
+git = "https://github.com/eclipse-lemminx/lemminx.git"
+include_regex = '\d+\.\d+\.\d+'

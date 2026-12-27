@@ -1,10 +1,22 @@
-*
-!PKGBUILD
-!.SRCINFO
-!.gitignore
-!.pre-commit-config.yaml
-!CHANGELOG.md
-!REUSE.toml
-!LICENSE
-!LICENSES/0BSD.txt
-!LICENSES/EPL-2.0.txt
+# Created by https://www.toptal.com/developers/gitignore/api/archlinuxpackages
+# Edit at https://www.toptal.com/developers/gitignore?templates=archlinuxpackages
+
+### ArchLinuxPackages ###
+*.tar
+*.tar.*
+*.jar
+*.exe
+*.msi
+*.zip
+*.tgz
+*.log
+*.log.*
+*.sig
+
+pkg/
+src/
+
+# End of https://www.toptal.com/developers/gitignore/api/archlinuxpackages
+
+# Git sources
+lemminx/

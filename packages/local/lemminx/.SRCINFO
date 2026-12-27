@@ -1,7 +1,7 @@
 pkgbase = lemminx
 	pkgdesc = Eclipse XML language server
 	pkgver = 0.40.1
-	pkgrel = 2
+	pkgrel = 2.1
 	url = https://github.com/eclipse-lemminx/lemminx
 	arch = any
 	license = EPL-2.0
@@ -14,7 +14,12 @@ pkgbase = lemminx
 	conflicts = lemminx-bin
 	source = lemminx::git+https://github.com/eclipse-lemminx/lemminx.git#tag=0.40.1
 	source = launcher.sh
+	source = tests-refused-port.patch
 	sha512sums = ddb5d2110b8f59c9c8656c4017aa314dfdb6b2c700bb66827fb109a083ffc2e3b685b34a3d4360fa39b6ad0589b8615b241bf4f373fc75cdbd03f6598d7ed9e9
-	sha512sums = 5c7d71cec147b89eafd0cd11d1665f802d501ed77940a42508cfdb9a319cfe2572d6f614837f422727150f223a1c2d7c0b22a5e77d462510bc8435dc426cfdf6
+	sha512sums = 338bbb592e34eb1e3d16eab1194f7f86726f5d54525b3a841d68bcb51a04a43566447074a8336f87d22909b83735ff1a2347d8432230b2449eaa3a490a731003
+	sha512sums = 642c323052b3bf45baab35b7a1a79b551ce103b5225861f4ea875373998e142cfc0997944bd3b4273e2f51bdf2c299dc455484014d7ac885f0a808a1c6851a33
+	b2sums = 904e393d61a3a88092e79984cd8db40d9479b82eecbb6ec509829cb15e562572407bbe04e5c85a74077a75ecb144f6c268a9d915b68b4a41a68b32f89e6bba7e
+	b2sums = 3345fa5b23b07d8d6335d0f4cd49223d815c27eec80554f2ca14d2f23324aa8b24f8790ca0d96baa9ca7ad8dcae5275bb6c4a3a19f8b205ee42962bbb1f824f3
+	b2sums = 42bbc92c7fa199b568e58f5ceda47218c20b7eaeb8ca197964fe9e923b14208b66c0eba77229f2cdf809302c323af5cec3098ee666a773395d1505454131807c
 
 pkgname = lemminx
