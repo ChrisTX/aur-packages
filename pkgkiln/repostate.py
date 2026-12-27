@@ -120,9 +120,10 @@ class RepoState:
         """Mark packages as only needed by others (pacman -D --asdeps)."""
         self.explicit -= set(names)
 
-    def unneeded(self, entries: dict[str, Entry]) -> list[str]:
-        """The packages of the database nothing explicit needs: what autoremove takes out."""
-        return unneeded(entries, self.explicit)
+    def unneeded(self, entries: dict[str, Entry], installed: Iterable[str] = ()) -> list[str]:
+        """The packages of the database nothing explicit needs, nor what's installed on this host:
+        what autoremove takes out."""
+        return unneeded(entries, self.explicit | set(installed))
 
     def forget_missing(self, entries: dict[str, Entry]) -> list[str]:
         """Drop the explicit marks of packages the database no longer has; the names dropped."""

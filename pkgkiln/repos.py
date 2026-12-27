@@ -38,15 +38,21 @@ def known(names: Sequence[str], packages: set[str], repository: str) -> bool:
 
 
 def run_list(explicit_only: bool, unneeded_only: bool) -> int:
-    """The packages of the repository, each with its reason: explicit, or needed by others, or
-    unneeded (what autoremove takes out). A table on a terminal, else a line for each, for scripts."""
+    """The packages of the repository, each with its reason: explicit, or needed by others, or only
+    installed on this host, which keeps them as well, or unneeded (what autoremove takes out). A table on a terminal, else a line for each, for scripts."""
     system = SystemRepo.find()
     entries = read_database(system.db)
     state = RepoState.load(system.name)
-    unneeded = set(state.unneeded(entries)) if state.exists else set()
+    unneeded = set(state.unneeded(entries, installed_packages())) if state.explicit else set()
+    kept = set(kept_installed(state, entries)) if state.explicit else set()
     listed = {}
     for name in sorted(entries):
-        reason = "explicit" if name in state.explicit else "unneeded" if name in unneeded else "dependency"
+        if name in state.explicit:
+            reason = "explicit"
+        elif name in unneeded:
+            reason = "unneeded"
+        else:
+            reason = "installed" if name in kept else "dependency"
         if (explicit_only and reason != "explicit") or (unneeded_only and reason != "unneeded"):
             continue
         listed[name] = reason
@@ -55,7 +61,7 @@ def run_list(explicit_only: bool, unneeded_only: bool) -> int:
     else:
         for name, reason in listed.items():
             print(f"{name} {entries[name].version} ({reason})")
-    if not state.exists:
+    if not state.explicit:
         print(
             f"{system.name} has no explicit packages yet: repo explicit --from-installed marks the "
             "installed ones, repo explicit NAME… others",
@@ -64,7 +70,18 @@ def run_list(explicit_only: bool, unneeded_only: bool) -> int:
     return 0
 
 
-REASON_STYLES = {"explicit": style.BOLD, "dependency": style.DIM, "unneeded": style.WARNING}
+REASON_STYLES = {
+    "explicit": style.BOLD,
+    "dependency": style.DIM,
+    "installed": style.WARNING,
+    "unneeded": style.WARNING,
+}
+
+
+def kept_installed(state: RepoState, entries: dict[str, Entry]) -> list[str]:
+    """The packages nothing explicit needs that are installed on this host: without an entry in the
+    repository, pacman would never upgrade them again."""
+    return sorted(set(state.unneeded(entries)) & installed_packages())
 
 
 def print_table(entries: dict[str, Entry], listed: dict[str, str], installed: dict[str, str]) -> None:
@@ -141,11 +158,12 @@ def run_mark(names: Sequence[str], explicit: bool, from_installed: bool = False)
 
 
 def run_autoremove(dry_run: bool) -> int:
-    """Take out the packages of the repository that no explicit package needs, with their files."""
+    """Take out the packages of the repository that no explicit package needs, with their files. Not
+    those installed on this host, nor what they need: they may just not be marked."""
     system = SystemRepo.find()
     state = RepoState.load(system.name)
-    if not state.exists:
-        # Without an explicit list nothing is needed, and everything would go
+    if not state.explicit:
+        # Without an explicit list nothing is needed, and everything not installed here would go
         print(
             f"{system.name} has no explicit packages yet, autoremove would take out everything: "
             "repo explicit --from-installed marks the installed ones first",
@@ -153,7 +171,13 @@ def run_autoremove(dry_run: bool) -> int:
         )
         return 1
     entries = read_database(system.db)
-    names = state.unneeded(entries)
+    names = state.unneeded(entries, installed_packages())
+    if kept := kept_installed(state, entries):
+        print(
+            f"Keeping {len(kept)} packages installed here that aren't explicit, with what they need: "
+            f"{' '.join(kept)} (repo explicit --from-installed marks them)",
+            file=sys.stderr,
+        )
     if not names:
         print(f"Every package of {system.name} is needed", file=sys.stderr)
         return 0

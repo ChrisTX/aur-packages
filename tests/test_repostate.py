@@ -44,5 +44,6 @@ def test_unneeded_from_the_explicit_packages() -> None:
     found = entries(("app", ["lib>=1"]), ("lib", ["base"]), ("base", []), ("orphan", []), ("tool", []))
     state = repostate.RepoState(Path("/nonexistent"), explicit={"app", "gone"})
     assert state.unneeded(found) == ["orphan", "tool"]
+    assert state.unneeded(found, {"tool", "elsewhere"}) == ["orphan"]
     assert state.forget_missing(found) == ["gone"]
     assert state.explicit == {"app"}

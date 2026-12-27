@@ -115,6 +115,7 @@ Commands, after pacman's:
   never sees a package vanish from under an installed one.
 - `pkgkiln repo explicit NAME…` / `pkgkiln repo asdeps NAME…`: change the reason (`pacman -D`).
 - `pkgkiln repo autoremove [-n]`: remove what isn't needed, with its files, under `repo-add`'s lock.
+  What's installed on the host stays, with what it needs, also where it isn't marked explicit.
 - `pkgkiln repo clean`: the files the database doesn't list, older than it (today's `sysupgrade -R`).
 - A systemd timer may run `autoremove` and `clean`, as `paccache.timer` does for pacman's cache.
 

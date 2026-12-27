@@ -105,6 +105,29 @@ def test_autoremove(system: build.SystemRepo, capsys: pytest.CaptureFixture[str]
     assert not (system.root / "orphan-1-1-x86_64.pkg.tar.zst").exists()
 
 
+def test_autoremove_keeps_the_installed(system: build.SystemRepo, capsys: pytest.CaptureFixture[str]) -> None:
+    # As after a sync NAME, which marks NAME alone: app is installed, but nobody marked it
+    assert repos.run_mark(["tool"], True) == 0
+    capsys.readouterr()
+    assert repos.run_list(False, False) == 0
+    assert "app 1-1 (installed)\nlib 0.9-2 (dependency)" in capsys.readouterr().out
+    assert repos.run_autoremove(dry_run=False) == 0
+    out, err = capsys.readouterr()
+    assert out == "orphan 1-1\n"
+    assert "Keeping 1 packages installed here that aren't explicit, with what they need: app (" in err
+    assert sorted(repodb.Database.load(system.db).packages) == ["app", "lib", "lib-docs", "tool"]
+
+
+def test_autoremove_refuses_without_explicit_packages(
+    system: build.SystemRepo, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # A state without a mark, as after a review, isn't a list of explicit packages
+    assert repos.run_mark(["tool"], True) == 0 and repos.run_mark(["tool"], False) == 0
+    assert RepoState.load("aur").exists
+    assert repos.run_autoremove(dry_run=False) == 1
+    assert len(repodb.Database.load(system.db).packages) == 5
+
+
 def test_autoremove_signs_a_signed_database(
     system: build.SystemRepo, monkeypatch: pytest.MonkeyPatch
 ) -> None:

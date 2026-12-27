@@ -605,7 +605,8 @@ for _command in (
                 "list",
                 "[--explicit|--unneeded]",
                 "The packages with their reasons: explicit, dependency (needed by an explicit one), "
-                "or unneeded (what autoremove takes out). On a terminal a table, with the version installed "
+                "installed (on this host, though nothing explicit needs it), or unneeded (what "
+                "autoremove takes out). On a terminal a table, with the version installed "
                 "here and without the debug packages of the ones it shows; elsewhere a line for each",
                 brief="List the packages with their reasons",
                 options=(
@@ -637,7 +638,8 @@ for _command in (
                 "autoremove",
                 "[-n]",
                 "Take out the packages no explicit package needs, with their files (repo-add's lock), "
-                "signed like the database; -n lists them only",
+                "signed like the database; -n lists them only. Those installed on this host stay, "
+                "with what they need, and are named where they aren't explicit",
                 brief="Remove the packages nothing explicit needs",
                 options=(DRY_RUN,),
                 run=lambda c, a: repos.run_autoremove(a.dry_run),
