@@ -8,7 +8,7 @@ from pathlib import Path
 from pkgkiln import maintainers
 from pkgkiln.git import git, paths
 from pkgkiln.git import ok as git_ok
-from pkgkiln.repo import Checkout
+from pkgkiln.repo import OVERRIDES, Checkout, kind, package_name
 from pkgkiln.srcinfo import Srcinfo
 from pkgkiln.tools import hook_runner, hook_runner_tool, require
 
@@ -89,7 +89,8 @@ def run_commit_msg(checkout: Checkout, file: str) -> int:
     # Whoever changes a package is one of its # Maintainer:/# Contributor: lines; not the packages of
     # overrides/, which keep Arch Linux's style
     staged = paths("diff", "--cached", "--name-only", "--no-renames", "--diff-filter=d")
-    packages = [m[1] for path in staged if (m := re.fullmatch(r"((local/)?[^/]+)/PKGBUILD", path))]
+    folders = [str(Path(path).parent) for path in staged if Path(path).name == "PKGBUILD"]
+    packages = [folder for folder in folders if kind(folder) != OVERRIDES]
     return maintainers.check(packages, author=True) if packages else 0
 
 
@@ -107,8 +108,8 @@ def run_prepare_commit_msg(checkout: Checkout, file: str, source: str) -> int:
     if summary_line(text):
         return 0
     staged = paths("diff", "--cached", "--name-only", "--no-renames")
-    # The top-level file or folder, for local/ and overrides/ the package's name
-    scopes = sorted({re.sub(r"^(local|overrides)/([^/]+)/.*", r"\2", p).split("/")[0] for p in staged})
+    # The package's name, else the top-level file or folder
+    scopes = sorted({package_name(checkout.package_of(p) or Path(p).parts[0]) for p in staged})
     if len(scopes) > 1:
         summary = f"# The staged changes are in several scopes, one commit each: {' '.join(scopes)}"
     elif scopes:

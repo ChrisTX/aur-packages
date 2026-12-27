@@ -122,6 +122,60 @@ def test_prepare_commit_msg(checkout: Checkout) -> None:
     assert prepared(checkout, "", "one: mine\n") == "one: mine\n"
 
 
+def add_package(checkout: Checkout, folder: str) -> None:
+    (checkout.root / folder).mkdir(parents=True)
+    (checkout.root / folder / ".SRCINFO").write_text(srcinfo(folder.split("/")[-1], "1.0-1"))
+    (checkout.root / folder / "PKGBUILD").write_text("pkgname=x\n")
+    git(checkout.root, "add", "-A")
+
+
+@pytest.mark.parametrize("kind", ["aur", "local", "overrides"])
+def test_prepare_commit_msg_registry_layout(checkout: Checkout, kind: str) -> None:
+    """In packages/<kind>/<name>, the scope is the package's name, not packages."""
+    folder = f"packages/{kind}/three"
+    add_package(checkout, folder)
+    git(checkout.root, "commit", "-q", "-m", "add three")
+    stage_version(checkout, folder, "1.1-1")
+    assert prepared(checkout).startswith("upgpkg: three 1.1-1\n")
+    git(checkout.root, "reset", "-q", "--hard")
+    (checkout.root / folder / "PKGBUILD").write_text("pkgname=y\n")
+    git(checkout.root, "add", "-A")
+    assert prepared(checkout).startswith("three: \n")
+    # a file in a folder of the package, and a second package
+    (checkout.root / folder / "keys" / "pgp").mkdir(parents=True)
+    (checkout.root / folder / "keys" / "pgp" / "key.asc").write_text("key\n")
+    git(checkout.root, "add", "-A")
+    assert prepared(checkout).startswith("three: \n")
+    add_package(checkout, "packages/aur/four")
+    assert prepared(checkout).startswith(
+        "# The staged changes are in several scopes, one commit each: four three\n"
+    )
+    # a removed package
+    git(checkout.root, "reset", "-q", "--hard")
+    git(checkout.root, "rm", "-rq", folder)
+    assert prepared(checkout).startswith("three: \n")
+
+
+@pytest.mark.skipif(shutil.which("typos") is None, reason="needs typos")
+def test_commit_msg_checks_the_maintainers(checkout: Checkout, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The packages whose author commit-msg checks, in both layouts, without Arch Linux's."""
+    checked: list[list[str]] = []
+
+    def check(packages: list[str], author: bool) -> int:
+        assert author
+        checked.append(sorted(packages))
+        return 0
+
+    monkeypatch.setattr("pkgkiln.maintainers.check", check)
+    for folder in ("one", "local/two"):
+        (checkout.root / folder / "PKGBUILD").write_text("pkgname=y\n")
+    for folder in ("packages/aur/three", "packages/local/four", "packages/overrides/five", "overrides/six"):
+        add_package(checkout, folder)
+    (checkout.root / ".git" / "MSG").write_text("README.md: tidy it\n")
+    assert hooks.run_commit_msg(checkout, ".git/MSG") == 0
+    assert checked == [["local/two", "one", "packages/aur/three", "packages/local/four"]]
+
+
 def test_install_message_hooks(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert hooks.install_message_hooks(tmp_path) == 0
     script = (tmp_path / "commit-msg").read_text()

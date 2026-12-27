@@ -90,6 +90,19 @@ class Checkout:
             *(f"{outside}/{name}" for outside in OUTSIDE_AUR),
         ]
 
+    def package_of(self, path: str) -> str | None:
+        """The folder of the package a file is in, by its path alone, so that it works for a removed
+        package as well; None outside packages/<kind>/, and before it local/ and overrides/: at the top
+        level, a path doesn't tell a package from another folder."""
+        parts = Path(path).parts
+        packages = Path(self.config().packages).parts
+        depth = len(packages)
+        if parts[:depth] == packages and len(parts) > depth + 2 and parts[depth] in KINDS:
+            return "/".join(parts[: depth + 2])
+        if len(parts) > 2 and parts[0] in OUTSIDE_AUR:
+            return "/".join(parts[:2])
+        return None
+
     def package_dirs(self) -> list[str]:
         """The folders of all packages, relative to the root, by kind: the AUR's, local, overrides."""
         dirs = sorted(p.parent.name for p in self.root.glob("*/PKGBUILD"))
