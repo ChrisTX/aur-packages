@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christian Pfeiffer <cpfeiffer@rev-crew.info>
+Date: Tue, 29 Dec 2026 06:05:29 +0100
+Subject: [PATCH 2/2] Allow a few more syscalls in the seccomp sandbox
+
+* ftruncate: SQLite rolls back the journal of an interrupted write, and
+  truncates the database if it had grown.
+* unlinkat: used instead of unlink on newer architectures such as arm64, where
+  SQLite needs it to delete its journal.
+* mremap: used by realloc() for large lists, if milter-recipient-limit is
+  raised.
+* The variants 32-bit architectures use, such as fcntl64 and statx: without
+  them, every worker process with an SQLite database is killed there.
+---
+ src/util.c | 36 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 36 insertions(+)
+
+diff --git a/src/util.c b/src/util.c
+index 4230549..f03fcda 100644
+--- a/src/util.c
++++ b/src/util.c
+@@ -1104,6 +1104,16 @@ sandbox_t* sandbox_init(void)
+         goto fail;
+     if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(munmap), 0) < 0)
+         goto fail;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(mremap), 0) < 0)
++        goto fail;
++    /* Variants of the above on 32-bit architectures */
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(mmap2), 1,
++                         SCMP_A2(SCMP_CMP_MASKED_EQ, PROT_EXEC, 0))
++        < 0)
++        goto fail;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(clock_gettime64), 0)
++        < 0)
++        goto fail;
+ #    ifdef __SANITIZE_ADDRESS__
+     /* These syscalls are used by the Address Sanitizer */
+     if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(sigaltstack), 0)
+@@ -1198,10 +1208,36 @@ bool sandbox_allow_database(sandbox_t* sandbox)
+         return false;
+     if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(unlink), 0) < 0)
+         return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(unlinkat), 0) < 0)
++        return false;
++    /* SQLite truncates the database if it rolls back a left-over journal */
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(ftruncate), 0) < 0)
++        return false;
++    /* Variants of the above on 32-bit architectures */
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(fcntl64), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(fstat64), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(fstatat64), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(ftruncate64), 0)
++        < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(geteuid32), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(_llseek), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(stat64), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(statx), 0) < 0)
++        return false;
+     /* SQLite calls fchown if it detects that it is run as root */
+     if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(fchown), 0)
+         < 0)
+         return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(fchown32), 0)
++        < 0)
++        return false;
+ #    endif
+ #    ifdef WITH_REDIS
+     /* Syscalls for Redis database access */

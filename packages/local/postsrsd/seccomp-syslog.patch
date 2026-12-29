@@ -1,0 +1,176 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Christian Pfeiffer <cpfeiffer@rev-crew.info>
+Date: Tue, 29 Dec 2026 06:05:29 +0100
+Subject: [PATCH 1/2] Allow the syslog related syscalls in the seccomp sandbox
+
+syslog() calls getpid() and sendto(), which are only allowed with a database
+backend since fed61c7. Without one, any log message kills the worker process
+if the syslog option is enabled.
+
+If the log socket is unavailable, syslog() also tries to reconnect. Make that
+fail instead of killing the worker process.
+---
+ src/main.c                   |  8 ++++++++
+ src/util.c                   | 24 ++++++++++++++++++++++++
+ src/util.h                   |  1 +
+ tests/blackbox/milter.py     | 11 +++++++++++
+ tests/blackbox/socketmap.py  | 11 +++++++++++
+ tests/blackbox/testhelper.py |  2 ++
+ 6 files changed, 57 insertions(+)
+
+diff --git a/src/main.c b/src/main.c
+index a7f8218..f20c885 100644
+--- a/src/main.c
++++ b/src/main.c
+@@ -705,6 +705,14 @@ static bool setup_state(int argc, char** argv, postsrsd_t* state)
+                 }
+             }
+         }
++        if (new_state.sandbox != NULL && cfg_getbool(new_state.cfg, "syslog"))
++        {
++            if (!sandbox_allow_syslog(new_state.sandbox))
++            {
++                sandbox_release(new_state.sandbox);
++                new_state.sandbox = NULL;
++            }
++        }
+         if (new_state.sandbox == NULL)
+             log_warn("seccomp sandbox is unavailable");
+     }
+diff --git a/src/util.c b/src/util.c
+index 52a6e4f..4230549 100644
+--- a/src/util.c
++++ b/src/util.c
+@@ -1214,6 +1214,30 @@ bool sandbox_allow_database(sandbox_t* sandbox)
+     return true;
+ }
+ 
++bool sandbox_allow_syslog(sandbox_t* sandbox)
++{
++    if (sandbox == NULL)
++        return false;
++#ifdef WITH_SECCOMP
++    scmp_filter_ctx scmp_ctx = (scmp_filter_ctx)sandbox;
++    /* syslog() adds the PID to each message and sends it to the log socket */
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(getpid), 0) < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ALLOW, SCMP_SYS(sendto), 0) < 0)
++        return false;
++    /* syslog() tries to reconnect if the log socket is unavailable. Workers
++       must not open new connections, but losing a log message is no reason to
++       kill them. */
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(socket), 0)
++        < 0)
++        return false;
++    if (seccomp_rule_add(scmp_ctx, SCMP_ACT_ERRNO(EPERM), SCMP_SYS(connect), 0)
++        < 0)
++        return false;
++#endif
++    return true;
++}
++
+ bool sandbox_enable(sandbox_t* sandbox)
+ {
+     MAYBE_UNUSED(sandbox);
+diff --git a/src/util.h b/src/util.h
+index a6c8e32..2999f6e 100644
+--- a/src/util.h
++++ b/src/util.h
+@@ -139,6 +139,7 @@ typedef struct sandbox sandbox_t;
+ 
+ sandbox_t* sandbox_init(void);
+ bool sandbox_allow_database(sandbox_t* sandbox);
++bool sandbox_allow_syslog(sandbox_t* sandbox);
+ bool sandbox_enable(sandbox_t* sandbox);
+ void sandbox_release(sandbox_t* sandbox);
+ 
+diff --git a/tests/blackbox/milter.py b/tests/blackbox/milter.py
+index 7e1f4b1..301f16d 100644
+--- a/tests/blackbox/milter.py
++++ b/tests/blackbox/milter.py
+@@ -71,12 +71,14 @@ def execute_queries(
+     ],
+     database: Database = Database.NONE,
+     socket_family: SocketFamily = SocketFamily.UNIX,
++    use_syslog: bool = False,
+ ):
+     with PostSRSd(
+         postsrsd,
+         when=when,
+         database=database,
+         socket_family=socket_family,
++        use_syslog=use_syslog,
+         socket_type=SocketType.MILTER,
+     ) as daemon:
+         with daemon.connect_stream() as sock_stream:
+@@ -631,6 +633,15 @@ if __name__ == "__main__":
+             socket_family=socket_family,
+         ):
+             sys.exit(1)
++        # Logging must not violate the sandbox
++        if not execute_queries(
++            sys.argv[1],
++            when="1577836860",  # 2020-01-01 00:01:00 UTC
++            queries=STATELESS_QUERIES,
++            socket_family=socket_family,
++            use_syslog=True,
++        ):
++            sys.exit(1)
+         if sys.argv[2] == "1":
+             if not execute_queries(
+                 sys.argv[1],
+diff --git a/tests/blackbox/socketmap.py b/tests/blackbox/socketmap.py
+index 536fe53..63c0eb0 100644
+--- a/tests/blackbox/socketmap.py
++++ b/tests/blackbox/socketmap.py
+@@ -26,12 +26,14 @@ def execute_queries(
+     queries: Iterable[tuple[str, str]],
+     database: Database = Database.NONE,
+     socket_family: SocketFamily = SocketFamily.UNIX,
++    use_syslog: bool = False,
+ ):
+     with PostSRSd(
+         postsrsd,
+         when=when,
+         database=database,
+         socket_family=socket_family,
++        use_syslog=use_syslog,
+         socket_type=SocketType.SOCKETMAP,
+     ) as daemon:
+         with daemon.connect_stream() as sock_stream:
+@@ -277,6 +279,15 @@ if __name__ == "__main__":
+             socket_family=socket_family,
+         ):
+             sys.exit(1)
++        # Logging must not violate the sandbox
++        if not execute_queries(
++            sys.argv[1],
++            when="1577836860",  # 2020-01-01 00:01:00 UTC
++            queries=STATELESS_QUERIES,
++            socket_family=socket_family,
++            use_syslog=True,
++        ):
++            sys.exit(1)
+         if sys.argv[2] == "1":
+             if not execute_queries(
+                 sys.argv[1],
+diff --git a/tests/blackbox/testhelper.py b/tests/blackbox/testhelper.py
+index a7b483e..9f7771e 100644
+--- a/tests/blackbox/testhelper.py
++++ b/tests/blackbox/testhelper.py
+@@ -113,6 +113,7 @@ class PostSRSd:
+         socket_family: SocketFamily = SocketFamily.UNIX,
+         socket_type: SocketType = SocketType.SOCKETMAP,
+         use_file_watch: bool = False,
++        use_syslog: bool = False,
+     ):
+         self._executable = executable
+         self._when = when
+@@ -146,6 +147,7 @@ class PostSRSd:
+                 f.write(
+                     f'domains-file = "{self._tmpdir_path / "postsrsd.domains"}"\n'
+                     f'domains-file-watch = {"on" if use_file_watch else "off"}\n'
++                    f'syslog = {"on" if use_syslog else "off"}\n'
+                     "keep-alive = 1\n"
+                     "milter-recipient-limit = 5\n"
+                     'chroot-dir = ""\n'
