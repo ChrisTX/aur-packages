@@ -25,6 +25,7 @@ extend-ignore-re = [
 ACKNOWLEDGMENTS = "ACKNOWLEDGMENTS"
 AppArmor = "AppArmor"
 CorePsTypeCatalog = "CorePsTypeCatalog"
+DINIT_FLAVOR = "DINIT_FLAVOR"
 DateHumanize = "DateHumanize"
 EnumHumanizeWithCustomDescriptionPropertyNamesTests = "EnumHumanizeWithCustomDescriptionPropertyNamesTests"
 NO_COLOR = "NO_COLOR"
