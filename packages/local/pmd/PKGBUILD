@@ -7,7 +7,7 @@
 # shellcheck shell=bash
 
 pkgname=pmd
-pkgver=7.30.0
+pkgver=7.31.0
 pkgrel=1
 pkgdesc="Extensible cross-language static code analyser"
 arch=(any)
@@ -28,9 +28,9 @@ makedepends=(
 _release="https://github.com/pmd/pmd/releases/download/pmd_releases%2F$pkgver/pmd-dist-$pkgver-src.zip"
 source=("$pkgname-$pkgver-src.zip::$_release"
   "$pkgname-$pkgver-src.zip.asc::$_release.asc")
-sha512sums=('ee4a0437578664c345213f4297707983dc7f464e66b5c5f908b9b546298a76530098d91337f0487e232f5b4f53f37139cc276e22dd7054cf45a12aee97bbc456'
+sha512sums=('2f6094d728e57eff167c2a6589edb01b3ec505be32f1424ae24dc7999b44971ef86e61b929c6412fd329cadc62aef6a2a3839d1af9cf249a8aad46f308dcf9c3'
   'SKIP')
-b2sums=('7d62293799b0e76fde3cdab77e532c09a8bac75f5f1d5ce763f98ab6afd7e78d15e8f48da634d3e3804146e293f8b132624bee63d0b2d6855a34d83d25a6bacd'
+b2sums=('5f16d66e8595705ff9ff051f939e5eb848750d0f8c26a79a2a0da4de44b201ab95b13f068145e8b60d8a20c33c539f3bb8153fa947e2898ebe4ea1e1f22cb28b'
   'SKIP')
 # The PMD Release Signing Key <releases@pmd-code.org>, see
 # https://docs.pmd-code.org/latest/pmd_userdocs_signed_releases.html
