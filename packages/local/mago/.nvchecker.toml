@@ -1,0 +1,3 @@
+[mago]
+source = "git"
+git = "https://github.com/carthage-software/mago.git"
