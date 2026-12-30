@@ -39,7 +39,7 @@ prepare() {
   # The tests of failed downloads expect localhost to refuse connections on port 8080, and fail if
   # something listens there, on the host as well, whose network the chroot shares: port 1 (tcpmux)
   # instead, which only root can open and nothing uses, three characters less in the ranges
-  # upstream: none, still to be proposed
+  # upstream: pending eclipse-lemminx/lemminx#1977
   patch -Np1 -i "$srcdir/tests-refused-port.patch"
 }
 
