@@ -43,11 +43,11 @@ prepare() {
   cd "$pkgname-$pkgver" || exit
   # Since 2.4.2, the sandbox only allows what syslog() calls (getpid, sendto) with a database: with
   # "syslog = on" and without one, the first log message kills the worker
-  # upstream: none, still to be proposed
+  # upstream: pending roehling/postsrsd#212
   patch -Np1 -i "$srcdir/seccomp-syslog.patch"
   # Calls the sandbox lacked before as well: SQLite's rollback of an interrupted write, its journal
   # on aarch64, all of SQLite on 32-bit architectures, and long lists of recipients
-  # upstream: none, still to be proposed
+  # upstream: pending roehling/postsrsd#213
   patch -Np1 -i "$srcdir/seccomp-missing-syscalls.patch"
 }
 
