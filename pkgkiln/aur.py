@@ -145,10 +145,24 @@ def split_all(packages: Sequence[str]) -> dict[str, tuple[str, str | None]]:
         return dict(zip(packages, pool.map(lambda p: split(p, heads[p]), packages), strict=True))
 
 
+def published_head(package: str, head: str) -> str | None:
+    """The AUR's master of the package where the history head goes on from it, else None: the AUR
+    doesn't have the package, has another history of it, or can't be reached."""
+    try:
+        pkgbase = Srcinfo.parse(git("show", f"HEAD:{package}/.SRCINFO")).pkgbase
+    except subprocess.CalledProcessError:
+        return None
+    published = aur_head(pkgbase)
+    if published and ok("merge-base", "--is-ancestor", published, head):
+        return published
+    return None
+
+
 def split(package: str, head: str | None = None) -> tuple[str, str | None]:
     """The history push pushes, HEAD's subtree of the package, and what the AUR would refuse in it.
 
-    The AUR takes no commit without a PKGBUILD and a .SRCINFO. git subtree split takes a commit
+    The AUR takes no new commit without a PKGBUILD and a .SRCINFO; those it has already, some from
+    before it asked for them, it doesn't look at again. git subtree split takes a commit
     without the package's folder as it is, with the whole repository's history: one side of a merge
     without the package, e.g. of a branch that published it, if no join commit (git-subtree-split:)
     says where the package's history is. head is that history, where it's known already.
@@ -160,15 +174,22 @@ def split(package: str, head: str | None = None) -> tuple[str, str | None]:
     result = subprocess.run(
         ["git", "cat-file", "--batch-check"], input=objects, capture_output=True, text=True, check=True
     )
-    for line in result.stdout.splitlines():
-        if line.endswith(" missing"):
-            commit, name = line.removesuffix(" missing").split(":", 1)
-            return head, (
-                f"{package}: its history for the AUR has a commit without {name}, which the AUR refuses: "
-                f"{git('log', '-1', '--format=%h %s', commit)}. A merge with a side without the package "
-                "brings the whole repository's history into it; a join commit (git-subtree-dir:, "
-                "git-subtree-mainline:, git-subtree-split:) on top says where the package's history is"
-            )
+    missing = [
+        line.removesuffix(" missing").split(":", 1)
+        for line in result.stdout.splitlines()
+        if line.endswith(" missing")
+    ]
+    if missing and (published := published_head(package, head)):
+        known = set(git("rev-list", published).splitlines())
+        missing = [[commit, name] for commit, name in missing if commit not in known]
+    if missing:
+        commit, name = missing[0]
+        return head, (
+            f"{package}: its history for the AUR has a commit without {name}, which the AUR refuses: "
+            f"{git('log', '-1', '--format=%h %s', commit)}. A merge with a side without the package "
+            "brings the whole repository's history into it; a join commit (git-subtree-dir:, "
+            "git-subtree-mainline:, git-subtree-split:) on top says where the package's history is"
+        )
     return head, None
 
 

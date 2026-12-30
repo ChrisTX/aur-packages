@@ -180,6 +180,28 @@ def test_push_refuses_a_history_without_the_package(
     assert aur_master(checkout, "gamma") == split
 
 
+def test_push_takes_what_the_aur_has(
+    checkout: Checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = checkout.root
+    monkeypatch.setattr(aur, "adopt_maintainers", lambda package, head: None)
+    # An adopted package whose history on the AUR starts without a .SRCINFO
+    old = fake_aur(checkout, "alpha", ("PKGBUILD", "pkgname=alpha\n"))
+    assert aur.run_adopt(checkout, ["alpha"], dry_run=False) == 0
+    assert git(root, "ls-tree", "--name-only", old) == "PKGBUILD"
+    assert aur.run_push(checkout, ["alpha"], [], no_check=True, force=False, dry_run=False) == 0
+    assert aur_master(checkout, "alpha") == subtree_split(root, "alpha")
+    # A new commit without one is still refused
+    git(root, "rm", "-q", "alpha/.SRCINFO")
+    commit(root, "alpha: drop its .SRCINFO")
+    (root / "alpha" / ".SRCINFO").write_text(srcinfo("alpha"))
+    commit(root, "alpha: add it again")
+    capsys.readouterr()
+    assert aur.run_push(checkout, ["alpha"], [], no_check=True, force=False, dry_run=False) == 1
+    assert "without .SRCINFO, which the AUR refuses" in (error := capsys.readouterr().err)
+    assert "alpha: drop its .SRCINFO" in error
+
+
 def test_adopt(
     checkout: Checkout, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
