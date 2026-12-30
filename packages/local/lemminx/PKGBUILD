@@ -55,7 +55,12 @@ build() {
 check() {
   cd "$pkgname" || exit
   # testVersion requires a version suffix such as -SNAPSHOT, so it always fails on releases
-  _mvn test -Dtest='!PlatformTest#testVersion'
+  local _skip='!PlatformTest#testVersion'
+  # Needs Maven's schema from http://maven.apache.org, and fails if the server can't be reached
+  _skip+=',!XMLSchemaCompletionExtensionsTest#xsiCompletionSchemaLocationExists'
+  # Others of that class ask for it too, and pass without it, but wait minutes each for a server that
+  # doesn't answer: two seconds per attempt instead of the system's timeout
+  _mvn test -Dtest="$_skip" -DargLine=-Dsun.net.client.defaultConnectTimeout=2000
 }
 
 package() {
