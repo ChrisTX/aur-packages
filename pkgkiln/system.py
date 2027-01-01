@@ -25,11 +25,19 @@ SYSTEM_STATE = Path("/var/lib/pkgkiln/repos")
 AUR_CLONES = Path("/var/lib/pkgkiln/aur")
 REGISTRY_CLONES = Path("/var/lib/pkgkiln/registries")
 STAGING = Path("/var/cache/pkgkiln/staging")
+# What pacman downloads in the chroots (build.devtools_pacman_conf)
+CHROOT_CACHE = Path("/var/cache/pkgkiln/pacman")
 KEYRING = Path("/var/lib/pkgkiln/keyring")
 # The build user's home (system/pkgkiln.sysusers), where its commands start
 BUILD_HOME = Path("/var/lib/pkgkiln/home")
 # Runs a command (the arguments after the folder) in a folder ($0), its files readable by everyone
 IN_FOLDER = 'umask 022 && cd "$0" && exec "$@"'
+
+
+def pacman_caches() -> list[Path]:
+    """The folders pacman keeps downloaded packages in (CacheDir), in the order it looks in them."""
+    listing = subprocess.run(["pacman-conf", "CacheDir"], capture_output=True, text=True, check=True).stdout
+    return [Path(line) for line in listing.splitlines() if line]
 
 
 def system_repository(name: str) -> bool:

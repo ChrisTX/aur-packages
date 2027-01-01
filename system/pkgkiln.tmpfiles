@@ -10,6 +10,8 @@ d /var/lib/pkgkiln/sources 0755 pkgkiln pkgkiln -
 d /var/cache/pkgkiln 0755 root root -
 d /var/cache/pkgkiln/builds 0755 pkgkiln pkgkiln -
 d /var/cache/pkgkiln/staging 0755 pkgkiln pkgkiln -
+# Arch Linux's packages pacman downloads in the chroots, those not used for a month deleted
+d /var/cache/pkgkiln/pacman 0755 root root 30d
 # The folders of the chroots, whose roots devtools creates as root in them
 d /var/lib/pkgkiln-chroot/x86_64 0755 root root -
 d /var/lib/pkgkiln-chroot/multilib-x86_64 0755 root root -

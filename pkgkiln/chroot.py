@@ -100,9 +100,21 @@ class Chroot:
                     found.append(path)
         return found
 
+    def cache_dirs(self) -> list[Path]:
+        """The CacheDirs of its pacman.conf."""
+        if not self.pacman_conf.exists():
+            return []
+        command = ["pacman-conf", "--config", str(self.pacman_conf), "CacheDir"]
+        listing = subprocess.run(command, capture_output=True, text=True, check=True).stdout
+        return [Path(line) for line in listing.splitlines() if line]
+
     def prepare_commands(self) -> list[list[str]]:
         """The commands that create the root if it's missing, and update it."""
         commands = []
+        # Where pacman downloads to in the container, which systemd-nspawn binds only if it's there
+        for cache in self.cache_dirs()[:1]:
+            if not cache.is_dir():
+                commands.append([*auth(), "install", "-d", "-m", "755", str(cache)])
         if not self.root.is_dir():
             # The package's tmpfiles.d has the usual ones: the build user may only run devtools' tools
             if not self.directory.is_dir():

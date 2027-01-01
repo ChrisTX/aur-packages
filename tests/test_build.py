@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from pkgkiln import build, chroot
+from pkgkiln import system as system_side
 from pkgkiln.plugins import dotnet
 from pkgkiln.repo import Checkout, SelectionError
 
@@ -491,8 +492,6 @@ def test_pkgbuild_kept(tmp_path: Path) -> None:
 
 
 def test_build_as_build_user(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from pkgkiln import system as system_side
-
     monkeypatch.delenv("AUR_PACMAN_AUTH", raising=False)
     monkeypatch.setattr(system_side, "running_as_build_user", lambda: False)
     calls: list[tuple[list[str], Any]] = []
@@ -799,3 +798,24 @@ def test_builds_for_the_repository_follow_testing(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(build, "uses_testing", lambda: False)
     with pytest.raises(build.BuildError, match="which the system doesn't use"):
         build.validate(build.Build(stage=True, testing=True))
+
+
+def test_the_repositories_come_before_the_systems_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rebuild at the same version has the file name of the build before, which the system's cache
+    may still have: pacman has to find the repositories' files first, and download to our own folder."""
+    (tmp_path / "pacman.conf.d").mkdir()
+    (tmp_path / "pacman.conf.d" / "extra.conf").write_text(
+        "[options]\n#CacheDir    = /var/cache/pacman/pkg/\nHoldPkg = pacman\n\n[extra]\nServer = https://example.org\n"
+    )
+    monkeypatch.setattr(build, "DEVTOOLS", tmp_path)
+    monkeypatch.setattr(system_side, "pacman_caches", lambda: [Path("/var/cache/pacman/pkg")])
+    conf = build.devtools_pacman_conf("extra.conf", Path("/private"), ("ours", Path("/srv/ours")))
+    assert [line for line in conf.splitlines() if "CacheDir" in line] == [
+        "CacheDir = /var/cache/pkgkiln/pacman /private /srv/ours /var/cache/pacman/pkg"
+    ]
+    assert conf.index("CacheDir") < conf.index("HoldPkg") < conf.index("[aur-build]") < conf.index("[extra]")
+    # A repository's folder that is the system's cache as well is there once
+    conf = build.devtools_pacman_conf("extra.conf", Path("/private"), ("ours", Path("/var/cache/pacman/pkg")))
+    assert "CacheDir = /var/cache/pkgkiln/pacman /private /var/cache/pacman/pkg\n" in conf

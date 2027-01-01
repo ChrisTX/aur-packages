@@ -523,6 +523,7 @@ the running user) and the FHS (for a system-wide setup):
 | Sources, `SRCDEST` | while a package refers to them | `/var/lib/pkgkiln/sources` | `pkgkiln` |
 | Staging repositories, prepared builds | until published | `/var/cache/pkgkiln/staging/<name>` | `pkgkiln` |
 | Builds, private repositories | until done, resumable | `/var/cache/pkgkiln/builds` | `pkgkiln` |
+| Packages downloaded in the chroots | a month unused | `/var/cache/pkgkiln/pacman` | root |
 | Chroots | rebuilt at will | `/var/lib/pkgkiln/chroot` | root |
 
 A maintainer's own builds with `pkgkiln-dev build` (a checkout's packages into a private

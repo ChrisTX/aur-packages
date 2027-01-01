@@ -13,6 +13,7 @@ from tests.test_repodb import package_file
 def container(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> chroot.Chroot:
     conf = tmp_path / "pacman.conf"
     cache = tmp_path / "cache"
+    cache.mkdir()
     conf.write_text(
         f"[options]\nCacheDir = {cache}/\n\n[aur-build]\nSigLevel = Never\nServer = file://{tmp_path}/repo\n\n"
         f"[cached]\nServer = file://{cache}\n"
@@ -46,6 +47,9 @@ def test_commands(container: chroot.Chroot, tmp_path: Path) -> None:
     # A root that's there is only updated
     (tmp_path / "x86_64" / "root").mkdir(parents=True)
     assert [command[1] for command in container.prepare_commands()] == ["arch-nspawn"]
+    # The folder pacman downloads to is created if it's missing
+    (tmp_path / "cache").rmdir()
+    assert container.prepare_commands()[0] == [*create[:5], str(tmp_path / "cache")]
     command = container.build_command(["/repo/sel-1-1-any.pkg.tar.zst"])
     assert command[:2] == ["sudo", f"--preserve-env={','.join(chroot.PASSED_ON)}"]
     assert command[2:] == [

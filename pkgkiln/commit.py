@@ -13,6 +13,8 @@ which only the installed package's code runs.
 from __future__ import annotations
 
 import base64
+import contextlib
+import filecmp
 import getpass
 import json
 import os
@@ -283,6 +285,22 @@ def drop_files(system: SystemRepo, state: RepoState, filenames: list[str]) -> No
             path.unlink(missing_ok=True)
 
 
+def drop_stale(files: list[Path]) -> None:
+    """Delete earlier builds of package files just added from pacman's cache. A rebuild at the same
+    version has the same file name, and pacman would take the cached file for it, whose checksum isn't
+    the one in the database: the upgrade fails. Only root can, for a repository that belongs to root;
+    where a user owns it, pacman offers to delete the file itself, and works the next time."""
+    for cache in system_side.pacman_caches():
+        for file in files:
+            cached = cache / file.name
+            # The repository's folder can be a CacheDir itself
+            if not cached.is_file() or cached.samefile(file) or filecmp.cmp(cached, file, shallow=False):
+                continue
+            with contextlib.suppress(PermissionError):
+                for path in (cached, Path(f"{cached}.sig")):
+                    path.unlink(missing_ok=True)
+
+
 def clean(system: SystemRepo, state: RepoState) -> list[Path]:
     """Delete the package files and signatures the database doesn't list: those of versions an
     earlier add replaced without -R, or before its file could go. Only files older than the database:
@@ -402,6 +420,7 @@ def apply(change: Change, system: SystemRepo) -> Result:
                         dropped.append(filename)
             database.write(database_signer(system, state))
             drop_files(system, state, dropped + (replaced if change.remove_replaced else []))
+            drop_stale([target for target in copied if target.exists()])
         elif change.create_key and state.key and not system.signed():
             # A new key signs the database right away, so clients can check it from now on
             database = repodb.Database.load(system.db)

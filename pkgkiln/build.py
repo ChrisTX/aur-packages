@@ -260,9 +260,23 @@ def newest_builds(files: Sequence[Path]) -> list[Path]:
 
 def devtools_pacman_conf(name: str, repo: Path, system: tuple[str, Path] | None = None) -> str:
     """A pacman.conf of devtools (extra.conf, …) with the private repository first, so its packages win,
-    then the system's aurutils repository if given (--system-repo)."""
+    then the system's aurutils repository if given (--system-repo).
+
+    pacman takes a package from the first CacheDir with a file of its name, and a rebuild at the same
+    version has the name of the build before it, which the system's cache still has if it was installed:
+    with that one first, as devtools has it, the checksum doesn't match and the build fails. So the
+    repositories come before it, in one line, as arch-nspawn rewrites each. The first CacheDir is the
+    one pacman downloads to (arch-nspawn binds the others read-only): one of our own, which never gets
+    packages of the repositories, as pacman finds those in their folders."""
+    repos = [repo, *([system[1]] if system else [])]
+    caches = dict.fromkeys([system_side.CHROOT_CACHE, *repos, *system_side.pacman_caches()])
     out, inserted = [], False
     for line in (DEVTOOLS / "pacman.conf.d" / name).read_text().splitlines():
+        if re.match(r"#?\s*CacheDir\b", line):
+            continue
+        if line == "[options]":
+            out += [line, f"CacheDir = {' '.join(map(str, caches))}"]
+            continue
         if line.startswith("[") and line != "[options]" and not inserted:
             out += [f"[{REPO_NAME}]", "SigLevel = Never", f"Server = file://{repo}", ""]
             if system:

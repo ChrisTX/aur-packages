@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 
 from pkgkiln import build, commit, repodb
+from pkgkiln import system as system_side
 from pkgkiln.repostate import RepoState
 from tests.test_repodb import package_file
 
@@ -50,6 +51,27 @@ def test_apply(system: build.SystemRepo, tmp_path: Path) -> None:
     assert state.reviewed["new"] == {"commit": "abc", "maintainers": ["someone"], "by": "alice"}
     assert state.vcs == {"new-git": {"git+https://example.org/new": "def"}}
     assert state.explicit == {"new"}
+
+
+def test_a_rebuild_drops_the_cached_build(
+    system: build.SystemRepo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """pacman would take the cached file of the build before for a rebuild at the same version."""
+    cache, built = tmp_path / "cache", tmp_path / "built"
+    cache.mkdir()
+    built.mkdir()
+    monkeypatch.setattr(system_side, "pacman_caches", lambda: [cache, system.root, tmp_path / "missing"])
+    rebuilt, same = package_file(built, "old", "1-1"), package_file(built, "same", "1-1")
+    stale = cache / rebuilt.name
+    stale.write_bytes(b"the build before")
+    Path(f"{stale}.sig").write_bytes(b"its signature")
+    (cache / same.name).write_bytes(same.read_bytes())
+    other = cache / "other-1-1-any.pkg.tar.zst"
+    other.write_bytes(b"not ours")
+    commit.apply(commit.Change("aur", add=[rebuilt, same]), system)
+    assert sorted(path.name for path in cache.iterdir()) == sorted([other.name, same.name])
+    # The repository's folder can be one of pacman's caches itself
+    assert (system.root / rebuilt.name).is_file()
 
 
 def test_apply_refuses_unsigned_packages_for_a_signed_database(
